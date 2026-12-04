@@ -4,6 +4,15 @@ import "@fontsource-variable/inter";
 import "./styles.css";
 import App from "./App";
 
+// Set the theme before the first paint to avoid a flash.
+try {
+  const theme = JSON.parse(localStorage.getItem("collector.prefs") ?? "{}").theme ?? "dark";
+  const light = theme === "light" || (theme === "system" && window.matchMedia("(prefers-color-scheme: light)").matches);
+  document.documentElement.dataset.theme = light ? "light" : "dark";
+} catch {
+  document.documentElement.dataset.theme = "dark";
+}
+
 // No browser context menu or reload shortcuts inside the app.
 window.addEventListener("contextmenu", (e) => {
   const t = e.target as HTMLElement;

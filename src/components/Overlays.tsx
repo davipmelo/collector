@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Download, FolderOpen, Plus, X } from "lucide-react";
 import { useUi } from "../actions";
-import { useStore, type Playback } from "../store";
+import { useStore, type Playback, type Theme } from "../store";
 import { api, errorText } from "../api";
 import { useDrop } from "./dropState";
 
@@ -148,6 +148,12 @@ export function Settings() {
   const close = () => useStore.getState().setSettings(false);
   if (!openState) return null;
 
+  const themes: { key: Theme; title: string }[] = [
+    { key: "dark", title: "Dark" },
+    { key: "light", title: "Light" },
+    { key: "system", title: "Match system" },
+  ];
+
   const playback: { key: Playback; title: string; text: string }[] = [
     { key: "hover", title: "On hover", text: "Videos and GIFs play when the mouse is over them." },
     { key: "always", title: "Always", text: "Videos and GIFs on screen loop on their own, muted." },
@@ -161,6 +167,22 @@ export function Settings() {
           <button className="icon-btn" onClick={close}>
             <X size={16} />
           </button>
+        </div>
+
+        <div className="set-group">
+          <div className="set-title">Appearance</div>
+          <div className="choice-grid three">
+            {themes.map((t) => (
+              <button key={t.key} className={`choice ${prefs.theme === t.key ? "on" : ""}`} onClick={() => setPrefs({ theme: t.key })}>
+                <span className={`theme-preview ${t.key}`}>
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                <b>{t.title}</b>
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="set-group">

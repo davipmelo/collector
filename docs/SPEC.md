@@ -87,6 +87,11 @@ Só os itens visíveis na tela tocam, para manter o desempenho.
 - **Backups automáticos** dos metadados
 - Abrir o app nos dois computadores ao mesmo tempo **não pode corromper nada**
 
+## Aparência
+
+- Tema **escuro** (padrão), **claro** ou **seguir o sistema**, em Configurações
+- Cinza-chumbo com detalhes em degradê dourado
+
 ## Idioma
 
 Interface em inglês. Tradução para português no futuro.

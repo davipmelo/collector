@@ -15,6 +15,7 @@ import { ContextMenu, DropOverlay, Prompt, Settings, Toasts, Welcome } from "./c
 import { GradientDefs } from "./components/common";
 import { useDrop } from "./components/dropState";
 import type { Item } from "./api";
+import { useTheme } from "./theme";
 
 function sourceTitle(src: Source, folders: { id: string; name: string }[]) {
   switch (src.kind) {
@@ -72,6 +73,7 @@ function isTyping(t: EventTarget | null) {
 export default function App() {
   const app = useStore((s) => s.app);
   const lib = useStore((s) => s.lib);
+  useTheme();
 
   useEffect(() => {
     useStore.getState().init();

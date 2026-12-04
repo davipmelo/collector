@@ -2,6 +2,11 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. While the app is in early development it stays on `0.0.x`.
 
+## 0.0.2 — 2026-12-03
+
+- Light theme, plus a "Match system" option (Settings → Appearance). Dark stays the default.
+- Fixed the installer build: JavaScript and Rust Tauri packages are now on matching versions.
+
 ## 0.0.1 — 2026-12-03
 
 First version.

@@ -4,8 +4,10 @@ import { emptyFilters, type Filters, type Sort, type Source } from "./filter";
 import { processPending } from "./clientMedia";
 
 export type Playback = "hover" | "always";
+export type Theme = "dark" | "light" | "system";
 
 export interface Prefs {
+  theme: Theme;
   playback: Playback;
   zoom: number;
   sort: Sort;
@@ -15,6 +17,7 @@ export interface Prefs {
 
 const PREFS_KEY = "collector.prefs";
 const defaultPrefs: Prefs = {
+  theme: "dark",
   playback: "hover",
   zoom: 260,
   sort: { key: "imported", desc: true },
