@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Download, FolderOpen, Plus, X } from "lucide-react";
+import { Download, FolderOpen, Plus, X } from "../icons";
 import { useUi } from "../actions";
 import { useStore, type Playback, type Theme } from "../store";
 import { api, errorText } from "../api";
 import { useDrop } from "./dropState";
+import { useUpdate } from "../updater";
 
 export function ContextMenu() {
   const menu = useUi((s) => s.menu);
@@ -108,7 +109,7 @@ export function Toasts() {
       {progress && (
         <div className="toast progress">
           <Download size={14} />
-          <span>{progress.total ? `Adding ${progress.done} of ${progress.total}…` : "Working…"}</span>
+          <span>{progress.total ? `${progress.label ?? "Adding"} ${progress.done} of ${progress.total}…` : "Working…"}</span>
           <div className="bar">
             <i style={{ width: progress.total ? `${(progress.done / progress.total) * 100}%` : "30%" }} className={progress.total ? "" : "indeterminate"} />
           </div>
@@ -209,6 +210,11 @@ export function Settings() {
         </div>
 
         <div className="set-group">
+          <div className="set-title">Updates</div>
+          <UpdateRow version={app?.version ?? ""} />
+        </div>
+
+        <div className="set-group">
           <div className="set-title">About</div>
           <div className="muted small">
             Collector {app?.version} · this computer's ID: {app?.device}
@@ -264,7 +270,6 @@ export function LibraryButtons({ onDone, big }: { onDone?: () => void; big?: boo
 export function Welcome() {
   return (
     <div className="welcome" data-tauri-drag-region>
-      <div className="welcome-glow" />
       <div className="welcome-card">
         <div className="brand-mark big" />
         <h1>
@@ -279,6 +284,67 @@ export function Welcome() {
           available offline.
         </p>
       </div>
+    </div>
+  );
+}
+
+function UpdateRow({ version }: { version: string }) {
+  const u = useUpdate();
+  const [result, setResult] = useState<string | null>(null);
+  const run = async () => {
+    setResult(null);
+    const r = await u.checkNow(true);
+    if (r === "none") setResult(`You have the latest version (${version}).`);
+    if (r === "error") setResult(`Could not check: ${useUpdate.getState().error}`);
+  };
+  return (
+    <div className="update-row">
+      <div className="muted small">
+        {result ?? "Collector checks for new versions when it starts and every hour, and asks before installing."}
+      </div>
+      <button className="ghost-btn small" disabled={u.phase === "checking"} onClick={run}>
+        {u.phase === "checking" ? "Checking…" : "Check now"}
+      </button>
+    </div>
+  );
+}
+
+/** Shown when a new version is available. */
+export function UpdatePrompt() {
+  const u = useUpdate();
+  if (!u.update || u.dismissed === u.update.version) return null;
+  const busy = u.phase === "downloading" || u.phase === "installing";
+  const pct = u.total ? Math.round((u.downloaded / u.total) * 100) : null;
+  return (
+    <div className="update-card">
+      <div className="update-head">
+        <Download size={16} />
+        <b>Collector {u.update.version} is available</b>
+      </div>
+      <div className="muted small">
+        {busy
+          ? u.phase === "installing"
+            ? "Installing… Collector will restart by itself."
+            : `Downloading${pct !== null ? ` ${pct}%` : "…"}`
+          : u.phase === "error"
+            ? `The update failed: ${u.error}`
+            : `You have ${useStore.getState().app?.version}. Your library is not touched by the update.`}
+      </div>
+      {busy && (
+        <div className="bar">
+          <i style={{ width: pct !== null ? `${pct}%` : "30%" }} className={pct === null ? "indeterminate" : ""} />
+        </div>
+      )}
+      {!busy && (
+        <div className="row-gap">
+          <button className="primary-btn" onClick={() => u.install()}>
+            {u.phase === "error" ? "Try again" : "Update and restart"}
+          </button>
+          <button className="ghost-btn" onClick={() => u.later()}>
+            Later
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -46,6 +46,8 @@ interface State {
   lib: LibInfo | null;
   items: Item[];
   folders: Folder[];
+  /** Tags created on their own (may have no items yet). */
+  tagList: string[];
   source: Source;
   filters: Filters;
   showFilters: boolean;
@@ -57,10 +59,12 @@ interface State {
   prefs: Prefs;
   randomSeed: number;
   thumbVersion: number;
-  progress: { done: number; total: number } | null;
+  progress: { done: number; total: number; label?: string } | null;
   toasts: Toast[];
   settingsOpen: boolean;
   expanded: Record<string, boolean>;
+  /** F: only the gallery or image is shown. */
+  focusMode: boolean;
 
   init(): Promise<void>;
   setLib(lib: LibInfo | null): Promise<void>;
@@ -80,6 +84,10 @@ interface State {
   toast(text: string, tone?: Toast["tone"]): void;
   setSettings(open: boolean): void;
   toggleExpanded(id: string, open?: boolean): void;
+  setFocusMode(on: boolean): void;
+  setTagLive(tag: string, live: boolean): Promise<void>;
+  /** Folder new items go into: the folder being viewed, if any. */
+  currentFolder(): string | null;
 }
 
 function applyLocal(item: Item, field: string, value: unknown): Item {
@@ -103,6 +111,7 @@ export const useStore = create<State>((set, get) => ({
   lib: null,
   items: [],
   folders: [],
+  tagList: [],
   source: { kind: "all" },
   filters: emptyFilters,
   showFilters: true,
@@ -118,6 +127,7 @@ export const useStore = create<State>((set, get) => ({
   toasts: [],
   settingsOpen: false,
   expanded: {},
+  focusMode: false,
 
   async init() {
     const app = await api.getState();
@@ -136,11 +146,12 @@ export const useStore = create<State>((set, get) => ({
   async reload() {
     if (!get().lib) return;
     try {
-      const [items, folders] = await Promise.all([api.getItems(), api.getFolders()]);
+      const [items, folders, tagList] = await Promise.all([api.getItems(), api.getFolders(), api.getTags()]);
       const ids = new Set(items.map((i) => i.id));
       set((s) => ({
         items,
         folders,
+        tagList,
         thumbVersion: s.thumbVersion + 1,
         selection: s.selection.filter((id) => ids.has(id)),
         focusId: s.focusId && ids.has(s.focusId) ? s.focusId : null,
@@ -225,8 +236,7 @@ export const useStore = create<State>((set, get) => ({
 
   async importPaths(paths, folderId) {
     if (!paths.length) return;
-    const src = get().source;
-    const folder = folderId !== undefined ? folderId : src.kind === "folder" ? src.id : null;
+    const folder = folderId !== undefined ? folderId : get().currentFolder();
     set({ progress: { done: 0, total: 0 } });
     try {
       const r = await api.importPaths(paths, folder);
@@ -239,8 +249,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async paste() {
-    const src = get().source;
-    const folder = src.kind === "folder" ? src.id : null;
+    const folder = get().currentFolder();
     set({ progress: { done: 0, total: 0 } });
     try {
       const r = await api.pasteClipboard(folder);
@@ -287,5 +296,28 @@ export const useStore = create<State>((set, get) => ({
 
   toggleExpanded(id, open) {
     set((s) => ({ expanded: { ...s.expanded, [id]: open ?? !s.expanded[id] } }));
+  },
+
+  setFocusMode(focusMode) {
+    set({ focusMode });
+    if (focusMode) get().toast("Press F or Esc to show the panels again", "info");
+  },
+
+  async setTagLive(tag, live) {
+    const t = tag.trim();
+    if (!t) return;
+    set((s) => ({
+      tagList: live ? Array.from(new Set([...s.tagList, t])).sort((a, b) => a.localeCompare(b)) : s.tagList.filter((x) => x !== t),
+    }));
+    try {
+      await api.applyChanges([{ x: "tag", e: t, f: "live", v: live }]);
+    } catch (e) {
+      get().toast(errorText(e), "error");
+    }
+  },
+
+  currentFolder() {
+    const src = get().source;
+    return src.kind === "folder" ? src.id : null;
   },
 }));

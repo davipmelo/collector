@@ -12,12 +12,13 @@ import {
   Settings,
   Tag,
   Trash2,
-} from "lucide-react";
+} from "../icons";
 import type { Folder } from "../api";
 import type { Source } from "../filter";
 import { useStore } from "../store";
-import { emptyTrash, newFolder } from "../actions";
-import { folderMenu, tagMenu } from "./menus";
+import { newFolder, newTag } from "../actions";
+import { folderMenu, tagMenu, trashMenu } from "./menus";
+import { folderColor } from "../folderColor";
 import { useDrop } from "./dropState";
 
 function same(a: Source, b: Source) {
@@ -55,6 +56,7 @@ function NavItem({
 export function Sidebar() {
   const items = useStore((s) => s.items);
   const folders = useStore((s) => s.folders);
+  const declaredTags = useStore((s) => s.tagList);
   const lib = useStore((s) => s.lib)!;
   const platform = useStore((s) => s.app?.platform);
   const [tagQuery, setTagQuery] = useState("");
@@ -86,20 +88,24 @@ export function Sidebar() {
   const children = useMemo(() => {
     const m = new Map<string | null, Folder[]>();
     const ids = new Set(folders.map((f) => f.id));
+    const byId = new Map(folders.map((f) => [f.id, f]));
     for (const f of folders) {
       const p = f.parent && ids.has(f.parent) ? f.parent : null;
       if (!m.has(p)) m.set(p, []);
       m.get(p)!.push(f);
     }
-    return m;
+    return { tree: m, byId };
   }, [folders]);
 
   const tagList = useMemo(() => {
     const q = tagQuery.trim().toLowerCase();
-    return [...counts.tags.entries()]
+    const all = new Map(counts.tags);
+    for (const t of declaredTags) if (!all.has(t)) all.set(t, 0);
+    return [...all.entries()]
       .filter(([t]) => !q || t.toLowerCase().includes(q))
       .sort((a, b) => a[0].localeCompare(b[0]));
-  }, [counts.tags, tagQuery]);
+  }, [counts.tags, declaredTags, tagQuery]);
+  const tagTotal = new Set([...counts.tags.keys(), ...declaredTags]).size;
 
   return (
     <aside className="sidebar left">
@@ -117,26 +123,14 @@ export function Sidebar() {
           <NavItem icon={<FolderX size={15} />} label="Uncategorized" count={counts.uncategorized} source={{ kind: "uncategorized" }} />
           <NavItem icon={<Hash size={15} />} label="Untagged" count={counts.untagged} source={{ kind: "untagged" }} />
           <NavItem icon={<Copy size={15} />} label="Possible Duplicates" source={{ kind: "similar" }} />
-          <NavItem
-            icon={<Trash2 size={15} />}
-            label="Trash"
-            count={counts.trash}
-            source={{ kind: "trash" }}
-            extra={
-              counts.trash > 0 ? (
-                <button
-                  className="mini-btn"
-                  title="Empty Trash"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    emptyTrash();
-                  }}
-                >
-                  Empty
-                </button>
-              ) : null
-            }
-          />
+          <div
+            onContextMenu={(e) => {
+              e.preventDefault();
+              trashMenu(e.clientX, e.clientY);
+            }}
+          >
+            <NavItem icon={<Trash2 size={15} />} label="Trash" count={counts.trash} source={{ kind: "trash" }} />
+          </div>
         </div>
 
         <div className="side-section">
@@ -146,8 +140,8 @@ export function Sidebar() {
               <Plus size={14} />
             </button>
           </div>
-          {(children.get(null) ?? []).map((f) => (
-            <FolderRow key={f.id} folder={f} depth={0} tree={children} counts={counts.folder} />
+          {(children.tree.get(null) ?? []).map((f) => (
+            <FolderRow key={f.id} folder={f} depth={0} tree={children.tree} byId={children.byId} counts={counts.folder} />
           ))}
           {!folders.length && (
             <button className="side-empty" onClick={() => newFolder(null)}>
@@ -159,9 +153,12 @@ export function Sidebar() {
         <div className="side-section">
           <div className="side-head">
             <span>Tags</span>
-            <span className="side-head-count">{counts.tags.size}</span>
+            <span className="side-head-count">{tagTotal || ""}</span>
+            <button className="icon-btn" title="New tag" onClick={() => newTag()}>
+              <Plus size={14} />
+            </button>
           </div>
-          {counts.tags.size > 8 && (
+          {tagTotal > 8 && (
             <input
               className="side-search"
               placeholder="Find tag…"
@@ -180,7 +177,7 @@ export function Sidebar() {
               <NavItem icon={<Tag size={14} />} label={t} count={n} source={{ kind: "tag", tag: t }} />
             </div>
           ))}
-          {!counts.tags.size && <div className="side-note">Tags you add to items show up here.</div>}
+          {!tagTotal && <div className="side-note">Tags you add to items show up here. Use + to create one now.</div>}
         </div>
       </div>
 
@@ -201,13 +198,16 @@ function FolderRow({
   folder,
   depth,
   tree,
+  byId,
   counts,
 }: {
   folder: Folder;
   depth: number;
   tree: Map<string | null, Folder[]>;
+  byId: Map<string, Folder>;
   counts: Map<string, number>;
 }) {
+  const color = folderColor(folder, byId);
   const expanded = useStore((s) => s.expanded[folder.id]);
   const current = useStore((s) => s.source);
   const dropFolder = useDrop((s) => s.folderId);
@@ -234,12 +234,18 @@ function FolderRow({
         >
           <ChevronRight size={12} />
         </span>
-        <span className="nav-icon">{active || expanded ? <FolderOpen size={15} /> : <FolderIcon size={15} />}</span>
+        <span className="nav-icon" style={color ? { color: color.hex } : undefined}>
+          {active || expanded ? (
+            <FolderOpen size={15} weight={color ? "fill" : "regular"} />
+          ) : (
+            <FolderIcon size={15} weight={color ? "fill" : "regular"} />
+          )}
+        </span>
         <span className="nav-label">{folder.name}</span>
         <span className="nav-count">{counts.get(folder.id) ?? 0}</span>
       </div>
       {expanded &&
-        kids.map((k) => <FolderRow key={k.id} folder={k} depth={depth + 1} tree={tree} counts={counts} />)}
+        kids.map((k) => <FolderRow key={k.id} folder={k} depth={depth + 1} tree={tree} byId={byId} counts={counts} />)}
     </>
   );
 }

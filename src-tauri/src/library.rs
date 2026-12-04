@@ -27,7 +27,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub const FORMAT_VERSION: i64 = 1;
-const SCHEMA_VERSION: &str = "1";
+const SCHEMA_VERSION: &str = "2";
 const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 const SNAPSHOTS_KEPT: usize = 30;
 
@@ -60,7 +60,7 @@ pub struct Op {
     pub s: u64,
     /// Kind: "add" | "set" | "purge".
     pub k: String,
-    /// Entity type: "item" | "folder".
+    /// Entity type: "item" | "folder" | "tag" (a tag's id is its name).
     pub x: String,
     /// Entity id.
     pub e: String,
@@ -95,6 +95,7 @@ pub struct ItemDto {
     pub source_url: Option<String>,
     pub imported_at: i64,
     pub created_at: Option<i64>,
+    pub created_from: Option<String>,
     pub rating: i64,
     pub flag: i64,
     pub label: Option<String>,
@@ -113,6 +114,8 @@ pub struct FolderDto {
     pub name: String,
     pub parent: Option<String>,
     pub color: Option<String>,
+    pub note: Option<String>,
+    pub cover: Option<String>,
     pub created_at: Option<i64>,
 }
 
@@ -205,7 +208,7 @@ impl Library {
              CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
              CREATE TABLE IF NOT EXISTS items(
                 id TEXT PRIMARY KEY, name TEXT, ext TEXT, kind TEXT, hash TEXT, size INTEGER,
-                imported_at INTEGER, created_at INTEGER, source_url TEXT,
+                imported_at INTEGER, created_at INTEGER, created_from TEXT, source_url TEXT,
                 width INTEGER, height INTEGER, duration REAL, phash TEXT, media TEXT,
                 rating INTEGER NOT NULL DEFAULT 0, flag INTEGER NOT NULL DEFAULT 0,
                 label TEXT, note TEXT, deleted_at INTEGER, has_media INTEGER NOT NULL DEFAULT 0);
@@ -213,7 +216,8 @@ impl Library {
              CREATE TABLE IF NOT EXISTS item_tags(item_id TEXT, tag TEXT, PRIMARY KEY(item_id, tag));
              CREATE TABLE IF NOT EXISTS item_folders(item_id TEXT, folder_id TEXT, PRIMARY KEY(item_id, folder_id));
              CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY, name TEXT, parent TEXT,
-                deleted INTEGER NOT NULL DEFAULT 0, color TEXT, created_at INTEGER);
+                deleted INTEGER NOT NULL DEFAULT 0, color TEXT, note TEXT, cover TEXT, created_at INTEGER);
+             CREATE TABLE IF NOT EXISTS tags(name TEXT PRIMARY KEY, live INTEGER NOT NULL DEFAULT 0);
              CREATE TABLE IF NOT EXISTS clocks(x TEXT, e TEXT, f TEXT, t INTEGER, d TEXT, s INTEGER,
                 PRIMARY KEY(x, e, f));
              CREATE TABLE IF NOT EXISTS purged(id TEXT PRIMARY KEY);
@@ -486,7 +490,7 @@ impl Library {
         }
         let mut st = self.db.prepare(
             "SELECT id, name, ext, kind, size, width, height, duration, source_url, imported_at,
-                    created_at, rating, flag, label, note, deleted_at, has_media, media
+                    created_at, rating, flag, label, note, deleted_at, has_media, media, created_from
              FROM items WHERE ext IS NOT NULL",
         )?;
         let rows = st.query_map([], |r| {
@@ -503,6 +507,7 @@ impl Library {
                 source_url: r.get(8)?,
                 imported_at: r.get::<_, Option<i64>>(9)?.unwrap_or(0),
                 created_at: r.get(10)?,
+                created_from: r.get(18)?,
                 rating: r.get(11)?,
                 flag: r.get(12)?,
                 label: r.get(13)?,
@@ -529,7 +534,7 @@ impl Library {
 
     pub fn folders(&self) -> Result<Vec<FolderDto>> {
         let mut st = self.db.prepare(
-            "SELECT id, name, parent, color, created_at FROM folders
+            "SELECT id, name, parent, color, note, cover, created_at FROM folders
              WHERE deleted = 0 AND name IS NOT NULL ORDER BY name COLLATE NOCASE",
         )?;
         let rows = st.query_map([], |r| {
@@ -538,9 +543,35 @@ impl Library {
                 name: r.get(1)?,
                 parent: r.get(2)?,
                 color: r.get(3)?,
-                created_at: r.get(4)?,
+                note: r.get(4)?,
+                cover: r.get(5)?,
+                created_at: r.get(6)?,
             })
         })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// (original path, file name) of each item, for exporting.
+    pub fn export_list(&self, ids: &[String]) -> Result<Vec<(PathBuf, String)>> {
+        let mut out = Vec::new();
+        for id in ids {
+            let row: Option<(Option<String>, Option<String>)> = self
+                .db
+                .query_row("SELECT name, ext FROM items WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            let Some((name, Some(ext))) = row else { continue };
+            let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| id.clone());
+            out.push((self.item_dir(id).join(format!("original.{ext}")), format!("{name}.{ext}")));
+        }
+        Ok(out)
+    }
+
+    /// Tags created on their own (they exist even with no items).
+    pub fn tags(&self) -> Result<Vec<String>> {
+        let mut st = self
+            .db
+            .prepare("SELECT name FROM tags WHERE live = 1 ORDER BY name COLLATE NOCASE")?;
+        let rows = st.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
@@ -725,6 +756,8 @@ fn apply(tx: &Transaction, op: &Op) -> Result<()> {
                 "name" => tx.execute("UPDATE folders SET name=?2 WHERE id=?1", params![op.e, v.as_str()])?,
                 "parent" => tx.execute("UPDATE folders SET parent=?2 WHERE id=?1", params![op.e, v.as_str()])?,
                 "color" => tx.execute("UPDATE folders SET color=?2 WHERE id=?1", params![op.e, v.as_str()])?,
+                "note" => tx.execute("UPDATE folders SET note=?2 WHERE id=?1", params![op.e, v.as_str()])?,
+                "cover" => tx.execute("UPDATE folders SET cover=?2 WHERE id=?1", params![op.e, v.as_str()])?,
                 "deleted" => tx.execute(
                     "UPDATE folders SET deleted=?2 WHERE id=?1",
                     params![op.e, v.as_bool().unwrap_or(false) as i64],
@@ -732,14 +765,26 @@ fn apply(tx: &Transaction, op: &Op) -> Result<()> {
                 _ => 0,
             };
         }
+        ("set", "tag") => {
+            if op.f.as_deref() != Some("live") || !lww(tx, "tag", &op.e, "live", op)? {
+                return Ok(());
+            }
+            tx.execute(
+                "INSERT INTO tags(name, live) VALUES(?1, ?2) ON CONFLICT(name) DO UPDATE SET live=?2",
+                params![op.e, op.v.as_bool().unwrap_or(false) as i64],
+            )?;
+        }
         _ => {}
     }
     Ok(())
 }
 
 pub const ITEM_FIELDS: &[&str] = &[
-    "name", "rating", "flag", "label", "note", "sourceUrl", "deletedAt", "createdAt", "media",
+    "name", "rating", "flag", "label", "note", "sourceUrl", "deletedAt", "createdAt", "createdFrom",
+    "media",
 ];
+
+pub const FOLDER_FIELDS: &[&str] = &["name", "parent", "color", "note", "cover", "deleted"];
 
 fn set_item_field(tx: &Transaction, id: &str, f: &str, v: &Value) -> Result<()> {
     if let Some(tag) = f.strip_prefix("tag:") {
@@ -779,6 +824,7 @@ fn set_item_field(tx: &Transaction, id: &str, f: &str, v: &Value) -> Result<()> 
         "sourceUrl" => tx.execute("UPDATE items SET source_url=?2 WHERE id=?1", params![id, v.as_str()])?,
         "deletedAt" => tx.execute("UPDATE items SET deleted_at=?2 WHERE id=?1", params![id, v.as_i64()])?,
         "createdAt" => tx.execute("UPDATE items SET created_at=?2 WHERE id=?1", params![id, v.as_i64()])?,
+        "createdFrom" => tx.execute("UPDATE items SET created_from=?2 WHERE id=?1", params![id, v.as_str()])?,
         "media" => tx.execute(
             "UPDATE items SET width=?2, height=?3, duration=?4, phash=?5, media=?6, has_media=1 WHERE id=?1",
             params![

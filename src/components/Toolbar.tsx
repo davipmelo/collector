@@ -2,8 +2,8 @@ import { useState } from "react";
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
-  ChevronDown,
   ClipboardPaste,
+  Download,
   FolderInput,
   ImagePlus,
   LayoutGrid,
@@ -11,9 +11,10 @@ import {
   PanelRight,
   SlidersHorizontal,
   Square,
-} from "lucide-react";
+  Trash2,
+} from "../icons";
 import { useStore } from "../store";
-import { importDialog, importFolderDialog } from "../actions";
+import { emptyTrash, exportZip, importDialog, importFolderDialog } from "../actions";
 import { activeFilterCount, type SortKey } from "../filter";
 import { Popover } from "./common";
 
@@ -30,6 +31,9 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
   const view = useStore((s) => s.view);
   const prefs = useStore((s) => s.prefs);
   const focusId = useStore((s) => s.focusId);
+  const nSelected = useStore((s) => s.selection.length);
+  const inTrash = useStore((s) => s.source.kind === "trash");
+  const trashCount = useStore((s) => (s.source.kind === "trash" ? s.items.filter((i) => i.deletedAt !== null).length : 0));
   const showFilters = useStore((s) => s.showFilters);
   const nFilters = useStore((s) => activeFilterCount(s.filters));
   const setPrefs = useStore((s) => s.setPrefs);
@@ -115,12 +119,24 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
           {nFilters > 0 && <span className="pill">{nFilters}</span>}
         </button>
 
-        <div className="pop-anchor split">
-          <button className="primary-btn" onClick={() => importDialog()} title={`Import files (${mod}I)`}>
-            <ImagePlus size={15} /> Import
+        {inTrash && (
+          <button className="ghost-btn danger" disabled={!trashCount} onClick={() => emptyTrash()} title="Permanently delete everything in Trash">
+            <Trash2 size={15} /> Empty Trash
           </button>
-          <button className="primary-btn caret" onClick={() => setImportOpen((o) => !o)}>
-            <ChevronDown size={14} />
+        )}
+
+        <button
+          className="ghost-btn"
+          disabled={!nSelected}
+          onClick={() => exportZip(useStore.getState().selection)}
+          title={nSelected ? `Export the ${nSelected} selected item${nSelected > 1 ? "s" : ""} as a ZIP` : "Select items to export them as a ZIP"}
+        >
+          <Download size={15} /> Export
+        </button>
+
+        <div className="pop-anchor">
+          <button className="primary-btn" onClick={() => setImportOpen((o) => !o)} title={`Import (${mod}I opens the file picker)`}>
+            <ImagePlus size={15} /> Import
           </button>
           <Popover open={importOpen} onClose={() => setImportOpen(false)} align="right" className="menu-pop">
             <button className="pop-row" onClick={() => (setImportOpen(false), importDialog())}>

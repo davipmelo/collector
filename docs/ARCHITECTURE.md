@@ -3,7 +3,7 @@
 ## Tecnologia
 
 - **Tauri 2**: app de desktop instalável para Windows e macOS
-  - Pacotes do Tauri fixados no `Cargo.lock` (`tauri-macros` e `tauri-codegen` 2.6.3), porque as versões 2.8.0 desses pacotes não compilam com o `tauri` 2.11
+  - Tauri 2.12 (Rust) com os pacotes JavaScript `@tauri-apps/*` na mesma versão menor; a CI recusa versões diferentes
   - **Rust** para o trabalho pesado: importação, miniaturas, hash, análise de cor e banco de dados
   - Interface desenhada com **HTML/CSS/TypeScript** dentro da janela do app. É a mesma técnica usada por VS Code, Discord, Slack, Spotify e Figma. Não usa navegador nem internet.
 - **SQLite** como índice local, para buscas e filtros instantâneos
@@ -51,6 +51,10 @@ O índice SQLite fica **fora do Drive**, na pasta local do app em cada computado
 | Mídia | `src-tauri/src/media.rs` | Decodificação, miniaturas, EXIF, hash perceptual |
 | Cor | `src-tauri/src/color.rs` | Paleta (k-means em Lab), famílias de cor, brilho |
 | Área de transferência | `src-tauri/src/clip.rs` | Colar e copiar, baixar originais de links |
+| Exportação | `src-tauri/src/export.rs` | ZIP com os originais, sem compressão |
+| Arrastar e soltar | `src/drop.ts` | Drop HTML5: links do navegador e arquivos enviados em blocos |
+| Atualizações | `src/updater.ts` | Verifica ao abrir e a cada hora; baixa, instala e reinicia |
+| Ícones | `src/icons.tsx` | Phosphor; único ponto para trocar o conjunto |
 | Interface | `src/` | React + TypeScript: mosaico virtualizado, visualizador, filtros, painéis |
 
 Formatos que o Rust não decodifica (vídeos, AVIF, HEIC, SVG) ganham a prévia gerada pelo próprio navegador interno do app (`src/clientMedia.ts`).

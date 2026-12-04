@@ -8,7 +8,7 @@ Inspirado no **Eagle** (organização), no **Lightroom Classic** (triagem, filtr
 - Guarda tudo em **resolução original**, sem nenhum downscale
 - Biblioteca sincronizada entre computadores via **Google Drive**, com proteção contra corrupção
 
-**Versão atual: 0.0.2** · veja o [CHANGELOG](CHANGELOG.md)
+**Versão atual: 0.0.3** · veja o [CHANGELOG](CHANGELOG.md)
 
 ## Documentação
 
@@ -18,7 +18,9 @@ Inspirado no **Eagle** (organização), no **Lightroom Classic** (triagem, filtr
 
 ## Instalar
 
-Os instaladores de Windows e macOS são gerados automaticamente pelo GitHub quando uma versão é marcada (tag `v0.0.1`, `v0.0.2`…). Eles aparecem em **Releases**.
+Os instaladores de Windows e macOS são gerados automaticamente pelo GitHub quando uma versão é marcada (tag `v0.0.3`…). Eles aparecem em **Releases**. No Windows, prefira o `…_x64-setup.exe`.
+
+Depois de instalado, o app **se atualiza sozinho**: ele verifica novas versões ao abrir e a cada hora e pergunta antes de instalar.
 
 No macOS, como o app ainda não é assinado pela Apple, na primeira vez rode no Terminal:
 
@@ -40,4 +42,12 @@ npm run tauri build    # gera o instalador para o sistema atual
 
 1. Atualize a versão em `package.json`, `src-tauri/Cargo.toml` e `src-tauri/tauri.conf.json`.
 2. Descreva as mudanças no `CHANGELOG.md`.
-3. Faça commit, crie a tag (`git tag v0.0.2`) e envie (`git push --tags`).
+3. Faça commit, crie a tag (`git tag v0.0.3`) e envie (`git push --tags`).
+
+O GitHub publica a release com os instaladores, as assinaturas e o `latest.json`, que é o que os apps instalados leem para se atualizar.
+
+### Chave de assinatura das atualizações
+
+As atualizações são assinadas. A chave privada fica em `~/.tauri/collector.key` (sem senha) e também no secret `TAURI_SIGNING_PRIVATE_KEY` do repositório. A chave pública está em `src-tauri/tauri.conf.json`.
+
+**Guarde uma cópia da chave privada em lugar seguro.** Se ela for perdida, os apps já instalados não aceitarão novas atualizações e será preciso reinstalar manualmente.

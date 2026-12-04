@@ -1,21 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { Flag, X } from "lucide-react";
+import { Flag, X } from "../icons";
 import { LABELS } from "../filter";
-
-/** Shared SVG gradient used by stars and icons. Render once. */
-export function GradientDefs() {
-  return (
-    <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden>
-      <defs>
-        <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#ffe680" />
-          <stop offset="50%" stopColor="#ffbe2e" />
-          <stop offset="100%" stopColor="#ff9500" />
-        </linearGradient>
-      </defs>
-    </svg>
-  );
-}
 
 const STAR = "M12 2.6l2.85 6.07 6.65.8-4.92 4.56 1.3 6.57L12 17.3l-5.88 3.3 1.3-6.57L2.5 9.47l6.65-.8z";
 

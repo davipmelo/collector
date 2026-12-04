@@ -1,6 +1,5 @@
 import { create } from "zustand";
-import { ask } from "@tauri-apps/plugin-dialog";
-import { open } from "@tauri-apps/plugin-dialog";
+import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { api, errorText, originalPath, thumbPath, type Item } from "./api";
 import { copyViaCanvas } from "./clientMedia";
@@ -93,6 +92,33 @@ export async function trash(ids: string[]) {
   useStore.getState().select([]);
 }
 
+/**
+ * Delete key. What it removes depends on where you are:
+ * in a folder → take the items out of that folder; in a tag → remove that tag;
+ * anywhere else (or with Ctrl/Cmd) → move to Trash.
+ */
+export async function removeSmart(ids: string[], forceTrash = false) {
+  if (!ids.length) return;
+  const st = useStore.getState();
+  const src = st.source;
+  const n = ids.length > 1 ? `${ids.length} items` : "item";
+  if (!forceTrash && src.kind === "folder") {
+    const name = st.folders.find((f) => f.id === src.id)?.name ?? "folder";
+    await st.change(ids, `folder:${src.id}`, false);
+    st.toast(`Removed ${n} from "${name}". Ctrl+Delete moves to Trash.`, "info");
+    st.select([]);
+    return;
+  }
+  if (!forceTrash && src.kind === "tag") {
+    await st.change(ids, `tag:${src.tag}`, false);
+    st.toast(`Removed the tag "${src.tag}" from ${n}`, "info");
+    st.select([]);
+    return;
+  }
+  if (src.kind === "trash") return deleteForever(ids);
+  return trash(ids);
+}
+
 export async function restore(ids: string[]) {
   if (!ids.length) return;
   await useStore.getState().change(ids, "deletedAt", null);
@@ -146,8 +172,13 @@ export async function openSource(url: string) {
 }
 
 let dragging = false;
+let dragIds: string[] = [];
 export function isDraggingOut() {
   return dragging;
+}
+/** Items being dragged out of the app (so a drop back on a folder files them). */
+export function draggedIds() {
+  return dragIds;
 }
 
 /** Drag originals out of the app (to Canva, a folder, another app...). */
@@ -159,6 +190,7 @@ export async function dragOut(ids: string[]) {
   const first = items[0];
   const icon = first.media?.thumb ? thumbPath(lib, first) : originalPath(lib, first);
   dragging = true;
+  dragIds = items.map((i) => i.id);
   try {
     await startDrag({ item: items.map((i) => originalPath(lib, i)), icon });
   } catch (e) {
@@ -218,6 +250,15 @@ export async function deleteFolder(id: string, name: string) {
   if (source.kind === "folder" && all.includes(source.id)) useStore.getState().setSource({ kind: "all" });
 }
 
+export function newTag() {
+  useUi.getState().askText("New tag", "", "Create", async (name) => {
+    const t = name.trim();
+    if (!t) return;
+    await useStore.getState().setTagLive(t, true);
+    useStore.getState().setSource({ kind: "tag", tag: t });
+  });
+}
+
 export function renameTag(tag: string) {
   useUi.getState().askText("Rename tag", tag, "Rename", async (name) => {
     const next = name.trim();
@@ -225,6 +266,10 @@ export function renameTag(tag: string) {
     const ids = useStore.getState().items.filter((i) => i.tags.includes(tag)).map((i) => i.id);
     await useStore.getState().change(ids, `tag:${next}`, true);
     await useStore.getState().change(ids, `tag:${tag}`, false);
+    if (useStore.getState().tagList.includes(tag)) {
+      await useStore.getState().setTagLive(next, true);
+      await useStore.getState().setTagLive(tag, false);
+    }
     const src = useStore.getState().source;
     if (src.kind === "tag" && src.tag === tag) useStore.getState().setSource({ kind: "tag", tag: next });
   });
@@ -232,14 +277,53 @@ export function renameTag(tag: string) {
 
 export async function deleteTag(tag: string) {
   const ids = useStore.getState().items.filter((i) => i.tags.includes(tag)).map((i) => i.id);
-  const ok = await ask(`Remove the tag "${tag}" from ${ids.length} item${ids.length === 1 ? "" : "s"}?`, {
-    title: "Delete tag",
-    kind: "warning",
-    okLabel: "Remove",
-    cancelLabel: "Cancel",
-  });
-  if (!ok) return;
-  await useStore.getState().change(ids, `tag:${tag}`, false);
+  if (ids.length) {
+    const ok = await ask(`Remove the tag "${tag}" from ${ids.length} item${ids.length === 1 ? "" : "s"}?`, {
+      title: "Delete tag",
+      kind: "warning",
+      okLabel: "Remove",
+      cancelLabel: "Cancel",
+    });
+    if (!ok) return;
+    await useStore.getState().change(ids, `tag:${tag}`, false);
+  }
+  if (useStore.getState().tagList.includes(tag)) await useStore.getState().setTagLive(tag, false);
   const src = useStore.getState().source;
   if (src.kind === "tag" && src.tag === tag) useStore.getState().setSource({ kind: "all" });
+}
+
+// ----- export ------------------------------------------------------------------
+
+/** Save the originals of the given items into one ZIP file. */
+export async function exportZip(ids: string[]) {
+  const st = useStore.getState();
+  const items = itemsByIds(ids);
+  if (!items.length) {
+    st.toast("Select the items to export first", "info");
+    return;
+  }
+  const base =
+    st.source.kind === "folder"
+      ? (st.folders.find((f) => f.id === (st.source as { id: string }).id)?.name ?? "Collector")
+      : items.length === 1
+        ? items[0].name
+        : "Collector export";
+  const dest = await save({
+    title: `Export ${items.length} item${items.length > 1 ? "s" : ""}`,
+    defaultPath: `${base.replace(/[<>:"/\\|?*]/g, "_")}.zip`,
+    filters: [{ name: "ZIP archive", extensions: ["zip"] }],
+  });
+  if (!dest) return;
+  useStore.setState({ progress: { done: 0, total: items.length } });
+  try {
+    const n = await api.exportZip(
+      items.map((i) => i.id),
+      dest,
+    );
+    st.toast(`Exported ${n} item${n > 1 ? "s" : ""} to ZIP`, "ok");
+  } catch (e) {
+    st.toast(`Export failed: ${errorText(e)}`, "error");
+  } finally {
+    useStore.setState({ progress: null });
+  }
 }

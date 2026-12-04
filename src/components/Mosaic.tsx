@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Flag, ImageOff, Play, X } from "lucide-react";
+import { Flag, ImageOff, Play, X } from "../icons";
 import { originalUrl, thumbUrl, type Item, type LibInfo } from "../api";
 import { dims, formatDuration } from "../filter";
 import { useStore, type Playback } from "../store";
@@ -9,6 +9,9 @@ import { StarIcon, labelColor } from "./common";
 
 const GAP = 10;
 const PAD = 18;
+
+/** Scroll position of the mosaic, kept while the single view is open. */
+const saved = { key: "", top: 0 };
 
 interface Pos {
   x: number;
@@ -28,6 +31,9 @@ export function Mosaic({ items }: { items: Item[] }) {
   const focusId = useStore((s) => s.focusId);
   const thumbVersion = useStore((s) => s.thumbVersion);
   const selected = useMemo(() => new Set(selection), [selection]);
+  const source = useStore((s) => s.source);
+  const scrollKey = JSON.stringify(source);
+  const restored = useRef(false);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -58,8 +64,7 @@ export function Mosaic({ items }: { items: Item[] }) {
     return { pos, total: Math.max(0, ...heights) };
   }, [items, width, zoom]);
 
-  // Keep the focused item in view when moving with the keyboard.
-  useEffect(() => {
+  const revealFocus = () => {
     const el = ref.current;
     if (!el || !focusId) return;
     const i = items.findIndex((it) => it.id === focusId);
@@ -68,11 +73,31 @@ export function Mosaic({ items }: { items: Item[] }) {
     const top = p.y + PAD;
     if (top < el.scrollTop) el.scrollTo({ top: top - 12 });
     else if (top + p.h > el.scrollTop + el.clientHeight) el.scrollTo({ top: top + p.h - el.clientHeight + 12 });
-  }, [focusId]); // eslint-disable-line react-hooks/exhaustive-deps
+  };
+
+  // Coming back from the single view: return to exactly where the mosaic was.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (restored.current || !el || !layout.pos.length) return;
+    restored.current = true;
+    if (saved.key === scrollKey) {
+      el.scrollTop = saved.top;
+      setView({ top: el.scrollTop, h: el.clientHeight });
+    }
+    revealFocus();
+  }, [layout]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keep the focused item in view when moving with the keyboard.
+  useEffect(revealFocus, [focusId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onScroll = () => {
     const el = ref.current;
-    if (el) setView({ top: el.scrollTop, h: el.clientHeight });
+    if (!el) return;
+    setView({ top: el.scrollTop, h: el.clientHeight });
+    if (restored.current) {
+      saved.key = scrollKey;
+      saved.top = el.scrollTop;
+    }
   };
 
   const overscan = 900;

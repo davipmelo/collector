@@ -1,11 +1,12 @@
 mod clip;
+mod export;
 mod color;
 mod importer;
 mod library;
 mod media;
 
 use base64::Engine;
-use importer::{ImportReport, Incoming, Source};
+use importer::{ImportReport, Incoming};
 use library::{FolderDto, ItemDto, LibInfo, Library};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -27,6 +28,7 @@ pub struct AppState {
     pub config: Mutex<AppConfig>,
     pub config_path: PathBuf,
     pub index_dir: PathBuf,
+    pub uploads_dir: PathBuf,
 }
 
 type Res<T> = Result<T, String>;
@@ -114,6 +116,11 @@ fn get_folders(state: State<AppState>) -> Res<Vec<FolderDto>> {
     state.with_lib(|l| l.folders())
 }
 
+#[tauri::command]
+fn get_tags(state: State<AppState>) -> Res<Vec<String>> {
+    state.with_lib(|l| l.tags())
+}
+
 #[derive(Deserialize)]
 struct Change {
     x: String,
@@ -131,7 +138,8 @@ fn apply_changes(state: State<AppState>, changes: Vec<Change>) -> Res<()> {
                     || c.f.starts_with("tag:")
                     || c.f.starts_with("folder:")
             }
-            "folder" => matches!(c.f.as_str(), "name" | "parent" | "color" | "deleted"),
+            "folder" => library::FOLDER_FIELDS.contains(&c.f.as_str()),
+            "tag" => c.f == "live" && !c.e.trim().is_empty(),
             _ => false,
         };
         if !ok {
@@ -151,7 +159,7 @@ fn create_folder(state: State<AppState>, name: String, parent: Option<String>) -
             l.op("set", "folder", &id, Some("parent"), json!(parent)),
         ];
         l.commit(ops)?;
-        Ok(FolderDto { id, name, parent, color: None, created_at: Some(library::now_ms()) })
+        Ok(FolderDto { id, name, parent, color: None, note: None, cover: None, created_at: Some(library::now_ms()) })
     })
 }
 
@@ -168,7 +176,7 @@ async fn import_paths(app: AppHandle, paths: Vec<String>, folder_id: Option<Stri
     let files = importer::expand_paths(&paths, &mut report);
     let incoming = files
         .into_iter()
-        .map(|p| Incoming { source: Source::Path(p), source_url: None })
+        .map(Incoming::path)
         .collect();
     run_import(app, incoming, folder_id, report).await
 }
@@ -182,34 +190,34 @@ async fn paste_clipboard(app: AppHandle, folder_id: Option<String>) -> Res<Impor
         let mut report = ImportReport::default();
         if !clip.files.is_empty() {
             let files = importer::expand_paths(&clip.files, &mut report);
-            let inc = files.into_iter().map(|p| Incoming { source: Source::Path(p), source_url: None }).collect();
+            let inc = files.into_iter().map(Incoming::path).collect();
             return Ok((inc, report));
         }
         for url in &clip.image_urls {
             if url.starts_with("data:") {
                 if let Some(data) = clip::decode_data_url(url) {
                     if media::sniff(&data).is_some() {
-                        return Ok((vec![Incoming { source: Source::Bytes { data, name: "Pasted image".into() }, source_url: None }], report));
+                        return Ok((vec![Incoming::bytes(data, "Pasted image".into())], report));
                     }
                 }
                 continue;
             }
             for cand in clip::candidates(url) {
-                if let Ok((data, name)) = clip::download(&cand) {
-                    return Ok((vec![Incoming { source: Source::Bytes { data, name }, source_url: Some(cand) }], report));
+                if let Ok((data, name, modified)) = clip::download(&cand) {
+                    return Ok((vec![Incoming::bytes(data, name).url(Some(cand)).created(modified, "web")], report));
                 }
             }
         }
         if let Some(png) = clip.png {
             let source_url = clip.image_urls.iter().find(|u| u.starts_with("http")).cloned();
             let name = format!("Pasted {}", chrono::Local::now().format("%Y-%m-%d %H-%M-%S"));
-            return Ok((vec![Incoming { source: Source::Bytes { data: png, name }, source_url }], report));
+            return Ok((vec![Incoming::bytes(png, name).url(source_url)], report));
         }
         if let Some(text) = clip.text {
             if text.starts_with("http://") || text.starts_with("https://") {
                 for cand in clip::candidates(&text) {
-                    if let Ok((data, name)) = clip::download(&cand) {
-                        return Ok((vec![Incoming { source: Source::Bytes { data, name }, source_url: Some(cand) }], report));
+                    if let Ok((data, name, modified)) = clip::download(&cand) {
+                        return Ok((vec![Incoming::bytes(data, name).url(Some(cand)).created(modified, "web")], report));
                     }
                 }
                 anyhow::bail!("Could not download an image or video from that link");
@@ -221,6 +229,128 @@ async fn paste_clipboard(app: AppHandle, folder_id: Option<String>) -> Res<Impor
     .map_err(err)?
     .map_err(anyerr)?;
     run_import(app, gathered.0, folder_id, gathered.1).await
+}
+
+/// Download an image or video from a link (an image dragged in from a browser).
+/// `urls` are tried in order; the first one that gives an image or video wins.
+#[tauri::command]
+async fn import_urls(app: AppHandle, urls: Vec<String>, page_url: Option<String>, folder_id: Option<String>) -> Res<ImportReport> {
+    let inc = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<Incoming> {
+        let mut last = anyhow::anyhow!("No image link found");
+        for url in &urls {
+            if url.starts_with("data:") {
+                if let Some(data) = clip::decode_data_url(url) {
+                    if media::sniff(&data).is_some() {
+                        return Ok(Incoming::bytes(data, "Dropped image".into()).url(page_url.clone()));
+                    }
+                }
+                continue;
+            }
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                continue;
+            }
+            for cand in clip::candidates(url) {
+                match clip::download(&cand) {
+                    Ok((data, name, modified)) => {
+                        return Ok(Incoming::bytes(data, name).url(Some(cand)).created(modified, "web"));
+                    }
+                    Err(e) => last = e,
+                }
+            }
+        }
+        Err(last)
+    })
+    .await
+    .map_err(err)?
+    .map_err(anyerr)?;
+    run_import(app, vec![inc], folder_id, ImportReport::default()).await
+}
+
+fn upload_path(state: &AppState, token: &str) -> Res<PathBuf> {
+    if token.len() != 32 || !token.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Bad upload".into());
+    }
+    std::fs::create_dir_all(&state.uploads_dir).map_err(err)?;
+    Ok(state.uploads_dir.join(format!("{token}.upload")))
+}
+
+/// Files dropped from other apps arrive as bytes, in chunks, into a temporary
+/// file; `upload_finish` then imports it like any other file.
+#[tauri::command]
+fn upload_begin(state: State<AppState>) -> Res<String> {
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    std::fs::write(upload_path(&state, &token)?, b"").map_err(err)?;
+    Ok(token)
+}
+
+#[tauri::command]
+fn upload_chunk(state: State<AppState>, request: tauri::ipc::Request<'_>) -> Res<()> {
+    use std::io::Write;
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("Expected raw bytes".into());
+    };
+    let token = request
+        .headers()
+        .get("x-token")
+        .and_then(|v| v.to_str().ok())
+        .ok_or("Missing upload token")?;
+    let path = upload_path(&state, token)?;
+    let mut f = std::fs::OpenOptions::new().append(true).open(&path).map_err(err)?;
+    f.write_all(data).map_err(err)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UploadMeta {
+    token: String,
+    name: String,
+    modified: Option<i64>,
+    created_from: Option<String>,
+    source_url: Option<String>,
+    folders: Option<Vec<String>>,
+}
+
+#[tauri::command]
+async fn upload_finish(app: AppHandle, files: Vec<UploadMeta>, folder_id: Option<String>) -> Res<ImportReport> {
+    let state = app.state::<AppState>();
+    let mut report = ImportReport::default();
+    let mut incoming = Vec::new();
+    for f in files {
+        let temp = upload_path(&state, &f.token)?;
+        let lower = f.name.to_lowercase();
+        let (stem, ext) = lower
+            .rsplit_once('.')
+            .map(|(_, e)| (f.name[..f.name.len() - e.len() - 1].to_string(), e.to_string()))
+            .unwrap_or((f.name.clone(), String::new()));
+        let ext = if media::is_supported(&ext) { ext } else { "bin".into() };
+        let path = state.uploads_dir.join(format!("{}.{ext}", f.token));
+        std::fs::rename(&temp, &path).map_err(err)?;
+        if ext == "bin" {
+            let mut head = [0u8; 64];
+            let n = std::io::Read::read(&mut std::fs::File::open(&path).map_err(err)?, &mut head).unwrap_or(0);
+            if media::sniff(&head[..n]).is_none() {
+                let _ = std::fs::remove_file(&path);
+                report.unsupported += 1;
+                continue;
+            }
+        }
+        let from = f.created_from.unwrap_or_else(|| "file".into());
+        let mut inc = Incoming::path(path).url(f.source_url).created(f.modified, &from);
+        inc.name = Some(stem);
+        inc.temp = true;
+        inc.folders = f.folders.unwrap_or_default();
+        incoming.push(inc);
+    }
+    run_import(app.clone(), incoming, folder_id, report).await
+}
+
+#[tauri::command]
+async fn export_zip(app: AppHandle, ids: Vec<String>, dest: String) -> Res<usize> {
+    let files = app.state::<AppState>().with_lib(|l| l.export_list(&ids))?;
+    tauri::async_runtime::spawn_blocking(move || export::write_zip(&app, files, Path::new(&dest)))
+        .await
+        .map_err(err)?
+        .map_err(anyerr)
 }
 
 #[tauri::command]
@@ -374,9 +504,14 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_drag::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let config_path = app.path().app_config_dir()?.join("config.json");
             let index_dir = app.path().app_data_dir()?.join("index");
+            let uploads_dir = app.path().app_cache_dir()?.join("uploads");
+            // Leftovers from an interrupted drop.
+            let _ = std::fs::remove_dir_all(&uploads_dir);
             let mut config: AppConfig = std::fs::read(&config_path)
                 .ok()
                 .and_then(|b| serde_json::from_slice(&b).ok())
@@ -390,6 +525,7 @@ pub fn run() {
                 config: Mutex::new(config),
                 config_path,
                 index_dir,
+                uploads_dir,
             };
             state.save_config();
             app.manage(state);
@@ -430,10 +566,16 @@ pub fn run() {
             open_library,
             get_items,
             get_folders,
+            get_tags,
             apply_changes,
             create_folder,
             import_paths,
             paste_clipboard,
+            import_urls,
+            upload_begin,
+            upload_chunk,
+            upload_finish,
+            export_zip,
             pending_media,
             set_client_media,
             copy_image,

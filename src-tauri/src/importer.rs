@@ -18,6 +18,39 @@ pub enum Source {
 pub struct Incoming {
     pub source: Source,
     pub source_url: Option<String>,
+    /// Name to use instead of the file's own.
+    pub name: Option<String>,
+    /// Creation time known from outside the file, and where it came from
+    /// ("web" for a download's Last-Modified, "file", "frame"…).
+    pub created: Option<(i64, String)>,
+    /// Extra folders to put the item in.
+    pub folders: Vec<String>,
+    /// The source is a temporary file that should be deleted afterwards.
+    pub temp: bool,
+}
+
+impl Incoming {
+    pub fn path(p: PathBuf) -> Self {
+        Incoming { source: Source::Path(p), source_url: None, name: None, created: None, folders: Vec::new(), temp: false }
+    }
+    pub fn bytes(data: Vec<u8>, name: String) -> Self {
+        Incoming {
+            source: Source::Bytes { data, name },
+            source_url: None,
+            name: None,
+            created: None,
+            folders: Vec::new(),
+            temp: false,
+        }
+    }
+    pub fn url(mut self, url: Option<String>) -> Self {
+        self.source_url = url;
+        self
+    }
+    pub fn created(mut self, t: Option<i64>, from: &str) -> Self {
+        self.created = t.map(|t| (t, from.to_string()));
+        self
+    }
 }
 
 #[derive(Serialize)]
@@ -105,12 +138,20 @@ struct Progress {
 pub fn import_all(app: &AppHandle, incoming: Vec<Incoming>, folder: Option<String>, mut report: ImportReport) -> ImportReport {
     let total = incoming.len();
     for (i, inc) in incoming.into_iter().enumerate() {
-        let name = match &inc.source {
-            Source::Path(p) => p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-            Source::Bytes { name, .. } => name.clone(),
+        let name = match (&inc.name, &inc.source) {
+            (Some(n), _) => n.clone(),
+            (None, Source::Path(p)) => p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+            (None, Source::Bytes { name, .. }) => name.clone(),
+        };
+        let temp = match (&inc.source, inc.temp) {
+            (Source::Path(p), true) => Some(p.clone()),
+            _ => None,
         };
         if let Err(e) = import_one(app, inc, folder.as_deref(), &mut report) {
             report.failed.push(Failed { name, error: format!("{e:#}") });
+        }
+        if let Some(t) = temp {
+            let _ = fs::remove_file(t);
         }
         let _ = app.emit("import-progress", Progress { done: i + 1, total });
     }
@@ -123,6 +164,12 @@ fn import_one(app: &AppHandle, inc: Incoming, folder: Option<&str>, report: &mut
     let (ext, name, size, hash, mtime) = match &inc.source {
         Source::Path(p) => {
             let mut ext = ext_of(p);
+            if !media::is_supported(&ext) {
+                let mut head = vec![0u8; 64];
+                let n = File::open(p).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
+                head.truncate(n);
+                ext = media::sniff(&head).ok_or_else(|| anyhow!("Unknown file type"))?.to_string();
+            }
             if ext == "jpeg" || ext == "jfif" {
                 ext = "jpg".into();
             }
@@ -192,10 +239,14 @@ fn import_one(app: &AppHandle, inc: Incoming, folder: Option<&str>, report: &mut
     } else {
         None
     };
-    let created = media
+    let name = inc.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or(name);
+    // Real creation date: camera (EXIF) first, then what the source told us, then the file date.
+    let created: Option<(i64, String)> = media
         .as_ref()
         .and_then(|m| media::exif_time_ms(&m["exif"]))
-        .or(mtime);
+        .map(|t| (t, "camera".to_string()))
+        .or(inc.created.clone())
+        .or(mtime.map(|t| (t, "file".to_string())));
 
     let mut guard = state.lib.lock().unwrap_or_else(|e| e.into_inner());
     let lib = guard.as_mut().ok_or_else(|| anyhow!("No library is open"))?;
@@ -213,10 +264,17 @@ fn import_one(app: &AppHandle, inc: Incoming, folder: Option<&str>, report: &mut
     if let Some(url) = &inc.source_url {
         ops.push(lib.op("set", "item", &id, Some("sourceUrl"), json!(url)));
     }
-    if let Some(c) = created {
-        ops.push(lib.op("set", "item", &id, Some("createdAt"), json!(c)));
+    if let Some((t, from)) = created {
+        ops.push(lib.op("set", "item", &id, Some("createdAt"), json!(t)));
+        ops.push(lib.op("set", "item", &id, Some("createdFrom"), json!(from)));
     }
+    let mut folders: Vec<&str> = inc.folders.iter().map(|s| s.as_str()).collect();
     if let Some(f) = folder {
+        folders.push(f);
+    }
+    folders.sort();
+    folders.dedup();
+    for f in folders {
         ops.push(lib.op("set", "item", &id, Some(&format!("folder:{f}")), json!(true)));
     }
     let has_media = media.is_some();

@@ -2,6 +2,30 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. While the app is in early development it stays on `0.0.x`.
 
+## 0.0.3 — 2026-12-03
+
+### New
+- **Automatic updates.** Collector checks for a new version when it opens and every hour, and offers "Update and restart". Settings → Updates has a "Check now" button. Your library is never touched by an update.
+- **Export** button next to Import: saves the originals of the selected items, unchanged, into a ZIP file. Also in the right-click menu, for a whole folder, and in the right panel.
+- **Capture frame** in the single view of a video (button or `C`): saves the current frame at the video's full resolution as a new image, in the same folders and with the same tags and source link.
+- **Drag images from the browser** into the window. The original is downloaded from its link (like pasting), and the source link is kept. Dropping on a folder in the sidebar files it there.
+- **Folder panel**: click a folder (with nothing selected) to see and edit its name, color, notes and location, plus item and subfolder counts, total size and cover. "Set as Folder Cover" in the right-click menu.
+- **Folder colors** (the 7 Effector colors). Subfolders without their own color use a lighter shade of their parent's.
+- **"+" next to Tags** in the sidebar: create a tag before using it.
+- **Creation date** in the right panel's top line. It comes from the camera (EXIF) when there is one, from the website for downloads, or from the file.
+- **Focus mode**: `F` hides every panel so only the gallery or the image is shown. `F` or `Esc` brings them back.
+- **Zoom bar** in the single view: Fit, 100%, −, +, and a percentage you can type. `Z` switches between Fit and 100%, `+`/`−` zoom.
+- Right click on an empty part of the gallery: Paste, Import, New folder.
+
+### Changed
+- `Delete` now depends on where you are: in a folder it takes the item out of that folder, in a tag it removes that tag, elsewhere it moves to Trash. `Ctrl/Cmd+Delete` always moves to Trash.
+- "Empty Trash" moved: right-click Trash in the sidebar, or use the button at the top of the Trash.
+- Import is a single button that opens its menu (files, a folder, paste).
+- Flat look, like Effector: solid yellow (#FFBB00) instead of gradients, plain black notifications, a flat app icon. Background grays unchanged.
+- New icons (Phosphor, the same set as Effector).
+- Leaving the single view returns the mosaic to exactly where it was. The "Mosaic" button in the single view was removed (use the toolbar, `G` or `Esc`).
+- Tauri updated to 2.12.
+
 ## 0.0.2 — 2026-12-03
 
 - Light theme, plus a "Match system" option (Settings → Appearance). Dark stays the default.
@@ -42,3 +66,5 @@ First version.
 - `Enter`/`Space` open or close an item, `G` mosaic, `E` single view, arrows to move
 - `Ctrl/Cmd+V` paste, `Ctrl/Cmd+C` copy, `Ctrl/Cmd+A` select all, `Ctrl/Cmd+I` import, `Ctrl/Cmd+F` search
 - `Delete` move to Trash, `Tab` hide/show side panels
+
+(0.0.3 adds `F` focus mode, `Z` fit/100%, `C` capture frame, `Ctrl/Cmd+Delete` Trash from anywhere.)

@@ -4,6 +4,10 @@ import {
   deleteFolder,
   deleteForever,
   deleteTag,
+  emptyTrash,
+  exportZip,
+  importDialog,
+  importFolderDialog,
   itemsByIds,
   newFolder,
   openSource,
@@ -40,20 +44,29 @@ export function itemMenu(x: number, y: number, clickedId: string) {
     entries.push({ label: navigator.userAgent.includes("Mac") ? "Show in Finder" : "Show in Explorer", onClick: () => reveal(first.id) });
     if (first.sourceUrl) entries.push({ label: "Open Source Link", onClick: () => openSource(first.sourceUrl!) });
   }
+  entries.push({ label: many ? `Export ${ids.length} Items as ZIP…` : "Export as ZIP…", onClick: () => exportZip(ids) });
   entries.push({ divider: true });
   if (inTrash) {
     entries.push({ label: "Restore", onClick: () => restore(ids) });
     entries.push({ label: "Delete Permanently…", danger: true, onClick: () => deleteForever(ids) });
   } else {
     const src = s.source;
+    const scoped = src.kind === "folder" || src.kind === "tag";
     if (src.kind === "folder") {
       const folder = s.folders.find((f) => f.id === src.id);
       entries.push({
         label: `Remove from “${folder?.name ?? "folder"}”`,
+        hint: "Del",
         onClick: () => s.change(ids, `folder:${src.id}`, false),
       });
     }
-    entries.push({ label: "Move to Trash", hint: "Del", danger: true, onClick: () => trash(ids) });
+    if (src.kind === "folder" && !many) {
+      entries.push({ label: "Set as Folder Cover", onClick: () => s.changeFolder(src.id, "cover", first.id) });
+    }
+    if (src.kind === "tag") {
+      entries.push({ label: `Remove Tag “${src.tag}”`, hint: "Del", onClick: () => s.change(ids, `tag:${src.tag}`, false) });
+    }
+    entries.push({ label: "Move to Trash", hint: scoped ? `${mod}Del` : "Del", danger: true, onClick: () => trash(ids) });
   }
   useUi.getState().openMenu(x, y, entries);
 }
@@ -62,6 +75,16 @@ export function folderMenu(x: number, y: number, id: string, name: string) {
   useUi.getState().openMenu(x, y, [
     { label: "New Subfolder…", onClick: () => newFolder(id) },
     { label: "Rename…", onClick: () => renameFolder(id, name) },
+    {
+      label: "Export Folder as ZIP…",
+      onClick: () => {
+        const ids = useStore
+          .getState()
+          .items.filter((i) => i.deletedAt === null && i.folders.includes(id))
+          .map((i) => i.id);
+        exportZip(ids);
+      },
+    },
     {
       label: "Move to Top Level",
       disabled: !useStore.getState().folders.find((f) => f.id === id)?.parent,
@@ -78,4 +101,27 @@ export function tagMenu(x: number, y: number, tag: string) {
     { divider: true },
     { label: "Delete Tag…", danger: true, onClick: () => deleteTag(tag) },
   ]);
+}
+
+export function trashMenu(x: number, y: number) {
+  const n = useStore.getState().items.filter((i) => i.deletedAt !== null).length;
+  useUi.getState().openMenu(x, y, [
+    { label: n ? `Empty Trash (${n})…` : "Trash is empty", danger: !!n, disabled: !n, onClick: () => emptyTrash() },
+  ]);
+}
+
+/** Right click on an empty part of the gallery. */
+export function backgroundMenu(x: number, y: number) {
+  const s = useStore.getState();
+  const entries: MenuEntry[] = [
+    { label: "Paste", hint: `${mod}V`, onClick: () => s.paste() },
+    { label: "Import Files…", hint: `${mod}I`, onClick: () => importDialog() },
+    { label: "Import a Folder…", onClick: () => importFolderDialog() },
+    { divider: true },
+    { label: s.source.kind === "folder" ? "New Subfolder…" : "New Folder…", onClick: () => newFolder(s.currentFolder()) },
+  ];
+  if (s.source.kind === "trash") {
+    entries.push({ divider: true }, { label: "Empty Trash…", danger: true, onClick: () => emptyTrash() });
+  }
+  useUi.getState().openMenu(x, y, entries);
 }

@@ -27,6 +27,8 @@ export interface Item {
   sourceUrl: string | null;
   importedAt: number;
   createdAt: number | null;
+  /** Where createdAt came from: "camera" (EXIF), "web", "file", "frame"… */
+  createdFrom: string | null;
   rating: number;
   flag: number;
   label: string | null;
@@ -43,6 +45,9 @@ export interface Folder {
   name: string;
   parent: string | null;
   color: string | null;
+  note: string | null;
+  /** Item id used as the folder's cover. */
+  cover: string | null;
   createdAt: number | null;
 }
 
@@ -71,10 +76,19 @@ export interface ImportReport {
 }
 
 export interface Change {
-  x: "item" | "folder";
+  x: "item" | "folder" | "tag";
   e: string;
   f: string;
   v: unknown;
+}
+
+export interface UploadMeta {
+  token: string;
+  name: string;
+  modified?: number | null;
+  createdFrom?: string | null;
+  sourceUrl?: string | null;
+  folders?: string[];
 }
 
 export const api = {
@@ -83,10 +97,19 @@ export const api = {
   openLibrary: (path: string) => invoke<LibInfo>("open_library", { path }),
   getItems: () => invoke<Item[]>("get_items"),
   getFolders: () => invoke<Folder[]>("get_folders"),
+  getTags: () => invoke<string[]>("get_tags"),
   applyChanges: (changes: Change[]) => invoke<void>("apply_changes", { changes }),
   createFolder: (name: string, parent: string | null) => invoke<Folder>("create_folder", { name, parent }),
   importPaths: (paths: string[], folderId: string | null) => invoke<ImportReport>("import_paths", { paths, folderId }),
   pasteClipboard: (folderId: string | null) => invoke<ImportReport>("paste_clipboard", { folderId }),
+  importUrls: (urls: string[], pageUrl: string | null, folderId: string | null) =>
+    invoke<ImportReport>("import_urls", { urls, pageUrl, folderId }),
+  uploadBegin: () => invoke<string>("upload_begin"),
+  uploadChunk: (token: string, bytes: Uint8Array) =>
+    invoke<void>("upload_chunk", bytes, { headers: { "x-token": token } }),
+  uploadFinish: (files: UploadMeta[], folderId: string | null) =>
+    invoke<ImportReport>("upload_finish", { files, folderId }),
+  exportZip: (ids: string[], dest: string) => invoke<number>("export_zip", { ids, dest }),
   pendingMedia: () => invoke<[string, string][]>("pending_media"),
   setClientMedia: (id: string, thumb: string | null, width: number, height: number, duration: number | null) =>
     invoke<void>("set_client_media", { id, thumb, width, height, duration }),

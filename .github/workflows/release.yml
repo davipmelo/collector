@@ -1,7 +1,8 @@
 name: Release
 
 # Builds the Windows and macOS installers when a version tag (v0.0.1, v0.0.2…)
-# is pushed, and attaches them to a draft GitHub release.
+# is pushed and publishes them as a GitHub release. The release also carries
+# latest.json and signatures, which the app's auto-updater reads.
 on:
   push:
     tags: ["v*"]
@@ -41,10 +42,14 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Collector ${{ github.ref_name }}"
           releaseBody: "See CHANGELOG.md for what changed."
-          releaseDraft: true
-          prerelease: true
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
           args: ${{ matrix.args }}

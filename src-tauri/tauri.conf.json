@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Collector",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "identifier": "com.davipmelo.collector",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -22,7 +22,7 @@
         "backgroundColor": "#121214",
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "dragDropEnabled": true
+        "dragDropEnabled": false
       }
     ],
     "security": {
@@ -44,6 +44,23 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "createUpdaterArtifacts": true,
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJBRjExNDBCNjQ5RDIzQTEKUldTaEk1MWtDeFR4dXV6UEdPQmxLOUhLdW9zVmp3TFMrN3kvTjBhS2xVaXdHMVJma1dnNWFTOEkK",
+      "endpoints": [
+        "https://github.com/davipmelo/collector/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Flag, Palette, Search, Shapes, Star, Tag, Tags, X, Film, SlidersHorizontal } from "lucide-react";
+import { Flag, Palette, Search, Shapes, Star, Tag, Tags, X, Film, SlidersHorizontal } from "../icons";
 import { useStore } from "../store";
 import { FAMILIES, LABELS, activeFilterCount, type Filters, type Orientation, type Tone } from "../filter";
 import { Popover, StarIcon } from "./common";

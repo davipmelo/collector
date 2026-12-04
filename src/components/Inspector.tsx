@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import { Copy, ExternalLink, FolderOpen, FolderPlus, RotateCcw, Trash2, X } from "lucide-react";
-import type { Item } from "../api";
+import { Copy, Download, ExternalLink, FolderOpen, FolderPlus, RotateCcw, Trash2, X } from "../icons";
+import { thumbUrl, type Folder, type Item } from "../api";
 import { useStore } from "../store";
 import { aspectLabel, dims, formatBytes, formatDuration, hostOf } from "../filter";
-import { copyImage, copyFiles, openSource, restore, reveal, trash } from "../actions";
+import { copyImage, copyFiles, exportZip, openSource, restore, reveal, trash } from "../actions";
+import { FOLDER_COLORS, folderColor } from "../folderColor";
 import { FlagPicker, LabelPicker, Popover, Stars } from "./common";
 
 export function Inspector() {
   const selection = useStore((s) => s.selection);
   const items = useStore((s) => s.items);
+  const source = useStore((s) => s.source);
   const selected = useMemo(() => {
     const set = new Set(selection);
     return items.filter((i) => set.has(i.id));
@@ -17,7 +19,7 @@ export function Inspector() {
   return (
     <aside className="sidebar right">
       <div className="side-scroll">
-        {selected.length === 0 && <LibrarySummary />}
+        {selected.length === 0 && (source.kind === "folder" ? <FolderPanel id={source.id} /> : <LibrarySummary />)}
         {selected.length === 1 && <Single item={selected[0]} />}
         {selected.length > 1 && <Multi items={selected} />}
       </div>
@@ -125,6 +127,7 @@ function TagEditor({ items }: { items: Item[] }) {
   }, [items]);
   const suggestions = useMemo(() => {
     const m = new Map<string, number>();
+    for (const t of useStore.getState().tagList) m.set(t, 0);
     for (const it of all) for (const t of it.tags) m.set(t, (m.get(t) ?? 0) + 1);
     const query = q.trim().toLowerCase();
     return [...m.entries()]
@@ -272,6 +275,12 @@ function Single({ item }: { item: Item }) {
         <div className="muted small">
           {item.ext.toUpperCase()} · {formatBytes(item.size)}
           {w ? ` · ${w} × ${h}` : ""}
+          {item.createdAt ? (
+            <span title={`Created ${new Date(item.createdAt).toLocaleString()}${fromText(item.createdFrom)}`}>
+              {" · "}
+              {formatDay(item.createdAt)}
+            </span>
+          ) : null}
         </div>
       </div>
 
@@ -365,7 +374,10 @@ function Single({ item }: { item: Item }) {
           {item.createdAt && (
             <>
               <dt>Created</dt>
-              <dd>{new Date(item.createdAt).toLocaleString()}</dd>
+              <dd>
+                {new Date(item.createdAt).toLocaleString()}
+                {item.createdFrom && <span className="muted">{fromText(item.createdFrom)}</span>}
+              </dd>
             </>
           )}
           {exif?.make && (
@@ -406,6 +418,9 @@ function Multi({ items }: { items: Item[] }) {
         <button className="ghost-btn small" onClick={() => copyFiles(ids)}>
           <Copy size={13} /> Copy files
         </button>
+        <button className="ghost-btn small" onClick={() => exportZip(ids)} title="Save the originals into a ZIP file">
+          <Download size={13} /> ZIP
+        </button>
         {inTrash ? (
           <button className="ghost-btn small" onClick={() => restore(ids)}>
             <RotateCcw size={13} /> Restore
@@ -424,6 +439,179 @@ function Multi({ items }: { items: Item[] }) {
         <FolderEditor items={items} />
       </Section>
       <div className="insp-hint">Changes here apply to all selected items.</div>
+    </>
+  );
+}
+
+function formatDay(t: number) {
+  return new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** Where a creation date came from, in words. */
+function fromText(from: string | null) {
+  switch (from) {
+    case "camera":
+      return " (from camera)";
+    case "web":
+      return " (from the website)";
+    case "file":
+      return " (file date)";
+    case "frame":
+      return " (frame captured)";
+    default:
+      return "";
+  }
+}
+
+/** Properties of the folder being viewed, when nothing is selected. */
+function FolderPanel({ id }: { id: string }) {
+  const folders = useStore((s) => s.folders);
+  const items = useStore((s) => s.items);
+  const lib = useStore((s) => s.lib)!;
+  const thumbVersion = useStore((s) => s.thumbVersion);
+  const changeFolder = useStore((s) => s.changeFolder);
+  const byId = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
+  const folder = byId.get(id);
+
+  const info = useMemo(() => {
+    const kids = (pid: string) => folders.filter((f) => f.parent === pid);
+    const all = new Set<string>([id]);
+    const queue = [id];
+    while (queue.length) for (const k of kids(queue.shift()!)) if (!all.has(k.id)) (all.add(k.id), queue.push(k.id));
+    let direct = 0,
+      total = 0,
+      size = 0;
+    let first: Item | null = null;
+    for (const it of items) {
+      if (it.deletedAt !== null) continue;
+      if (it.folders.includes(id)) {
+        direct++;
+        if (!first && it.media?.thumb) first = it;
+      }
+      if (it.folders.some((f) => all.has(f))) {
+        total++;
+        size += it.size;
+      }
+    }
+    return { direct, total, size, subfolders: all.size - 1, descendants: all, first };
+  }, [folders, items, id]);
+
+  if (!folder) return null;
+  const color = folderColor(folder, byId);
+  const coverItem = (folder.cover && items.find((i) => i.id === folder.cover && i.deletedAt === null)) || info.first;
+  const cover = coverItem ? thumbUrl(lib, coverItem, thumbVersion) : null;
+  const pathOf = (f: Folder) => {
+    const parts: string[] = [];
+    let cur: Folder | undefined = f;
+    for (let g = 0; cur && g < 20; g++) {
+      parts.unshift(cur.name);
+      cur = cur.parent ? byId.get(cur.parent) : undefined;
+    }
+    return parts.join(" / ");
+  };
+  const parents = folders
+    .filter((f) => !info.descendants.has(f.id))
+    .map((f) => ({ id: f.id, path: pathOf(f) }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+
+  return (
+    <>
+      <div className="folder-cover" style={color ? { borderColor: color.hex } : undefined}>
+        {cover ? <img src={cover} alt="" draggable={false} /> : <FolderOpen size={34} />}
+      </div>
+      <div className="insp-title">
+        <TextField value={folder.name} placeholder="Folder name" onCommit={(v) => v.trim() && changeFolder(id, "name", v.trim())} />
+        <div className="muted small">
+          {info.direct.toLocaleString()} item{info.direct === 1 ? "" : "s"}
+          {info.subfolders ? ` · ${info.subfolders} subfolder${info.subfolders === 1 ? "" : "s"}` : ""} · {formatBytes(info.size)}
+        </div>
+      </div>
+
+      <Section title="Color">
+        <div className="folder-colors">
+          <button
+            className={`fc none ${!folder.color ? "on" : ""}`}
+            title={color?.inherited ? "Same as the parent folder" : "No color"}
+            onClick={() => changeFolder(id, "color", null)}
+            style={!folder.color && color ? { background: color.hex } : undefined}
+          >
+            {!color && <X size={11} />}
+          </button>
+          {FOLDER_COLORS.map((c) => (
+            <button
+              key={c.key}
+              className={`fc ${folder.color === c.key ? "on" : ""}`}
+              style={{ background: c.hex }}
+              title={c.name}
+              onClick={() => changeFolder(id, "color", c.key)}
+            />
+          ))}
+        </div>
+        <div className="muted small">
+          {folder.color ? "Subfolders without their own color use a lighter shade of this one." : color?.inherited ? "Using a lighter shade of the parent folder's color." : "No color."}
+        </div>
+      </Section>
+
+      <Section title="Notes">
+        <TextField value={folder.note ?? ""} placeholder="Write a note about this folder…" multiline onCommit={(v) => changeFolder(id, "note", v || null)} />
+      </Section>
+
+      <Section title="Location">
+        <select className="field" value={folder.parent ?? ""} onChange={(e) => changeFolder(id, "parent", e.target.value || null)}>
+          <option value="">Top level</option>
+          {parents.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.path}
+            </option>
+          ))}
+        </select>
+      </Section>
+
+      <Section
+        title="Cover"
+        action={
+          folder.cover ? (
+            <button className="icon-btn tiny" title="Use the first item again" onClick={() => changeFolder(id, "cover", null)}>
+              <X size={12} />
+            </button>
+          ) : null
+        }
+      >
+        <div className="muted small">
+          {folder.cover ? "Chosen by you." : "The first item is used."} Right-click an item in this folder and choose “Set as Folder Cover” to change it.
+        </div>
+      </Section>
+
+      <Section title="Information">
+        <dl className="info">
+          <dt>Items</dt>
+          <dd>{info.direct.toLocaleString()}</dd>
+          {info.subfolders > 0 && (
+            <>
+              <dt>With subfolders</dt>
+              <dd>{info.total.toLocaleString()}</dd>
+              <dt>Subfolders</dt>
+              <dd>{info.subfolders}</dd>
+            </>
+          )}
+          <dt>Total size</dt>
+          <dd>{formatBytes(info.size)}</dd>
+          {folder.createdAt && (
+            <>
+              <dt>Created</dt>
+              <dd>{new Date(folder.createdAt).toLocaleString()}</dd>
+            </>
+          )}
+        </dl>
+      </Section>
+      <div className="insp-actions">
+        <button
+          className="ghost-btn small"
+          onClick={() => exportZip(items.filter((i) => i.deletedAt === null && i.folders.includes(id)).map((i) => i.id))}
+        >
+          <Download size={13} /> Export folder as ZIP
+        </button>
+      </div>
     </>
   );
 }

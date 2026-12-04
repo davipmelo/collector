@@ -190,7 +190,8 @@ pub fn decode_data_url(u: &str) -> Option<Vec<u8>> {
 }
 
 /// Download a file and make sure it is an image or a video.
-pub fn download(url: &str) -> Result<(Vec<u8>, String)> {
+/// A downloaded file: bytes, a name taken from the link, and the server's Last-Modified time.
+pub fn download(url: &str) -> Result<(Vec<u8>, String, Option<i64>)> {
     let client = reqwest::blocking::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
         .timeout(Duration::from_secs(180))
@@ -202,6 +203,12 @@ pub fn download(url: &str) -> Result<(Vec<u8>, String)> {
     if !resp.status().is_success() {
         bail!("Download failed ({})", resp.status());
     }
+    let modified = resp
+        .headers()
+        .get(reqwest::header::LAST_MODIFIED)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| chrono::DateTime::parse_from_rfc2822(v).ok())
+        .map(|d| d.timestamp_millis());
     let bytes = resp.bytes()?.to_vec();
     if crate::media::sniff(&bytes).is_none() {
         bail!("The link is not an image or video");
@@ -215,7 +222,7 @@ pub fn download(url: &str) -> Result<(Vec<u8>, String)> {
         })
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Download".into());
-    Ok((bytes, name))
+    Ok((bytes, name, modified))
 }
 
 fn urlencoding_decode(s: &str) -> String {

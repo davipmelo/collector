@@ -20,7 +20,9 @@
 ## Visualizações
 
 - **Mosaico** (estilo Pinterest): visualização principal
-- **Imagem única**: um item em tela cheia, navegando com as setas
+- **Imagem única**: um item em tela cheia, navegando com as setas. Barra de zoom (Ajustar, 100%, −, +, porcentagem editável); `Z` alterna Ajustar/100%. Voltar ao mosaico restaura a posição exata
+- **Modo foco** (`F`): esconde todos os painéis, só a galeria ou a imagem
+- Vídeos: **capturar frame** (`C`) salva o quadro atual como nova imagem
 - Grade fixa e lista ficam **fora** do escopo (decisão do usuário)
 
 ## Entrada de conteúdo
@@ -36,14 +38,29 @@
 - Clique direito → **Copiar**: coloca a imagem no clipboard para colar em Canva, Docs, Figma etc.
 - Clique direito → **Copiar arquivo**: copia o arquivo original (vídeos, GIFs animados)
 - **Arrastar para fora** do app: leva o arquivo original para qualquer programa ou pasta
-- Clique direito → **Mostrar no Explorer/Finder**, **Exportar**
+- Clique direito → **Mostrar no Explorer/Finder**
+- Botão **Exportar** (ao lado de Importar): ZIP com os originais dos itens selecionados, sem alteração. PDF no futuro
 
 ## Marcações
 
 - **Estrelas** de 1 a 5 (teclas 1–5, 0 remove)
 - **Escolhida / Rejeitada** (teclas P / X, U remove)
 - **Rótulos de cor** (vermelho, amarelo, verde, azul, roxo)
-- **Tags**, **notas** e **URL de origem**
+- **Tags** (podem ser criadas antes de usar, pelo + na barra lateral), **notas** e **URL de origem**
+- **Data de criação** real: câmera (EXIF) → site (Last-Modified) → arquivo
+
+## Pastas
+
+- Clicar numa pasta mostra suas propriedades no painel direito: nome, cor, notas, local, contagens, tamanho, capa
+- 7 cores (as do Effector). Subpastas sem cor própria usam um tom mais claro da cor da pasta-mãe
+
+## Excluir
+
+- Numa pasta: `Delete` tira o item **só daquela pasta**
+- Numa tag: `Delete` remove **aquela tag**
+- Em Todos os itens e demais vistas: `Delete` manda para a **Lixeira**
+- `Ctrl/Cmd+Delete` manda para a Lixeira de qualquer lugar
+- Esvaziar a Lixeira: clique direito na Lixeira ou botão no topo dela
 
 ## Barra de filtros
 
@@ -90,7 +107,12 @@ Só os itens visíveis na tela tocam, para manter o desempenho.
 ## Aparência
 
 - Tema **escuro** (padrão), **claro** ou **seguir o sistema**, em Configurações
-- Cinza-chumbo com detalhes em degradê dourado
+- Cinza-chumbo com destaque amarelo sólido (#FFBB00), visual flat como o Effector, sem degradês
+- Ícones Phosphor (os mesmos do Effector)
+
+## Atualizações
+
+- O app verifica novas versões ao abrir e a cada hora (GitHub Releases) e oferece "Atualizar e reiniciar"
 
 ## Idioma
 

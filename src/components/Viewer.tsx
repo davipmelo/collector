@@ -1,14 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, LayoutGrid } from "lucide-react";
-import { originalUrl, thumbUrl, type Item } from "../api";
+import { Camera, ChevronLeft, ChevronRight, Minus, Plus } from "../icons";
+import { errorText, originalUrl, thumbUrl, type Item } from "../api";
 import { dims } from "../filter";
 import { useStore } from "../store";
+import { useUi } from "../actions";
+import { uploadFiles } from "../drop";
 import { itemMenu } from "./menus";
+
+function isTyping(t: EventTarget | null) {
+  const el = t as HTMLElement | null;
+  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+}
 
 export function Viewer({ items }: { items: Item[] }) {
   const focusId = useStore((s) => s.focusId);
   const lib = useStore((s) => s.lib)!;
   const all = useStore((s) => s.items);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const index = items.findIndex((i) => i.id === focusId);
   const item = index >= 0 ? items[index] : all.find((i) => i.id === focusId);
 
@@ -29,9 +37,6 @@ export function Viewer({ items }: { items: Item[] }) {
   return (
     <div className="viewer">
       <div className="viewer-top">
-        <button className="ghost-btn" onClick={() => useStore.getState().setView("mosaic")} title="Back to mosaic (G or Esc)">
-          <LayoutGrid size={15} /> Mosaic
-        </button>
         <div className="viewer-title">
           <span className="name">{item.name}</span>
           {index >= 0 && (
@@ -40,19 +45,28 @@ export function Viewer({ items }: { items: Item[] }) {
             </span>
           )}
         </div>
-        <div style={{ width: 96 }} />
       </div>
       <div className="viewer-stage" onContextMenu={(e) => (e.preventDefault(), itemMenu(e.clientX, e.clientY, item.id))}>
         {item.kind === "video" ? (
-          <video
-            key={item.id}
-            className="viewer-video"
-            src={originalUrl(lib, item)}
-            poster={thumbUrl(lib, item, item.media?.phash ?? 0) ?? undefined}
-            controls
-            autoPlay
-            loop
-          />
+          <>
+            <video
+              key={item.id}
+              ref={videoRef}
+              className="viewer-video"
+              src={originalUrl(lib, item)}
+              poster={thumbUrl(lib, item, item.media?.phash ?? 0) ?? undefined}
+              crossOrigin="anonymous"
+              controls
+              autoPlay
+              loop
+            />
+            <div className="viewer-tools">
+              <button className="ghost-btn small" onClick={() => captureFrame(videoRef.current, item)} title="Save the current frame as a new image (C)">
+                <Camera size={14} /> Capture frame
+              </button>
+            </div>
+            <FrameKey video={videoRef} item={item} />
+          </>
         ) : (
           <ZoomImage key={item.id} item={item} />
         )}
@@ -71,6 +85,71 @@ export function Viewer({ items }: { items: Item[] }) {
   );
 }
 
+/** C captures the current video frame. */
+function FrameKey({ video, item }: { video: React.RefObject<HTMLVideoElement | null>; item: Item }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target) || useUi.getState().prompt) return;
+      if (e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        captureFrame(video.current, item);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [video, item]);
+  return null;
+}
+
+function timeLabel(t: number) {
+  const m = Math.floor(t / 60);
+  const s = Math.floor(t % 60);
+  const ms = Math.floor((t % 1) * 1000);
+  return `${m}m${String(s).padStart(2, "0")}s${String(ms).padStart(3, "0")}`;
+}
+
+/** Save the video's current frame, at the video's full resolution, as a new PNG item. */
+async function captureFrame(video: HTMLVideoElement | null, item: Item) {
+  const st = useStore.getState();
+  if (!video || !video.videoWidth) {
+    st.toast("The video is not ready yet", "info");
+    return;
+  }
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext("2d")!.drawImage(video, 0, 0);
+    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/png"));
+    if (!blob) throw new Error("Could not read the frame");
+    useStore.setState({ progress: { done: 0, total: 0 } });
+    const r = await uploadFiles(
+      [
+        {
+          blob,
+          name: `${item.name} – frame ${timeLabel(video.currentTime)}.png`,
+          modified: Date.now(),
+          createdFrom: "frame",
+          sourceUrl: item.sourceUrl,
+          folders: item.folders,
+        },
+      ],
+      null,
+    );
+    // Same tags as the video.
+    for (const t of item.tags) await st.change(r.imported, `tag:${t}`, true);
+    if (r.imported.length) st.toast(`Frame at ${timeLabel(video.currentTime).replace(/s\d+$/, "s")} saved`, "ok");
+    else if (r.duplicates.length) st.toast("That frame is already in the library", "warn");
+    st.reload();
+  } catch (e) {
+    st.toast(`Could not capture the frame: ${errorText(e)}`, "error");
+  } finally {
+    useStore.setState({ progress: null });
+  }
+}
+
+const STEPS = [0.05, 0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.5, 2, 3, 4, 6, 8];
+
 function ZoomImage({ item }: { item: Item }) {
   const lib = useStore((s) => s.lib)!;
   const ref = useRef<HTMLDivElement>(null);
@@ -79,6 +158,7 @@ function ZoomImage({ item }: { item: Item }) {
   const [zoom, setZoom] = useState<number | null>(null);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [loaded, setLoaded] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
   const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
 
   useLayoutEffect(() => {
@@ -97,14 +177,34 @@ function ZoomImage({ item }: { item: Item }) {
     if (zoom === null) setPan({ x: 0, y: 0 });
   }, [zoom]);
 
-  const zoomAt = (next: number, cx: number, cy: number) => {
+  const zoomAt = (next: number, cx?: number, cy?: number) => {
+    next = Math.min(8, Math.max(Math.min(fit, 0.05), next));
     const rect = ref.current!.getBoundingClientRect();
-    const mx = cx - rect.left - rect.width / 2;
-    const my = cy - rect.top - rect.height / 2;
+    const mx = cx === undefined ? 0 : cx - rect.left - rect.width / 2;
+    const my = cy === undefined ? 0 : cy - rect.top - rect.height / 2;
     const k = next / scale;
     setPan((p) => ({ x: mx - (mx - p.x) * k, y: my - (my - p.y) * k }));
-    setZoom(next <= fit + 1e-6 ? null : next);
+    setZoom(Math.abs(next - fit) < 1e-6 ? null : next);
   };
+  const step = (dir: 1 | -1) => {
+    const next = dir > 0 ? STEPS.find((s) => s > scale + 1e-3) : [...STEPS].reverse().find((s) => s < scale - 1e-3);
+    zoomAt(next ?? scale);
+  };
+  const toggle = () => (zoom === null ? zoomAt(1) : setZoom(null));
+
+  // Z: fit ↔ 100%.  + / −: zoom in and out.
+  const keys = useRef({ toggle, step });
+  keys.current = { toggle, step };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target) || useUi.getState().prompt) return;
+      if (e.key.toLowerCase() === "z") (e.preventDefault(), keys.current.toggle());
+      else if (e.key === "+" || e.key === "=") (e.preventDefault(), keys.current.step(1));
+      else if (e.key === "-" || e.key === "_") (e.preventDefault(), keys.current.step(-1));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const thumb = thumbUrl(lib, item, item.media?.phash ?? 0);
   const style = {
@@ -112,15 +212,19 @@ function ZoomImage({ item }: { item: Item }) {
     height: nh * scale,
     transform: `translate(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y}px))`,
   };
+  const pct = Math.round(scale * 100);
+
+  const commitPct = () => {
+    const v = parseFloat((editing ?? "").replace(",", "."));
+    setEditing(null);
+    if (v > 0) zoomAt(v / 100);
+  };
 
   return (
     <div
       ref={ref}
       className={`zoom-stage ${zoom !== null ? "zoomed" : ""}`}
-      onWheel={(e) => {
-        const next = Math.min(8, Math.max(fit * 0.5, scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
-        zoomAt(next, e.clientX, e.clientY);
-      }}
+      onWheel={(e) => zoomAt(scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX, e.clientY)}
       onDoubleClick={(e) => (zoom === null ? zoomAt(1 > fit ? 1 : fit * 2, e.clientX, e.clientY) : setZoom(null))}
       onPointerDown={(e) => {
         if (zoom === null || e.button !== 0) return;
@@ -146,7 +250,39 @@ function ZoomImage({ item }: { item: Item }) {
           setLoaded(true);
         }}
       />
-      <div className="zoom-level">{Math.round(scale * 100)}%</div>
+      <div className="zoom-bar" onDoubleClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
+        <button className={zoom === null ? "on" : ""} onClick={() => setZoom(null)} title="Fit to window (Z)">
+          Fit
+        </button>
+        <button className={zoom !== null && Math.abs(scale - 1) < 1e-3 ? "on" : ""} onClick={() => zoomAt(1)} title="Actual size (Z)">
+          100%
+        </button>
+        <span className="zoom-sep" />
+        <button onClick={() => step(-1)} title="Zoom out (−)">
+          <Minus size={13} />
+        </button>
+        {editing !== null ? (
+          <input
+            className="zoom-input"
+            autoFocus
+            value={editing}
+            onChange={(e) => setEditing(e.target.value)}
+            onBlur={commitPct}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commitPct();
+              if (e.key === "Escape") setEditing(null);
+              e.stopPropagation();
+            }}
+          />
+        ) : (
+          <button className="zoom-pct" onClick={() => setEditing(String(pct))} title="Type a zoom level">
+            {pct}%
+          </button>
+        )}
+        <button onClick={() => step(1)} title="Zoom in (+)">
+          <Plus size={13} />
+        </button>
+      </div>
     </div>
   );
 }

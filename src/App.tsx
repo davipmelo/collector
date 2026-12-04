@@ -1,19 +1,19 @@
 import { useEffect, useMemo, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ClipboardPaste, ImagePlus, SearchX } from "lucide-react";
+import { ClipboardPaste, ImagePlus, SearchX } from "./icons";
 import { useStore } from "./store";
 import { inSource, matches, sortItems, type Source } from "./filter";
-import { copySmart, importDialog, isDraggingOut, trash, useUi } from "./actions";
+import { copySmart, importDialog, removeSmart, useUi } from "./actions";
+import { installDrop } from "./drop";
+import { backgroundMenu } from "./components/menus";
+import { startUpdateChecks } from "./updater";
 import { Sidebar } from "./components/Sidebar";
 import { Inspector } from "./components/Inspector";
 import { Toolbar } from "./components/Toolbar";
 import { FilterBar } from "./components/FilterBar";
 import { Mosaic } from "./components/Mosaic";
 import { Viewer } from "./components/Viewer";
-import { ContextMenu, DropOverlay, Prompt, Settings, Toasts, Welcome } from "./components/Overlays";
-import { GradientDefs } from "./components/common";
-import { useDrop } from "./components/dropState";
+import { ContextMenu, DropOverlay, Prompt, Settings, Toasts, UpdatePrompt, Welcome } from "./components/Overlays";
 import type { Item } from "./api";
 import { useTheme } from "./theme";
 
@@ -80,18 +80,27 @@ export default function App() {
     const offs: Promise<() => void>[] = [
       listen("library-changed", () => useStore.getState().reload()),
       listen<{ done: number; total: number }>("import-progress", (e) => useStore.setState({ progress: e.payload })),
+      listen<{ done: number; total: number }>("export-progress", (e) =>
+        useStore.setState({ progress: { ...e.payload, label: "Exporting" } }),
+      ),
     ];
-    return () => offs.forEach((p) => p.then((f) => f()));
+    const stopUpdates = startUpdateChecks();
+    const stopDrop = installDrop();
+    return () => {
+      offs.forEach((p) => p.then((f) => f()));
+      stopUpdates();
+      stopDrop();
+    };
   }, []);
 
   if (!app) return <div className="splash" />;
   return (
     <>
-      <GradientDefs />
       {lib ? <Main /> : <Welcome />}
       <ContextMenu />
       <Prompt />
       <Toasts />
+      <UpdatePrompt />
     </>
   );
 }
@@ -140,6 +149,11 @@ function Main() {
         importDialog();
         return;
       }
+      if (mod && (e.key === "Delete" || e.key === "Backspace")) {
+        e.preventDefault();
+        removeSmart(sel, true);
+        return;
+      }
       if (mod && k === "f") {
         e.preventDefault();
         useStore.setState({ showFilters: true });
@@ -155,7 +169,8 @@ function Main() {
         return;
       }
       if (e.key === "Escape") {
-        if (s.view === "single") s.setView("mosaic");
+        if (s.focusMode) s.setFocusMode(false);
+        else if (s.view === "single") s.setView("mosaic");
         else s.select([], null, null);
         return;
       }
@@ -165,6 +180,7 @@ function Main() {
         else if (s.focusId) s.setView("single");
         return;
       }
+      if (k === "f") return s.setFocusMode(!s.focusMode);
       if (k === "g") return s.setView("mosaic");
       if (k === "e") return s.setView("single");
 
@@ -186,7 +202,7 @@ function Main() {
       if (!sel.length) return;
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
-        if (s.source.kind !== "trash") trash(sel);
+        removeSmart(sel);
         return;
       }
       if (/^[0-5]$/.test(e.key)) return s.change(sel, "rating", Number(e.key));
@@ -204,60 +220,27 @@ function Main() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Files dropped on the window: import them, or file dragged items into a folder.
-  useEffect(() => {
-    let paths: string[] = [];
-    const folderAt = (x: number, y: number) => {
-      const dpr = window.devicePixelRatio || 1;
-      const el = document.elementFromPoint(x / dpr, y / dpr) as HTMLElement | null;
-      return el?.closest<HTMLElement>("[data-folder-id]")?.dataset.folderId ?? null;
-    };
-    const un = getCurrentWebview().onDragDropEvent((ev) => {
-      const p = ev.payload;
-      const drop = useDrop.getState();
-      const lib = useStore.getState().lib;
-      const ownItem = (path: string) => !!lib && path.startsWith(lib.itemsDir);
-      if (p.type === "enter") {
-        paths = p.paths;
-        const internal = isDraggingOut() || (paths.length > 0 && paths.every(ownItem));
-        drop.set({ external: !internal && paths.length > 0, folderId: folderAt(p.position.x, p.position.y) });
-      } else if (p.type === "over") {
-        drop.set({ folderId: folderAt(p.position.x, p.position.y) });
-      } else if (p.type === "leave") {
-        drop.set({ external: false, folderId: null });
-      } else if (p.type === "drop") {
-        const folderId = folderAt(p.position.x, p.position.y);
-        drop.set({ external: false, folderId: null });
-        const dropped = p.paths.length ? p.paths : paths;
-        if (!dropped.length || !lib) return;
-        if (dropped.every(ownItem)) {
-          if (!folderId) return;
-          const ids = dropped
-            .map((x) => x.slice(lib.itemsDir.length + 1).split(/[\\/]/)[0])
-            .filter(Boolean);
-          const folder = useStore.getState().folders.find((f) => f.id === folderId);
-          useStore.getState().change(ids, `folder:${folderId}`, true);
-          useStore.getState().toast(`Added ${ids.length > 1 ? `${ids.length} items` : "item"} to “${folder?.name}”`, "ok");
-        } else {
-          useStore.getState().importPaths(dropped.filter((x) => !ownItem(x)), folderId ?? undefined);
-        }
-      }
-    });
-    return () => {
-      un.then((f) => f());
-    };
-  }, []);
-
+  const focusMode = useStore((s) => s.focusMode);
   const title = sourceTitle(source, folders);
-  const cols = `${prefs.showLeft ? "248px" : "0px"} 1fr ${prefs.showRight ? "300px" : "0px"}`;
+  const showLeft = prefs.showLeft && !focusMode;
+  const showRight = prefs.showRight && !focusMode;
+  const cols = `${showLeft ? "248px" : "0px"} 1fr ${showRight ? "300px" : "0px"}`;
 
   return (
-    <div className="app" style={{ gridTemplateColumns: cols }}>
-      {prefs.showLeft ? <Sidebar /> : <div />}
+    <div className={`app ${focusMode ? "focus-mode" : ""}`} style={{ gridTemplateColumns: cols }}>
+      {showLeft ? <Sidebar /> : <div />}
       <main className="center">
-        <Toolbar title={title} count={visible.length} />
-        {showFilters && view === "mosaic" && <FilterBar />}
-        <div className="stage">
+        {!focusMode && <Toolbar title={title} count={visible.length} />}
+        {showFilters && view === "mosaic" && !focusMode && <FilterBar />}
+        <div
+          className="stage"
+          onContextMenu={(e) => {
+            // Tiles and the viewer open their own menu; anywhere else gets Paste/Import.
+            if (e.defaultPrevented) return;
+            e.preventDefault();
+            backgroundMenu(e.clientX, e.clientY);
+          }}
+        >
           {view === "single" ? (
             <Viewer items={visible} />
           ) : visible.length ? (
@@ -278,7 +261,7 @@ function Main() {
         </div>
         <DropOverlay />
       </main>
-      {prefs.showRight ? <Inspector /> : <div />}
+      {showRight ? <Inspector /> : <div />}
       <Settings />
     </div>
   );
@@ -312,7 +295,7 @@ function Empty({ kind }: { kind: "library" | "filtered" | "trash" | "loading" })
     return (
       <div className="empty">
         <h2>Trash is empty</h2>
-        <p>Items you delete stay here until you empty the Trash.</p>
+        <p>Items moved to Trash stay here until you empty it.</p>
       </div>
     );
   return (
