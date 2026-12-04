@@ -48,6 +48,8 @@ export interface Folder {
   note: string | null;
   /** Item id used as the folder's cover. */
   cover: string | null;
+  /** Crop anchor of the cover, as a CSS object-position ("50% 30%"). Null = centered. */
+  coverPos: string | null;
   createdAt: number | null;
 }
 

@@ -1,5 +1,6 @@
 // Previews for formats the Rust side cannot decode (video, AVIF, HEIC, SVG):
-// the webview decodes them, draws a frame and hands back a JPEG.
+// the webview decodes them, draws a frame and hands back a JPEG (a PNG when
+// the image has transparency, so it shows without a background).
 
 import { api, originalUrl, type Item, type LibInfo } from "./api";
 import { useStore } from "./store";
@@ -28,6 +29,18 @@ function toBase64(blob: Blob): Promise<string> {
 function canvasJpeg(c: HTMLCanvasElement): Promise<string> {
   return new Promise((res, rej) =>
     c.toBlob((b) => (b ? toBase64(b).then(res, rej) : rej(new Error("encode failed"))), "image/jpeg", 0.86),
+  );
+}
+
+function hasAlpha(c: HTMLCanvasElement) {
+  const data = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+  for (let i = 3; i < data.length; i += 4) if (data[i] < 250) return true;
+  return false;
+}
+
+function canvasPng(c: HTMLCanvasElement): Promise<string> {
+  return new Promise((res, rej) =>
+    c.toBlob((b) => (b ? toBase64(b).then(res, rej) : rej(new Error("encode failed"))), "image/png"),
   );
 }
 
@@ -81,11 +94,8 @@ async function imagePreview(url: string, ext: string): Promise<Preview> {
     h = 1024;
   }
   const c = canvasFor(w, h);
-  const ctx = c.getContext("2d")!;
-  ctx.fillStyle = "#1c1c20";
-  ctx.fillRect(0, 0, c.width, c.height);
-  ctx.drawImage(img, 0, 0, c.width, c.height);
-  return { thumb: await canvasJpeg(c), w, h, dur: null };
+  c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+  return { thumb: await (hasAlpha(c) ? canvasPng(c) : canvasJpeg(c)), w, h, dur: null };
 }
 
 async function processOne(lib: LibInfo, id: string, ext: string) {
@@ -130,8 +140,5 @@ export async function copyViaCanvas(lib: LibInfo, item: Item) {
   c.width = img.naturalWidth || 1024;
   c.height = img.naturalHeight || 1024;
   c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
-  const b64 = await new Promise<string>((res, rej) =>
-    c.toBlob((b) => (b ? toBase64(b).then(res, rej) : rej(new Error("encode failed"))), "image/png"),
-  );
-  await api.copyPng(b64);
+  await api.copyPng(await canvasPng(c));
 }

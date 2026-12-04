@@ -5,6 +5,7 @@ import { useUi } from "../actions";
 import { useStore, type Playback, type Theme } from "../store";
 import { api, errorText } from "../api";
 import { useDrop } from "./dropState";
+import { BrandMark } from "./common";
 import { useUpdate } from "../updater";
 
 export function ContextMenu() {
@@ -271,7 +272,7 @@ export function Welcome() {
   return (
     <div className="welcome" data-tauri-drag-region>
       <div className="welcome-card">
-        <div className="brand-mark big" />
+        <BrandMark big />
         <h1>
           Welcome to <span className="grad-text">Collector</span>
         </h1>

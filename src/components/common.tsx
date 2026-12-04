@@ -111,3 +111,59 @@ export function Popover({
     </div>
   );
 }
+
+/** The app icon (a yellow archive box on a dark tile), same drawing as src-tauri/icons/icon-source.svg. */
+export function BrandMark({ big }: { big?: boolean }) {
+  return (
+    <svg className={`brand-mark ${big ? "big" : ""}`} viewBox="64 64 896 896" aria-hidden="true">
+      <rect x="64" y="64" width="896" height="896" rx="210" fill="#18181b" />
+      <rect x="236" y="262" width="552" height="120" rx="40" fill="#ffbb00" />
+      <rect x="272" y="410" width="480" height="380" rx="40" fill="#ffbb00" />
+      <rect x="422" y="500" width="180" height="64" rx="32" fill="#18181b" />
+    </svg>
+  );
+}
+
+/**
+ * A slider that snaps to a fixed list of values, with a tick under each one.
+ * `value` may be off-list (an old saved setting): the thumb shows the nearest step.
+ */
+export function StepSlider({
+  steps,
+  value,
+  onChange,
+  className = "",
+  title,
+  format,
+}: {
+  steps: number[];
+  value: number;
+  onChange: (v: number) => void;
+  className?: string;
+  title?: string;
+  format?: (v: number) => string;
+}) {
+  let index = 0;
+  steps.forEach((s, i) => {
+    if (Math.abs(s - value) < Math.abs(steps[index] - value)) index = i;
+  });
+  const last = steps.length - 1;
+  return (
+    <div className={`step-slider ${className}`} title={title}>
+      <div className="step-ticks" aria-hidden="true">
+        {steps.map((s, i) => (
+          <span key={s} className={i <= index ? "on" : ""} style={{ left: `${(i / last) * 100}%` }} />
+        ))}
+      </div>
+      <input
+        type="range"
+        min={0}
+        max={last}
+        step={1}
+        value={index}
+        aria-valuetext={format ? format(steps[index]) : String(steps[index])}
+        onChange={(e) => onChange(steps[Number(e.target.value)])}
+      />
+    </div>
+  );
+}

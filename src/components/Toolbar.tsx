@@ -12,11 +12,15 @@ import {
   SlidersHorizontal,
   Square,
   Trash2,
+  Upload,
 } from "../icons";
 import { useStore } from "../store";
 import { emptyTrash, exportZip, importDialog, importFolderDialog } from "../actions";
 import { activeFilterCount, type SortKey } from "../filter";
-import { Popover } from "./common";
+import { Popover, StepSlider } from "./common";
+
+/** Thumbnail sizes (px) the mosaic zoom slider snaps to. */
+export const ZOOM_STEPS = [100, 140, 190, 250, 330, 440, 560];
 
 const SORTS: { key: SortKey; label: string }[] = [
   { key: "imported", label: "Date added" },
@@ -73,15 +77,13 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
         </div>
 
         {view === "mosaic" && (
-          <input
+          <StepSlider
             className="zoom-slider"
-            type="range"
-            min={140}
-            max={560}
-            step={10}
+            steps={ZOOM_STEPS}
             value={prefs.zoom}
-            onChange={(e) => setPrefs({ zoom: Number(e.target.value) })}
+            onChange={(zoom) => setPrefs({ zoom })}
             title="Thumbnail size"
+            format={(v) => `${v} px`}
           />
         )}
 
@@ -131,12 +133,12 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
           onClick={() => exportZip(useStore.getState().selection)}
           title={nSelected ? `Export the ${nSelected} selected item${nSelected > 1 ? "s" : ""} as a ZIP` : "Select items to export them as a ZIP"}
         >
-          <Download size={15} /> Export
+          <Upload size={15} /> Export
         </button>
 
         <div className="pop-anchor">
           <button className="primary-btn" onClick={() => setImportOpen((o) => !o)} title={`Import (${mod}I opens the file picker)`}>
-            <ImagePlus size={15} /> Import
+            <Download size={15} /> Import
           </button>
           <Popover open={importOpen} onClose={() => setImportOpen(false)} align="right" className="menu-pop">
             <button className="pop-row" onClick={() => (setImportOpen(false), importDialog())}>

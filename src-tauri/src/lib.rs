@@ -159,7 +159,7 @@ fn create_folder(state: State<AppState>, name: String, parent: Option<String>) -
             l.op("set", "folder", &id, Some("parent"), json!(parent)),
         ];
         l.commit(ops)?;
-        Ok(FolderDto { id, name, parent, color: None, note: None, cover: None, created_at: Some(library::now_ms()) })
+        Ok(FolderDto { id, name, parent, color: None, note: None, cover: None, cover_pos: None, created_at: Some(library::now_ms()) })
     })
 }
 

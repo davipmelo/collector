@@ -2,6 +2,27 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. While the app is in early development it stays on `0.0.x`.
 
+## 0.1.0 — 2026-12-04
+
+### New
+- **New icon**: a yellow archive box, the box where your visual references live.
+- **Reframe a folder cover**: drag the cover in the folder panel to choose which part shows. Double-click centers it again.
+- **Amount** slider in the Exact color filter: find images where the color covers a little, some, half or most of the picture, not just images that contain it.
+- **New color picker** for Exact color, in the app's own style: color square, hue bar, hex field and your last used colors.
+- A vertical line joins each folder to its subfolders in the sidebar.
+
+### Changed
+- The mosaic size slider now moves in 7 steps, marked on the track, and the smallest size is smaller than before.
+- The folder cover fills the whole width at the top of the right panel, without the colored border.
+- Import now has the down-arrow icon and Export an up-arrow icon.
+- The tag count sits next to "Tags" in the sidebar: "Tags (12)".
+
+### Fixed
+- Automatic updates: the 0.0.3 installers were never published because the release build failed, so there was nothing to update to. Fixed in the release setup.
+- Transparent SVG, AVIF and HEIC images showed a dark box behind them in the mosaic. Their previews are redone once with transparency.
+- The Location list in the folder panel opened with light colors in the dark theme.
+- "Export folder as ZIP" in the folder panel had uneven space above and below.
+
 ## 0.0.3 — 2026-12-03
 
 ### New

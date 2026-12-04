@@ -61,7 +61,7 @@ export function itemMenu(x: number, y: number, clickedId: string) {
       });
     }
     if (src.kind === "folder" && !many) {
-      entries.push({ label: "Set as Folder Cover", onClick: () => s.changeFolder(src.id, "cover", first.id) });
+      entries.push({ label: "Set as Folder Cover", onClick: () => s.changeFolder(src.id, "cover", first.id).then(() => s.changeFolder(src.id, "coverPos", null)) });
     }
     if (src.kind === "tag") {
       entries.push({ label: `Remove Tag “${src.tag}”`, hint: "Del", onClick: () => s.change(ids, `tag:${src.tag}`, false) });

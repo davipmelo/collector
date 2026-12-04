@@ -19,7 +19,7 @@
 
 ## Visualizações
 
-- **Mosaico** (estilo Pinterest): visualização principal
+- **Mosaico** (estilo Pinterest): visualização principal. Tamanho das miniaturas em 7 níveis (100 a 560 px), marcados no slider
 - **Imagem única**: um item em tela cheia, navegando com as setas. Barra de zoom (Ajustar, 100%, −, +, porcentagem editável); `Z` alterna Ajustar/100%. Voltar ao mosaico restaura a posição exata
 - **Modo foco** (`F`): esconde todos os painéis, só a galeria ou a imagem
 - Vídeos: **capturar frame** (`C`) salva o quadro atual como nova imagem
@@ -52,6 +52,9 @@
 ## Pastas
 
 - Clicar numa pasta mostra suas propriedades no painel direito: nome, cor, notas, local, contagens, tamanho, capa
+- A capa ocupa toda a largura no topo do painel. Arrastar a capa escolhe o enquadramento (guardado na pasta como `coverPos`); duplo clique centraliza
+- Na barra lateral, uma linha vertical liga a pasta às suas subpastas
+- **Uncategorized** mostra os itens que não estão em nenhuma pasta
 - 7 cores (as do Effector). Subpastas sem cor própria usam um tom mais claro da cor da pasta-mãe
 
 ## Excluir
@@ -72,7 +75,8 @@ Combinação livre de filtros:
 - Tipo de arquivo (imagem, vídeo, GIF, formato)
 - **Proporção**: retrato, paisagem, quadrado, panorâmica, ou faixa customizada
 - Resolução
-- **Cor predominante**: famílias de cor, conta-gotas com tolerância, P&B, quente/fria, clara/escura
+- **Cor predominante**: famílias de cor, P&B, quente/fria, clara/escura
+- **Cor exata**: seletor de cor próprio do app, tolerância e **quantidade** na imagem (qualquer, pouco 10%, algum 25%, metade 50%, maioria 75%), calculada pela paleta de cada item
 - Data de importação e data de criação
 - Site de origem
 - Duração (vídeos)

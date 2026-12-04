@@ -2,7 +2,12 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Flag, Palette, Search, Shapes, Star, Tag, Tags, X, Film, SlidersHorizontal } from "../icons";
 import { useStore } from "../store";
 import { FAMILIES, LABELS, activeFilterCount, type Filters, type Orientation, type Tone } from "../filter";
-import { Popover, StarIcon } from "./common";
+import { Popover, StarIcon, StepSlider } from "./common";
+import { ColorPicker } from "./ColorPicker";
+
+/** How much of the image the exact color must cover; 0 = any amount. */
+const AMOUNT_STEPS = [0, 0.1, 0.25, 0.5, 0.75];
+const AMOUNT_LABELS: Record<number, string> = { 0: "Any", 0.1: "A little", 0.25: "Some", 0.5: "Half", 0.75: "Most" };
 
 function toggle<T>(arr: T[], v: T): T[] {
   return arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
@@ -60,6 +65,7 @@ export function FilterBar() {
   const items = useStore((s) => s.items);
   const n = activeFilterCount(f);
   const [tagQuery, setTagQuery] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const allTags = useMemo(() => {
     const m = new Map<string, number>();
@@ -221,29 +227,46 @@ export function FilterBar() {
             </button>
           ))}
         </div>
-        <div className="pop-title">Exact color</div>
+        <div className="pop-title">
+          Exact color
+          {f.colorHex && (
+            <button className="icon-btn tiny ml-auto" title="Clear exact color" onClick={() => up({ colorHex: null })}>
+              <X size={12} />
+            </button>
+          )}
+        </div>
         <div className="exact-color">
-          <input
-            type="color"
-            value={f.colorHex ?? "#ffbe2e"}
-            onChange={(e) => up({ colorHex: e.target.value })}
+          <button
+            className={`color-well ${f.colorHex ? "" : "unset"} ${pickerOpen ? "open" : ""}`}
+            style={f.colorHex ? { background: f.colorHex } : undefined}
+            title={f.colorHex ? `${f.colorHex} — click to change` : "Pick a color"}
+            onClick={() => setPickerOpen((o) => !o)}
           />
-          <div className="tol">
-            <span className="muted">Tolerance</span>
+          <div className={`tol ${f.colorHex ? "" : "off"}`}>
+            <div className="tol-head">
+              <span className="muted">Tolerance</span>
+            </div>
             <input
               type="range"
               min={6}
               max={45}
               value={f.colorTolerance}
+              disabled={!f.colorHex}
               onChange={(e) => up({ colorTolerance: Number(e.target.value) })}
             />
+            <div className="tol-head">
+              <span className="muted">Amount in the image</span>
+              <span className="tol-value">{AMOUNT_LABELS[f.colorAmount] ?? "Any"}</span>
+            </div>
+            <StepSlider
+              steps={AMOUNT_STEPS}
+              value={f.colorAmount}
+              onChange={(colorAmount) => f.colorHex && up({ colorAmount })}
+              format={(v) => (v ? `at least ${Math.round(v * 100)}%` : "any amount")}
+            />
           </div>
-          {f.colorHex && (
-            <button className="icon-btn tiny" title="Clear" onClick={() => up({ colorHex: null })}>
-              <X size={12} />
-            </button>
-          )}
         </div>
+        {pickerOpen && <ColorPicker value={f.colorHex ?? "#ffbb00"} onChange={(colorHex) => up({ colorHex })} />}
       </Chip>
 
       <Chip

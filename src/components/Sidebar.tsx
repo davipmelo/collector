@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { BrandMark } from "./common";
 import {
   ChevronRight,
   Clock,
@@ -110,7 +111,7 @@ export function Sidebar() {
   return (
     <aside className="sidebar left">
       <div className={`brand ${platform === "macos" ? "mac" : ""}`} data-tauri-drag-region>
-        <div className="brand-mark" />
+        <BrandMark />
         <span className="brand-name" data-tauri-drag-region>
           Collector
         </span>
@@ -152,8 +153,9 @@ export function Sidebar() {
 
         <div className="side-section">
           <div className="side-head">
-            <span>Tags</span>
-            <span className="side-head-count">{tagTotal || ""}</span>
+            <span>
+              Tags{tagTotal > 0 && <span className="side-head-count">({tagTotal})</span>}
+            </span>
             <button className="icon-btn" title="New tag" onClick={() => newTag()}>
               <Plus size={14} />
             </button>
@@ -244,8 +246,14 @@ function FolderRow({
         <span className="nav-label">{folder.name}</span>
         <span className="nav-count">{counts.get(folder.id) ?? 0}</span>
       </div>
-      {expanded &&
-        kids.map((k) => <FolderRow key={k.id} folder={k} depth={depth + 1} tree={tree} byId={byId} counts={counts} />)}
+      {expanded && kids.length > 0 && (
+        // The vertical guide runs under this folder's chevron, so its subfolders read as one group.
+        <div className="folder-children" style={{ "--guide-x": `${17 + depth * 14}px` } as React.CSSProperties}>
+          {kids.map((k) => (
+            <FolderRow key={k.id} folder={k} depth={depth + 1} tree={tree} byId={byId} counts={counts} />
+          ))}
+        </div>
+      )}
     </>
   );
 }

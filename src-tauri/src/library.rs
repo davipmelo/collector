@@ -27,7 +27,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub const FORMAT_VERSION: i64 = 1;
-const SCHEMA_VERSION: &str = "2";
+const SCHEMA_VERSION: &str = "3";
 const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 const SNAPSHOTS_KEPT: usize = 30;
 
@@ -116,6 +116,8 @@ pub struct FolderDto {
     pub color: Option<String>,
     pub note: Option<String>,
     pub cover: Option<String>,
+    /// Where the cover image is anchored when cropped, as a CSS object-position ("50% 30%").
+    pub cover_pos: Option<String>,
     pub created_at: Option<i64>,
 }
 
@@ -216,7 +218,7 @@ impl Library {
              CREATE TABLE IF NOT EXISTS item_tags(item_id TEXT, tag TEXT, PRIMARY KEY(item_id, tag));
              CREATE TABLE IF NOT EXISTS item_folders(item_id TEXT, folder_id TEXT, PRIMARY KEY(item_id, folder_id));
              CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY, name TEXT, parent TEXT,
-                deleted INTEGER NOT NULL DEFAULT 0, color TEXT, note TEXT, cover TEXT, created_at INTEGER);
+                deleted INTEGER NOT NULL DEFAULT 0, color TEXT, note TEXT, cover TEXT, cover_pos TEXT, created_at INTEGER);
              CREATE TABLE IF NOT EXISTS tags(name TEXT PRIMARY KEY, live INTEGER NOT NULL DEFAULT 0);
              CREATE TABLE IF NOT EXISTS clocks(x TEXT, e TEXT, f TEXT, t INTEGER, d TEXT, s INTEGER,
                 PRIMARY KEY(x, e, f));
@@ -534,7 +536,7 @@ impl Library {
 
     pub fn folders(&self) -> Result<Vec<FolderDto>> {
         let mut st = self.db.prepare(
-            "SELECT id, name, parent, color, note, cover, created_at FROM folders
+            "SELECT id, name, parent, color, note, cover, cover_pos, created_at FROM folders
              WHERE deleted = 0 AND name IS NOT NULL ORDER BY name COLLATE NOCASE",
         )?;
         let rows = st.query_map([], |r| {
@@ -545,7 +547,8 @@ impl Library {
                 color: r.get(3)?,
                 note: r.get(4)?,
                 cover: r.get(5)?,
-                created_at: r.get(6)?,
+                cover_pos: r.get(6)?,
+                created_at: r.get(7)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -590,7 +593,13 @@ impl Library {
     pub fn pending_media(&self) -> Result<Vec<(String, String)>> {
         let mut st = self
             .db
-            .prepare("SELECT id, ext FROM items WHERE ext IS NOT NULL AND has_media = 0")?;
+            // Also redo still images whose webview preview predates transparent previews
+            // (made before 0.1.0 on a solid background; those lack "pv").
+            .prepare(
+                "SELECT id, ext FROM items WHERE ext IS NOT NULL AND (has_media = 0 OR (
+                    ext IN ('svg', 'avif', 'heic', 'heif') AND deleted_at IS NULL
+                    AND json_extract(media, '$.thumb') = 'jpg' AND json_extract(media, '$.pv') IS NULL))",
+            )?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
@@ -758,6 +767,7 @@ fn apply(tx: &Transaction, op: &Op) -> Result<()> {
                 "color" => tx.execute("UPDATE folders SET color=?2 WHERE id=?1", params![op.e, v.as_str()])?,
                 "note" => tx.execute("UPDATE folders SET note=?2 WHERE id=?1", params![op.e, v.as_str()])?,
                 "cover" => tx.execute("UPDATE folders SET cover=?2 WHERE id=?1", params![op.e, v.as_str()])?,
+                "coverPos" => tx.execute("UPDATE folders SET cover_pos=?2 WHERE id=?1", params![op.e, v.as_str()])?,
                 "deleted" => tx.execute(
                     "UPDATE folders SET deleted=?2 WHERE id=?1",
                     params![op.e, v.as_bool().unwrap_or(false) as i64],
@@ -784,7 +794,7 @@ pub const ITEM_FIELDS: &[&str] = &[
     "media",
 ];
 
-pub const FOLDER_FIELDS: &[&str] = &["name", "parent", "color", "note", "cover", "deleted"];
+pub const FOLDER_FIELDS: &[&str] = &["name", "parent", "color", "note", "cover", "coverPos", "deleted"];
 
 fn set_item_field(tx: &Transaction, id: &str, f: &str, v: &Value) -> Result<()> {
     if let Some(tag) = f.strip_prefix("tag:") {

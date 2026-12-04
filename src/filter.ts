@@ -50,6 +50,8 @@ export interface Filters {
   colors: string[];
   colorHex: string | null;
   colorTolerance: number;
+  /** Minimum share of the image (0-1) the exact color must cover; 0 = any amount. */
+  colorAmount: number;
   tones: Tone[];
   tags: string[];
   tagMode: "any" | "all";
@@ -68,6 +70,7 @@ export const emptyFilters: Filters = {
   colors: [],
   colorHex: null,
   colorTolerance: 20,
+  colorAmount: 0,
   tones: [],
   tags: [],
   tagMode: "any",
@@ -229,12 +232,16 @@ export function matches(it: Item, f: Filters): boolean {
     const pal = it.media?.palette;
     if (!pal) return false;
     const target = labOf(f.colorHex);
-    const hit = pal.some(([hex, s]) => {
-      if (s < 0.06) return false;
+    // Palette entries close enough to the color; their shares add up to how much of the image it covers.
+    let covered = 0;
+    let present = false;
+    for (const [hex, s] of pal) {
       const l = labOf(hex);
-      const d = Math.hypot(l[0] - target[0], l[1] - target[1], l[2] - target[2]);
-      return d <= f.colorTolerance;
-    });
+      if (Math.hypot(l[0] - target[0], l[1] - target[1], l[2] - target[2]) > f.colorTolerance) continue;
+      covered += s;
+      if (s >= 0.06) present = true;
+    }
+    const hit = f.colorAmount > 0 ? covered >= f.colorAmount : present;
     if (!hit) return false;
   }
   if (f.tones.length && !f.tones.every((t) => matchesTone(it, t))) return false;

@@ -19,7 +19,7 @@ const PREFS_KEY = "collector.prefs";
 const defaultPrefs: Prefs = {
   theme: "dark",
   playback: "hover",
-  zoom: 260,
+  zoom: 250,
   sort: { key: "imported", desc: true },
   showLeft: true,
   showRight: true,

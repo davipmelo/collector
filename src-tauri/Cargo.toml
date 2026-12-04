@@ -1,6 +1,6 @@
 [package]
 name = "collector"
-version = "0.0.3"
+version = "0.1.0"
 description = "Collector - personal library for visual references"
 authors = ["Davi Melo"]
 edition = "2024"

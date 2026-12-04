@@ -193,15 +193,18 @@ pub fn analyze(img: &DynamicImage, dir: &Path, exif: Value) -> Result<Value> {
 }
 
 /// Media record from a preview made by the webview (videos, AVIF, HEIC, SVG).
-pub fn analyze_client_thumb(jpeg: &[u8], w: u32, h: u32, dur: Option<f64>, dir: &Path) -> Result<Value> {
-    let img = image::load_from_memory(jpeg).context("reading preview")?;
-    write_atomic(&dir.join("thumb.jpg"), jpeg)?;
-    let _ = fs::remove_file(dir.join("thumb.png"));
+/// The preview is a PNG when the image has transparency, otherwise a JPEG.
+pub fn analyze_client_thumb(bytes: &[u8], w: u32, h: u32, dur: Option<f64>, dir: &Path) -> Result<Value> {
+    let img = image::load_from_memory(bytes).context("reading preview")?;
+    let (ext, other) = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { ("png", "jpg") } else { ("jpg", "png") };
+    write_atomic(&dir.join(format!("thumb.{ext}")), bytes)?;
+    let _ = fs::remove_file(dir.join(format!("thumb.{other}")));
     let small = img.thumbnail(96, 96).to_rgba8();
     let (palette, fam, lum) = color::analyze(&small);
     Ok(json!({
         "w": w, "h": h, "dur": dur,
-        "thumb": "jpg",
+        "thumb": ext,
+        "pv": 2, // preview version: 2 = keeps transparency
         "palette": palette, "fam": fam, "lum": lum,
         "phash": dhash(&img),
     }))

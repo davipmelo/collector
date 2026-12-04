@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Copy, Download, ExternalLink, FolderOpen, FolderPlus, RotateCcw, Trash2, X } from "../icons";
+import { Copy, ExternalLink, FolderOpen, FolderPlus, RotateCcw, Trash2, Upload, X } from "../icons";
 import { thumbUrl, type Folder, type Item } from "../api";
 import { useStore } from "../store";
 import { aspectLabel, dims, formatBytes, formatDuration, hostOf } from "../filter";
@@ -419,7 +419,7 @@ function Multi({ items }: { items: Item[] }) {
           <Copy size={13} /> Copy files
         </button>
         <button className="ghost-btn small" onClick={() => exportZip(ids)} title="Save the originals into a ZIP file">
-          <Download size={13} /> ZIP
+          <Upload size={13} /> ZIP
         </button>
         {inTrash ? (
           <button className="ghost-btn small" onClick={() => restore(ids)}>
@@ -516,9 +516,7 @@ function FolderPanel({ id }: { id: string }) {
 
   return (
     <>
-      <div className="folder-cover" style={color ? { borderColor: color.hex } : undefined}>
-        {cover ? <img src={cover} alt="" draggable={false} /> : <FolderOpen size={34} />}
-      </div>
+      <FolderCover src={cover} pos={folder.coverPos} onChange={(p) => changeFolder(id, "coverPos", p)} />
       <div className="insp-title">
         <TextField value={folder.name} placeholder="Folder name" onCommit={(v) => v.trim() && changeFolder(id, "name", v.trim())} />
         <div className="muted small">
@@ -571,14 +569,18 @@ function FolderPanel({ id }: { id: string }) {
         title="Cover"
         action={
           folder.cover ? (
-            <button className="icon-btn tiny" title="Use the first item again" onClick={() => changeFolder(id, "cover", null)}>
+            <button
+              className="icon-btn tiny"
+              title="Use the first item again"
+              onClick={() => changeFolder(id, "cover", null).then(() => changeFolder(id, "coverPos", null))}
+            >
               <X size={12} />
             </button>
           ) : null
         }
       >
         <div className="muted small">
-          {folder.cover ? "Chosen by you." : "The first item is used."} Right-click an item in this folder and choose “Set as Folder Cover” to change it.
+          {folder.cover ? "Chosen by you." : "The first item is used."} Right-click an item in this folder and choose “Set as Folder Cover” to change it. Drag the cover to reframe it; double-click to center it again.
         </div>
       </Section>
 
@@ -609,9 +611,75 @@ function FolderPanel({ id }: { id: string }) {
           className="ghost-btn small"
           onClick={() => exportZip(items.filter((i) => i.deletedAt === null && i.folders.includes(id)).map((i) => i.id))}
         >
-          <Download size={13} /> Export folder as ZIP
+          <Upload size={13} /> Export folder as ZIP
         </button>
       </div>
     </>
+  );
+}
+
+/** Parses "x% y%" into numbers; anything else means centered. */
+function parsePos(pos: string | null): [number, number] {
+  const m = pos?.match(/^(-?[\d.]+)% (-?[\d.]+)%$/);
+  return m ? [Number(m[1]), Number(m[2])] : [50, 50];
+}
+
+/**
+ * Full-width folder cover. Dragging it moves which part of the image shows in the crop
+ * (saved as the folder's coverPos); double-click centers it again.
+ */
+function FolderCover({ src, pos, onChange }: { src: string | null; pos: string | null; onChange: (pos: string | null) => void }) {
+  const [live, setLive] = useState<[number, number] | null>(null);
+  const [x, y] = live ?? parsePos(pos);
+  if (!src) {
+    return (
+      <div className="folder-cover empty">
+        <FolderOpen size={34} />
+      </div>
+    );
+  }
+  const onPointerDown = (e: React.PointerEvent<HTMLImageElement>) => {
+    if (e.button !== 0) return;
+    const img = e.currentTarget;
+    const box = img.getBoundingClientRect();
+    const scale = Math.max(box.width / img.naturalWidth, box.height / img.naturalHeight);
+    // How far the image sticks out of the frame on each axis, in screen pixels.
+    const overX = img.naturalWidth * scale - box.width;
+    const overY = img.naturalHeight * scale - box.height;
+    if (overX < 1 && overY < 1) return;
+    const start = { px: e.clientX, py: e.clientY, x, y };
+    let last: [number, number] = [x, y];
+    img.setPointerCapture(e.pointerId);
+    const clamp = (v: number) => Math.round(Math.min(100, Math.max(0, v)) * 10) / 10;
+    const move = (ev: PointerEvent) => {
+      last = [
+        overX >= 1 ? clamp(start.x - ((ev.clientX - start.px) / overX) * 100) : start.x,
+        overY >= 1 ? clamp(start.y - ((ev.clientY - start.py) / overY) * 100) : start.y,
+      ];
+      setLive(last);
+    };
+    const up = () => {
+      img.removeEventListener("pointermove", move);
+      img.removeEventListener("pointerup", up);
+      img.removeEventListener("pointercancel", up);
+      if (last[0] !== start.x || last[1] !== start.y) {
+        Promise.resolve(onChange(`${last[0]}% ${last[1]}%`)).finally(() => setLive(null));
+      } else setLive(null);
+    };
+    img.addEventListener("pointermove", move);
+    img.addEventListener("pointerup", up);
+    img.addEventListener("pointercancel", up);
+  };
+  return (
+    <div className={`folder-cover ${live ? "dragging" : ""}`} title="Drag to reframe the cover · double-click to center">
+      <img
+        src={src}
+        alt=""
+        draggable={false}
+        style={{ objectPosition: `${x}% ${y}%` }}
+        onPointerDown={onPointerDown}
+        onDoubleClick={() => pos && onChange(null)}
+      />
+    </div>
   );
 }

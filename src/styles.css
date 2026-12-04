@@ -475,28 +475,13 @@ textarea.field {
 .brand-mark {
   width: 22px;
   height: 22px;
-  border-radius: 7px;
-  background: var(--grad);
-  position: relative;
   flex-shrink: 0;
-}
-.brand-mark::after {
-  content: "";
-  position: absolute;
-  inset: 6px 6px 6px 6px;
-  border-radius: 3px;
-  background: rgba(27, 19, 3, 0.85);
-  clip-path: polygon(0 0, 100% 0, 100% 45%, 45% 45%, 45% 100%, 0 100%);
+  display: block;
 }
 .brand-mark.big {
   width: 56px;
   height: 56px;
-  border-radius: 17px;
   margin: 0 auto 22px;
-}
-.brand-mark.big::after {
-  inset: 15px;
-  border-radius: 6px;
 }
 .brand-name {
   font-size: 15px;
@@ -525,7 +510,20 @@ textarea.field {
 }
 .side-head-count {
   font-weight: 500;
-  padding-right: 8px;
+  margin-left: 5px;
+}
+.folder-children {
+  position: relative;
+}
+.folder-children::before {
+  content: "";
+  position: absolute;
+  left: var(--guide-x);
+  top: 2px;
+  bottom: 2px;
+  width: 1px;
+  background: var(--line-3);
+  pointer-events: none;
 }
 .nav-item {
   position: relative;
@@ -700,7 +698,53 @@ textarea.field {
   padding: 0 7px;
 }
 .zoom-slider {
-  width: 110px;
+  width: 120px;
+}
+/* Slider that snaps to steps: a dot on the track marks each step. */
+.step-slider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 18px;
+}
+.step-slider input[type="range"] {
+  position: relative;
+  width: 100%;
+  margin: 0;
+  background: transparent;
+  z-index: 1;
+}
+.step-slider::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 4px;
+  background: var(--bg-4);
+}
+.step-ticks {
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  top: 50%;
+  height: 0;
+}
+.step-ticks span {
+  position: absolute;
+  top: -3px;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-radius: 50%;
+  background: var(--text-3);
+  opacity: 0.55;
+}
+.step-ticks span.on {
+  background: var(--accent, #ffbb00);
+  opacity: 0.9;
 }
 input[type="range"] {
   -webkit-appearance: none;
@@ -1016,31 +1060,118 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .exact-color {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: flex-start;
+  gap: 12px;
 }
-.exact-color input[type="color"] {
-  width: 38px;
-  height: 30px;
-  padding: 0;
-  border: 1px solid var(--line-2);
-  border-radius: 8px;
-  background: none;
+.color-well {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  margin-top: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--line-3);
   cursor: pointer;
 }
-.exact-color input[type="color"]::-webkit-color-swatch-wrapper {
-  padding: 3px;
+.color-well.unset {
+  background: conic-gradient(#ff5a5a, #ffbb00, #5ad16a, #4aa8ff, #a46bff, #ff5a5a);
 }
-.exact-color input[type="color"]::-webkit-color-swatch {
-  border: none;
-  border-radius: 5px;
+.color-well.open {
+  box-shadow: 0 0 0 2px var(--bg-1), 0 0 0 4px var(--accent);
 }
 .tol {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   font-size: 11px;
+}
+.tol.off {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.tol input[type="range"] {
+  width: 100%;
+}
+.tol-head {
+  display: flex;
+  justify-content: space-between;
+}
+.tol-head + .step-slider,
+.tol input + .tol-head {
+  margin-top: 4px;
+}
+.tol-value {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+/* ----- color picker ----- */
+.cpick {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.cpick-sv {
+  position: relative;
+  height: 150px;
+  border-radius: 8px;
+  cursor: crosshair;
+  touch-action: none;
+  background-image: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent);
+}
+.cpick-hue {
+  position: relative;
+  height: 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: none;
+  background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+.cpick-knob {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 1px 4px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+.cpick-knob.hue {
+  top: 50%;
+}
+.cpick-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cpick-preview {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: var(--r);
+  border: 1px solid var(--line-3);
+}
+.cpick-hex {
+  font-family: ui-monospace, "Cascadia Mono", Menlo, monospace;
+  text-transform: uppercase;
+}
+.cpick-recent {
+  display: flex;
+  gap: 6px;
+}
+.cpick-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid var(--line-3);
+  cursor: pointer;
+}
+.cpick-swatch.on {
+  box-shadow: 0 0 0 2px var(--bg-1), 0 0 0 3px var(--accent);
 }
 
 .tag-chip {
@@ -1358,6 +1489,12 @@ input[type="range"]::-webkit-slider-thumb {
   flex-wrap: wrap;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
+}
+/* Actions after the last section sit centered between the divider above and the panel's end. */
+.insp-section + .insp-actions {
+  padding-top: 13px;
+  padding-bottom: 13px;
+  border-bottom: none;
 }
 .insp-section {
   padding: 13px 0;
@@ -1865,21 +2002,30 @@ input[type="range"]::-webkit-slider-thumb {
 
 /* ----- folder panel ----- */
 
+/* Folder cover: edge to edge at the top of the right panel. */
 .folder-cover {
+  position: relative;
   display: grid;
   place-items: center;
-  height: 150px;
-  margin: 14px 14px 0;
-  border-radius: 10px;
+  height: 200px;
+  margin: -6px -10px 0;
   overflow: hidden;
   background: var(--bg-3);
-  border-bottom: 3px solid transparent;
   color: var(--text-3);
 }
 .folder-cover img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.folder-cover.dragging img {
+  cursor: grabbing;
+}
+.folder-cover.empty {
+  height: 140px;
 }
 .folder-colors {
   display: flex;
@@ -1908,6 +2054,12 @@ input[type="range"]::-webkit-slider-thumb {
 select.field {
   width: 100%;
   appearance: auto;
+  color: var(--text);
+}
+/* The open list is drawn by the system; without these it stays light in the dark theme. */
+select.field option {
+  background: var(--bg-2);
+  color: var(--text);
 }
 
 /* ----- single view tools ----- */

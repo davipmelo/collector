@@ -56,6 +56,7 @@ export const Star = wrap(P.Star);
 export const Tag = wrap(P.Tag);
 export const Tags = wrap(P.TagSimple);
 export const Trash2 = wrap(P.Trash);
+export const Upload = wrap(P.UploadSimple);
 export const X = wrap(P.X);
 export const ZoomIn = wrap(P.MagnifyingGlassPlus);
 export const ZoomOut = wrap(P.MagnifyingGlassMinus);
