@@ -138,7 +138,7 @@ async function importDrop(dt: DataTransfer, folderId: string | null) {
     if (urls.length) {
       try {
         const r = await api.importUrls(urls, page, folder);
-        if (r.imported.length || r.duplicates.length) return st.handleReport(r);
+        if (r.imported.length) return st.handleReport(r);
       } catch (e) {
         if (!files.length) throw e;
       }

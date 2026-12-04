@@ -20,6 +20,9 @@
 ## Visualizações
 
 - **Mosaico** (estilo Pinterest): visualização principal. Tamanho das miniaturas em 7 níveis (100 a 560 px), marcados no slider
+- Settings → Mosaic: cantos arredondados (0, 4, 10, 18 px) e espaço entre itens (0, 3, 10, 20 px)
+- **Fundo da galeria** (clique direito no vazio → Background): padrão do tema, branco, 3 cinzas ou preto; vale no mosaico e na imagem única
+- Ordenação: a seta ao lado do nome inverte a ordem; o nome abre o menu
 - **Imagem única**: um item em tela cheia, navegando com as setas. Barra de zoom (Ajustar, 100%, −, +, porcentagem editável); `Z` alterna Ajustar/100%. Voltar ao mosaico restaura a posição exata
 - **Modo foco** (`F`): esconde todos os painéis, só a galeria ou a imagem
 - Vídeos: **capturar frame** (`C`) salva o quadro atual como nova imagem
@@ -52,16 +55,25 @@
 ## Pastas
 
 - Clicar numa pasta mostra suas propriedades no painel direito: nome, cor, notas, local, contagens, tamanho, capa
-- A capa ocupa toda a largura no topo do painel. Arrastar a capa escolhe o enquadramento (guardado na pasta como `coverPos`); duplo clique centraliza
+- A capa ocupa toda a largura no topo do painel. Rolar sobre a capa dá zoom e arrastar escolhe o enquadramento (guardado na pasta como `coverPos`: "x% y% zoom"); duplo clique volta ao padrão
 - Na barra lateral, uma linha vertical liga a pasta às suas subpastas
 - **Uncategorized** mostra os itens que não estão em nenhuma pasta
 - 7 cores (as do Effector). Subpastas sem cor própria usam um tom mais claro da cor da pasta-mãe
+
+## Possíveis duplicatas
+
+- Arquivos idênticos **são importados** (o app só avisa); quem decide é o usuário, nesta seção
+- Grupos por semelhança visual (dHash, até 5 bits de diferença), sempre comparando com o primeiro item do grupo, para não encadear imagens diferentes
+- No mosaico: todos os grupos em linhas. Na imagem única: um grupo por vez, grande
+- **Keep this one**: os outros vão para a Lixeira e o item mantido herda tags, pastas, maior nota, notas, link de origem, flag e rótulo
+- **Not duplicates**: o par fica registrado no log (`x: "pair"`, campo `notDup`) e não é sugerido de novo
 
 ## Excluir
 
 - Numa pasta: `Delete` tira o item **só daquela pasta**
 - Numa tag: `Delete` remove **aquela tag**
 - Em Todos os itens e demais vistas: `Delete` manda para a **Lixeira**
+- Na imagem única, depois de excluir aparece o próximo item (ou o anterior, se era o último)
 - `Ctrl/Cmd+Delete` manda para a Lixeira de qualquer lugar
 - Esvaziar a Lixeira: clique direito na Lixeira ou botão no topo dela
 

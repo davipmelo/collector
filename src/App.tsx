@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ClipboardPaste, ImagePlus, SearchX } from "./icons";
 import { useStore } from "./store";
-import { inSource, matches, sortItems, type Source } from "./filter";
-import { copySmart, importDialog, removeSmart, useUi } from "./actions";
+import { activeFilterCount, inSource, matches, sortItems, type Source } from "./filter";
+import { copySmart, importDialog, removeSmart, setVisibleOrder, useUi } from "./actions";
 import { installDrop } from "./drop";
 import { backgroundMenu } from "./components/menus";
+import { DuplicateCompare, DuplicateList } from "./components/Duplicates";
 import { startUpdateChecks } from "./updater";
 import { Sidebar } from "./components/Sidebar";
 import { Inspector } from "./components/Inspector";
@@ -107,6 +108,7 @@ export default function App() {
 
 function Main() {
   const visible = useVisible();
+  setVisibleOrder(visible.map((i) => i.id));
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const view = useStore((s) => s.view);
@@ -226,6 +228,7 @@ function Main() {
   const showRight = prefs.showRight && !focusMode;
   const cols = `${showLeft ? "248px" : "0px"} 1fr ${showRight ? "300px" : "0px"}`;
 
+  const galleryBg = useStore((s) => s.prefs.galleryBg);
   return (
     <div className={`app ${focusMode ? "focus-mode" : ""}`} style={{ gridTemplateColumns: cols }}>
       {showLeft ? <Sidebar /> : <div />}
@@ -234,6 +237,8 @@ function Main() {
         {showFilters && view === "mosaic" && !focusMode && <FilterBar />}
         <div
           className="stage"
+          data-bg-tone={galleryBg ? (parseInt(galleryBg.slice(1, 3), 16) > 140 ? "light" : "dark") : undefined}
+          style={galleryBg ? ({ "--gallery-bg": galleryBg } as React.CSSProperties) : undefined}
           onContextMenu={(e) => {
             // Tiles and the viewer open their own menu; anywhere else gets Paste/Import.
             if (e.defaultPrevented) return;
@@ -242,9 +247,9 @@ function Main() {
           }}
         >
           {view === "single" ? (
-            <Viewer items={visible} />
+            source.kind === "similar" ? <DuplicateCompare items={visible} /> : <Viewer items={visible} />
           ) : visible.length ? (
-            <Mosaic items={visible} />
+            source.kind === "similar" ? <DuplicateList items={visible} /> : <Mosaic items={visible} />
           ) : (
             <Empty
               kind={
@@ -296,6 +301,13 @@ function Empty({ kind }: { kind: "library" | "filtered" | "trash" | "loading" })
       <div className="empty">
         <h2>Trash is empty</h2>
         <p>Items moved to Trash stay here until you empty it.</p>
+      </div>
+    );
+  if (!activeFilterCount(useStore.getState().filters))
+    return (
+      <div className="empty">
+        <h2>Nothing here</h2>
+        <p>{useStore.getState().source.kind === "similar" ? "No possible duplicates right now." : "This view has no items yet."}</p>
       </div>
     );
   return (

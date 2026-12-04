@@ -1,0 +1,81 @@
+// Possible Duplicates: keep one item of a group, or say the group is not duplicates.
+
+import { api, errorText, type Change, type Item } from "./api";
+import { dims } from "./filter";
+import { useStore } from "./store";
+
+/** The item with the most pixels, then the biggest file: the one suggested to keep. */
+export function bestOf(items: Item[]): Item | null {
+  let best: Item | null = null;
+  for (const it of items) {
+    if (!best) {
+      best = it;
+      continue;
+    }
+    const [w, h] = dims(it);
+    const [bw, bh] = dims(best);
+    if (w * h > bw * bh || (w * h === bw * bh && it.size > best.size)) best = it;
+  }
+  return best;
+}
+
+function dropGroup(group: string[]) {
+  const key = new Set(group);
+  useStore.setState((s) => ({
+    similarGroups: s.similarGroups?.filter((g) => !g.some((id) => key.has(id))) ?? null,
+  }));
+}
+
+/**
+ * Keep `keepId` and move the rest of the group to Trash. The kept item takes over what the
+ * others had: their tags and folders, the highest rating, their notes, and the source link,
+ * flag and color label if it has none.
+ */
+export async function keepOne(group: Item[], keepId: string) {
+  const st = useStore.getState();
+  const keep = group.find((i) => i.id === keepId);
+  if (!keep) return;
+  const others = group.filter((i) => i.id !== keepId);
+  const ids = [keepId];
+  const tags = new Set(keep.tags);
+  const folders = new Set(keep.folders);
+  for (const o of others) {
+    for (const t of o.tags) if (!tags.has(t)) (tags.add(t), await st.change(ids, `tag:${t}`, true));
+    for (const f of o.folders) if (!folders.has(f)) (folders.add(f), await st.change(ids, `folder:${f}`, true));
+  }
+  const rating = Math.max(keep.rating, ...others.map((o) => o.rating));
+  if (rating !== keep.rating) await st.change(ids, "rating", rating);
+  const notes = [keep.note, ...others.map((o) => o.note)].map((n) => n?.trim()).filter((n): n is string => !!n);
+  const note = [...new Set(notes)].join("\n\n");
+  if (note && note !== (keep.note ?? "").trim()) await st.change(ids, "note", note);
+  const pick = <T,>(own: T | null, f: (o: Item) => T | null) => (own ? null : (others.map(f).find((v) => !!v) ?? null));
+  const url = pick(keep.sourceUrl, (o) => o.sourceUrl);
+  if (url) await st.change(ids, "sourceUrl", url);
+  const label = pick(keep.label, (o) => o.label);
+  if (label) await st.change(ids, "label", label);
+  const flag = keep.flag === 0 ? (others.find((o) => o.flag !== 0)?.flag ?? 0) : 0;
+  if (flag) await st.change(ids, "flag", flag);
+
+  await st.change(
+    others.map((o) => o.id),
+    "deletedAt",
+    Date.now(),
+  );
+  dropGroup(group.map((i) => i.id));
+  st.toast(`Kept 1, moved ${others.length} to Trash. Tags, folders and notes were kept.`, "ok");
+}
+
+/** Remember that these items are not duplicates, so the group is not suggested again. */
+export async function notDuplicates(group: Item[]) {
+  const ids = group.map((i) => i.id).sort();
+  const changes: Change[] = [];
+  for (let i = 0; i < ids.length; i++)
+    for (let j = i + 1; j < ids.length; j++) changes.push({ x: "pair", e: `${ids[i]}|${ids[j]}`, f: "notDup", v: true });
+  try {
+    await api.applyChanges(changes);
+    dropGroup(ids);
+    useStore.getState().toast("Marked as not duplicates. They won't be suggested again.", "ok");
+  } catch (e) {
+    useStore.getState().toast(errorText(e), "error");
+  }
+}

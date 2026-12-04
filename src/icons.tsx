@@ -13,8 +13,10 @@ function wrap(I: PhosphorIcon) {
   };
 }
 
-export const ArrowDownWideNarrow = wrap(P.SortDescending);
-export const ArrowUpNarrowWide = wrap(P.SortAscending);
+// Phosphor's glyph names read the other way round from what the bars show,
+// so each is mapped by its drawing: big-to-small bars for descending.
+export const SortDesc = wrap(P.SortAscending);
+export const SortAsc = wrap(P.SortDescending);
 export const Camera = wrap(P.Camera);
 export const ChevronDown = wrap(P.CaretDown);
 export const ChevronLeft = wrap(P.CaretLeft);

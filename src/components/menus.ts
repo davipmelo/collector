@@ -110,6 +110,16 @@ export function trashMenu(x: number, y: number) {
   ]);
 }
 
+/** Gallery backgrounds offered in the right-click menu: theme default, then white to black. */
+export const GALLERY_BGS: { color: string | null; label: string }[] = [
+  { color: null, label: "Theme default" },
+  { color: "#ffffff", label: "White" },
+  { color: "#c8c8cc", label: "Light gray" },
+  { color: "#808086", label: "Gray" },
+  { color: "#3a3a3f", label: "Dark gray" },
+  { color: "#000000", label: "Black" },
+];
+
 /** Right click on an empty part of the gallery. */
 export function backgroundMenu(x: number, y: number) {
   const s = useStore.getState();
@@ -119,6 +129,15 @@ export function backgroundMenu(x: number, y: number) {
     { label: "Import a Folder…", onClick: () => importFolderDialog() },
     { divider: true },
     { label: s.source.kind === "folder" ? "New Subfolder…" : "New Folder…", onClick: () => newFolder(s.currentFolder()) },
+    { divider: true },
+    {
+      label: "Background",
+      swatches: GALLERY_BGS.map((b) => ({
+        ...b,
+        on: s.prefs.galleryBg === b.color,
+        onClick: () => s.setPrefs({ galleryBg: b.color }),
+      })),
+    },
   ];
   if (s.source.kind === "trash") {
     entries.push({ divider: true }, { label: "Empty Trash…", danger: true, onClick: () => emptyTrash() });

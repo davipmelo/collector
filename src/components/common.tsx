@@ -1,5 +1,5 @@
-import { useEffect, useRef, type ReactNode } from "react";
-import { Flag, X } from "../icons";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, Flag, X } from "../icons";
 import { LABELS } from "../filter";
 
 const STAR = "M12 2.6l2.85 6.07 6.65.8-4.92 4.56 1.3 6.57L12 17.3l-5.88 3.3 1.3-6.57L2.5 9.47l6.65-.8z";
@@ -164,6 +164,47 @@ export function StepSlider({
         aria-valuetext={format ? format(steps[index]) : String(steps[index])}
         onChange={(e) => onChange(steps[Number(e.target.value)])}
       />
+    </div>
+  );
+}
+
+/**
+ * Dropdown drawn by the app. The system <select> list ignores the app's theme
+ * (it stays light in the dark theme on Windows), so this replaces it.
+ */
+export function Select<T extends string>({
+  value,
+  options,
+  onChange,
+  className = "",
+}: {
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const current = options.find((o) => o.value === value);
+  return (
+    <div className={`pop-anchor select ${className}`}>
+      <button type="button" className={`field select-btn ${open ? "open" : ""}`} onClick={() => setOpen((o) => !o)}>
+        <span className="select-label">{current?.label ?? ""}</span>
+        <ChevronDown size={13} />
+      </button>
+      <Popover open={open} onClose={() => setOpen(false)} className="select-pop">
+        {options.map((o) => (
+          <button
+            key={o.value}
+            className={`pop-row ${o.value === value ? "on" : ""}`}
+            onClick={() => {
+              setOpen(false);
+              if (o.value !== value) onChange(o.value);
+            }}
+          >
+            {o.label}
+          </button>
+        ))}
+      </Popover>
     </div>
   );
 }

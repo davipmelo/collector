@@ -1,11 +1,27 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Download, FolderOpen, Plus, X } from "../icons";
+import { ChevronRight, Download, FolderOpen, Plus, X } from "../icons";
 import { useUi } from "../actions";
 import { useStore, type Playback, type Theme } from "../store";
 import { api, errorText } from "../api";
 import { useDrop } from "./dropState";
-import { BrandMark } from "./common";
+import { BrandMark, StepSlider } from "./common";
+
+const RADIUS_STEPS = [
+  { v: 0, label: "None" },
+  { v: 4, label: "Small" },
+  { v: 10, label: "Medium" },
+  { v: 18, label: "Large" },
+];
+const GAP_STEPS = [
+  { v: 0, label: "None" },
+  { v: 3, label: "Thin" },
+  { v: 10, label: "Normal" },
+  { v: 20, label: "Wide" },
+];
+function nearestLabel(steps: { v: number; label: string }[], value: number) {
+  return steps.reduce((a, b) => (Math.abs(b.v - value) < Math.abs(a.v - value) ? b : a)).label;
+}
 import { useUpdate } from "../updater";
 
 export function ContextMenu() {
@@ -39,11 +55,31 @@ export function ContextMenu() {
 
   if (!menu) return null;
   return (
-    <div ref={ref} className="context-menu" style={{ left: pos.x, top: pos.y }} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={ref} className={`context-menu ${pos.x > window.innerWidth - 460 ? "flip" : ""}`} style={{ left: pos.x, top: pos.y }} onContextMenu={(e) => e.preventDefault()}>
       {menu.entries.map((e, i) =>
         e.divider ? (
           <div key={i} className="pop-divider" />
         ) : (
+          e.swatches ? (
+            <div key={i} className="pop-row has-flyout">
+              <span>{e.label}</span>
+              <ChevronRight size={12} />
+              <div className="menu-flyout">
+                {e.swatches.map((sw) => (
+                  <button
+                    key={sw.label}
+                    className={`bg-swatch ${sw.color ? "" : "auto"} ${sw.on ? "on" : ""}`}
+                    style={sw.color ? { background: sw.color } : undefined}
+                    title={sw.label}
+                    onClick={() => {
+                      close();
+                      sw.onClick();
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : (
           <button
             key={i}
             className={`pop-row ${e.danger ? "danger" : ""}`}
@@ -56,6 +92,7 @@ export function ContextMenu() {
             <span>{e.label}</span>
             {e.hint && <span className="kbd">{e.hint}</span>}
           </button>
+          )
         ),
       )}
     </div>
@@ -184,6 +221,20 @@ export function Settings() {
                 <b>{t.title}</b>
               </button>
             ))}
+          </div>
+        </div>
+
+        <div className="set-group">
+          <div className="set-title">Mosaic</div>
+          <div className="set-slider">
+            <span>Rounded corners</span>
+            <StepSlider steps={RADIUS_STEPS.map((s) => s.v)} value={prefs.tileRadius} onChange={(tileRadius) => setPrefs({ tileRadius })} />
+            <span className="muted">{nearestLabel(RADIUS_STEPS, prefs.tileRadius)}</span>
+          </div>
+          <div className="set-slider">
+            <span>Space between items</span>
+            <StepSlider steps={GAP_STEPS.map((s) => s.v)} value={prefs.tileGap} onChange={(tileGap) => setPrefs({ tileGap })} />
+            <span className="muted">{nearestLabel(GAP_STEPS, prefs.tileGap)}</span>
           </div>
         </div>
 

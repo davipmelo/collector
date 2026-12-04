@@ -7,7 +7,6 @@ import { dragOut, targetIds } from "../actions";
 import { itemMenu } from "./menus";
 import { StarIcon, labelColor } from "./common";
 
-const GAP = 10;
 const PAD = 18;
 
 /** Scroll position of the mosaic, kept while the single view is open. */
@@ -25,6 +24,8 @@ export function Mosaic({ items }: { items: Item[] }) {
   const [width, setWidth] = useState(0);
   const [view, setView] = useState({ top: 0, h: 800 });
   const zoom = useStore((s) => s.prefs.zoom);
+  const GAP = useStore((s) => s.prefs.tileGap);
+  const radius = useStore((s) => s.prefs.tileRadius);
   const lib = useStore((s) => s.lib)!;
   const playback = useStore((s) => s.prefs.playback);
   const selection = useStore((s) => s.selection);
@@ -62,7 +63,7 @@ export function Mosaic({ items }: { items: Item[] }) {
       return p;
     });
     return { pos, total: Math.max(0, ...heights) };
-  }, [items, width, zoom]);
+  }, [items, width, zoom, GAP]);
 
   const revealFocus = () => {
     const el = ref.current;
@@ -140,6 +141,7 @@ export function Mosaic({ items }: { items: Item[] }) {
     <div
       className="mosaic"
       ref={ref}
+      style={{ "--tile-radius": `${radius}px` } as React.CSSProperties}
       onScroll={onScroll}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains("mosaic-inner"))

@@ -78,7 +78,7 @@ export interface ImportReport {
 }
 
 export interface Change {
-  x: "item" | "folder" | "tag";
+  x: "item" | "folder" | "tag" | "pair";
   e: string;
   f: string;
   v: unknown;

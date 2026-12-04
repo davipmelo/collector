@@ -14,6 +14,8 @@ export interface MenuEntry {
   disabled?: boolean;
   divider?: boolean;
   onClick?: () => void;
+  /** Color swatches shown in a flyout when hovering the row. */
+  swatches?: { color: string | null; label: string; on: boolean; onClick: () => void }[];
 }
 
 interface UiState {
@@ -85,11 +87,43 @@ export async function copySmart(ids: string[]) {
   return copyFiles(ids);
 }
 
+/** Order of the items on screen, kept by App, so removals can move on to a neighbor. */
+let visibleOrder: string[] = [];
+export function setVisibleOrder(ids: string[]) {
+  visibleOrder = ids;
+}
+
+/**
+ * Call before removing `ids` from the current view. Returns a function to call after:
+ * in the single view it shows the next item (or the previous one at the end, or goes back
+ * to the mosaic when nothing is left); in the mosaic it clears the selection.
+ */
+function moveOnAfterRemoval(ids: string[]) {
+  const st = useStore.getState();
+  if (st.view !== "single") return () => useStore.getState().select([]);
+  const gone = new Set(ids);
+  const at = visibleOrder.indexOf(st.focusId ?? "");
+  let next: string | null = null;
+  if (at >= 0) {
+    for (let i = at + 1; i < visibleOrder.length && !next; i++) if (!gone.has(visibleOrder[i])) next = visibleOrder[i];
+    for (let i = at - 1; i >= 0 && !next; i--) if (!gone.has(visibleOrder[i])) next = visibleOrder[i];
+  }
+  return () => {
+    const s = useStore.getState();
+    if (next) s.select([next], next, next);
+    else {
+      s.select([]);
+      s.setView("mosaic");
+    }
+  };
+}
+
 export async function trash(ids: string[]) {
   if (!ids.length) return;
+  const moveOn = moveOnAfterRemoval(ids);
   await useStore.getState().change(ids, "deletedAt", Date.now());
   useStore.getState().toast(`Moved ${ids.length > 1 ? `${ids.length} items` : "item"} to Trash`, "info");
-  useStore.getState().select([]);
+  moveOn();
 }
 
 /**
@@ -102,17 +136,18 @@ export async function removeSmart(ids: string[], forceTrash = false) {
   const st = useStore.getState();
   const src = st.source;
   const n = ids.length > 1 ? `${ids.length} items` : "item";
+  const moveOn = moveOnAfterRemoval(ids);
   if (!forceTrash && src.kind === "folder") {
     const name = st.folders.find((f) => f.id === src.id)?.name ?? "folder";
     await st.change(ids, `folder:${src.id}`, false);
     st.toast(`Removed ${n} from "${name}". Ctrl+Delete moves to Trash.`, "info");
-    st.select([]);
+    moveOn();
     return;
   }
   if (!forceTrash && src.kind === "tag") {
     await st.change(ids, `tag:${src.tag}`, false);
     st.toast(`Removed the tag "${src.tag}" from ${n}`, "info");
-    st.select([]);
+    moveOn();
     return;
   }
   if (src.kind === "trash") return deleteForever(ids);
@@ -131,9 +166,11 @@ export async function deleteForever(ids: string[]) {
     { title: "Delete permanently", kind: "warning", okLabel: "Delete", cancelLabel: "Cancel" },
   );
   if (!ok) return;
+  const moveOn = moveOnAfterRemoval(ids);
   try {
     await api.purgeItems(ids);
     await useStore.getState().reload();
+    moveOn();
   } catch (e) {
     useStore.getState().toast(errorText(e), "error");
   }

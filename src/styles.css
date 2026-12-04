@@ -456,6 +456,20 @@ textarea.field {
   position: relative;
   flex: 1;
   min-height: 0;
+  background: var(--gallery-bg, transparent);
+}
+/* Text over a custom gallery background stays readable whatever the theme. */
+.stage[data-bg-tone="light"] {
+  --text: #19191c;
+  --text-2: #52525b;
+  --text-3: #74747e;
+  --viewer-bg: var(--gallery-bg);
+}
+.stage[data-bg-tone="dark"] {
+  --text: #ececef;
+  --text-2: #a5a5ae;
+  --text-3: #8a8a94;
+  --viewer-bg: var(--gallery-bg);
 }
 
 /* ----- left sidebar ----- */
@@ -697,6 +711,20 @@ textarea.field {
 .view-seg button {
   padding: 0 7px;
 }
+/* Sort: the arrow flips the order, the name opens the menu. */
+.sort-btn {
+  display: flex;
+}
+.sort-btn .sort-dir {
+  padding-right: 6px;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.sort-btn .sort-key {
+  padding-left: 6px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
 .zoom-slider {
   width: 120px;
 }
@@ -900,6 +928,56 @@ input[type="range"]::-webkit-slider-thumb {
   position: fixed;
   z-index: 100;
   min-width: 210px;
+}
+/* Row that opens a flyout to the side on hover (e.g. Background swatches). */
+.pop-row.has-flyout {
+  position: relative;
+  justify-content: space-between;
+  cursor: default;
+}
+.menu-flyout {
+  position: absolute;
+  left: calc(100% + 4px);
+  top: -6px;
+  display: none;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--pop-bg);
+  box-shadow: var(--shadow);
+}
+/* An invisible bridge so the pointer can cross the gap without closing the flyout. */
+.menu-flyout::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+}
+.context-menu.flip .menu-flyout {
+  left: auto;
+  right: calc(100% + 4px);
+}
+.context-menu.flip .menu-flyout::before {
+  left: auto;
+  right: -8px;
+}
+.pop-row.has-flyout:hover .menu-flyout {
+  display: flex;
+}
+.bg-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid var(--line-3);
+  cursor: pointer;
+}
+.bg-swatch.auto {
+  background: linear-gradient(135deg, var(--bg-1) 50%, var(--bg-3) 50%);
+}
+.bg-swatch.on {
+  box-shadow: 0 0 0 2px var(--pop-bg), 0 0 0 4px var(--accent);
 }
 @keyframes pop {
   from {
@@ -1224,7 +1302,7 @@ input[type="range"]::-webkit-slider-thumb {
   position: absolute;
   top: 0;
   left: 0;
-  border-radius: 10px;
+  border-radius: var(--tile-radius, 10px);
   overflow: hidden;
   background: var(--bg-3);
   cursor: default;
@@ -1242,7 +1320,7 @@ input[type="range"]::-webkit-slider-thumb {
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: 10px;
+  border-radius: var(--tile-radius, 10px);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
   pointer-events: none;
   transition: box-shadow 0.15s;
@@ -1844,6 +1922,16 @@ input[type="range"]::-webkit-slider-thumb {
   font-weight: 600;
   margin-bottom: 10px;
 }
+.set-slider {
+  display: grid;
+  grid-template-columns: 150px 1fr 70px;
+  align-items: center;
+  gap: 14px;
+  min-height: 34px;
+}
+.set-slider .muted {
+  text-align: right;
+}
 .choice-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2051,15 +2139,33 @@ input[type="range"]::-webkit-slider-thumb {
 .fc.on {
   box-shadow: 0 0 0 2px var(--bg-2), 0 0 0 3.5px var(--text);
 }
-select.field {
+/* App-drawn dropdown (see Select in common.tsx). */
+.select {
   width: 100%;
-  appearance: auto;
-  color: var(--text);
 }
-/* The open list is drawn by the system; without these it stays light in the dark theme. */
-select.field option {
-  background: var(--bg-2);
+.select-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
   color: var(--text);
+  cursor: pointer;
+}
+.select-btn.open {
+  border-color: var(--accent);
+}
+.select-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.popover.select-pop {
+  left: 0;
+  right: 0;
+  min-width: 0;
+  max-height: 260px;
+  overflow-y: auto;
 }
 
 /* ----- single view tools ----- */
@@ -2130,4 +2236,138 @@ select.field option {
 .focus-mode .viewer-tools,
 .focus-mode .nav-btn {
   display: none;
+}
+
+/* ----- possible duplicates ----- */
+
+.dup-list {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  padding: 18px;
+}
+.dup-intro {
+  max-width: 720px;
+  margin-bottom: 16px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.dup-group {
+  padding: 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+.dup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.dup-row {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+}
+.dup-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 230px;
+  flex-shrink: 0;
+}
+.dup-thumb {
+  display: grid;
+  place-items: center;
+  height: 190px;
+  border-radius: var(--tile-radius, 10px);
+  background: var(--bg-3);
+  overflow: hidden;
+  cursor: pointer;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+.dup-card.selected .dup-thumb {
+  outline-color: var(--accent);
+}
+.dup-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.dup-facts {
+  min-width: 0;
+  font-size: 12.5px;
+}
+.dup-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+.dup-best {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #1a1400;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.dup-card .primary-btn,
+.dup-compare-card .primary-btn {
+  align-self: flex-start;
+}
+.dup-compare-top {
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.dup-compare-row {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 18px;
+  padding: 6px 18px 18px;
+  overflow-x: auto;
+}
+.dup-compare-card {
+  flex: 1;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dup-compare-img {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 10px;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  cursor: pointer;
+}
+.dup-compare-card.focused .dup-compare-img {
+  outline-color: var(--line-3);
+}
+.dup-compare-img img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.primary-btn.small {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
 }

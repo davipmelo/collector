@@ -140,6 +140,7 @@ fn apply_changes(state: State<AppState>, changes: Vec<Change>) -> Res<()> {
             }
             "folder" => library::FOLDER_FIELDS.contains(&c.f.as_str()),
             "tag" => c.f == "live" && !c.e.trim().is_empty(),
+            "pair" => c.f == "notDup" && c.e.split('|').filter(|s| !s.is_empty()).count() == 2,
             _ => false,
         };
         if !ok {
@@ -445,41 +446,43 @@ fn purge_items(state: State<AppState>, ids: Vec<String>) -> Res<()> {
 }
 
 /// Groups of visually near-identical items (perceptual hash distance).
+/// Every member must be close to the group's first item: chaining "A looks like B,
+/// B looks like C" would otherwise pull unrelated images into one big group.
+/// Pairs the user marked as not duplicates are never grouped.
 #[tauri::command]
 async fn find_similar(app: AppHandle) -> Res<Vec<Vec<String>>> {
-    let hashes = app.state::<AppState>().with_lib(|l| l.phashes())?;
+    let (hashes, not_dup) = app.state::<AppState>().with_lib(|l| Ok((l.phashes()?, l.not_dup_pairs()?)))?;
     tauri::async_runtime::spawn_blocking(move || {
+        let marked = |a: &str, b: &str| {
+            let key = if a < b { format!("{a}|{b}") } else { format!("{b}|{a}") };
+            not_dup.contains(&key)
+        };
         let n = hashes.len();
-        let mut parent: Vec<usize> = (0..n).collect();
-        fn find(p: &mut Vec<usize>, i: usize) -> usize {
-            let mut r = i;
-            while p[r] != r {
-                r = p[r];
-            }
-            let mut c = i;
-            while p[c] != r {
-                let next = p[c];
-                p[c] = r;
-                c = next;
-            }
-            r
-        }
+        let mut taken = vec![false; n];
+        let mut groups = Vec::new();
         for i in 0..n {
+            if taken[i] {
+                continue;
+            }
+            let mut group = vec![i];
             for j in (i + 1)..n {
-                if (hashes[i].1 ^ hashes[j].1).count_ones() <= 5 {
-                    let (a, b) = (find(&mut parent, i), find(&mut parent, j));
-                    if a != b {
-                        parent[b] = a;
-                    }
+                if taken[j] || (hashes[i].1 ^ hashes[j].1).count_ones() > 5 {
+                    continue;
                 }
+                // Not marked against anyone already in the group.
+                if group.iter().any(|&g| marked(&hashes[g].0, &hashes[j].0)) {
+                    continue;
+                }
+                group.push(j);
+            }
+            if group.len() > 1 {
+                for &g in &group {
+                    taken[g] = true;
+                }
+                groups.push(group.into_iter().map(|g| hashes[g].0.clone()).collect::<Vec<String>>());
             }
         }
-        let mut groups: std::collections::HashMap<usize, Vec<String>> = Default::default();
-        for i in 0..n {
-            let r = find(&mut parent, i);
-            groups.entry(r).or_default().push(hashes[i].0.clone());
-        }
-        groups.into_values().filter(|g| g.len() > 1).collect()
+        groups
     })
     .await
     .map_err(err)

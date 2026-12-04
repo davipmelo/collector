@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, ExternalLink, FolderOpen, FolderPlus, RotateCcw, Trash2, Upload, X } from "../icons";
 import { thumbUrl, type Folder, type Item } from "../api";
 import { useStore } from "../store";
 import { aspectLabel, dims, formatBytes, formatDuration, hostOf } from "../filter";
 import { copyImage, copyFiles, exportZip, openSource, restore, reveal, trash } from "../actions";
 import { FOLDER_COLORS, folderColor } from "../folderColor";
-import { FlagPicker, LabelPicker, Popover, Stars } from "./common";
+import { FlagPicker, LabelPicker, Popover, Select, Stars } from "./common";
 
 export function Inspector() {
   const selection = useStore((s) => s.selection);
@@ -555,14 +555,11 @@ function FolderPanel({ id }: { id: string }) {
       </Section>
 
       <Section title="Location">
-        <select className="field" value={folder.parent ?? ""} onChange={(e) => changeFolder(id, "parent", e.target.value || null)}>
-          <option value="">Top level</option>
-          {parents.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.path}
-            </option>
-          ))}
-        </select>
+        <Select
+          value={folder.parent ?? ""}
+          options={[{ value: "", label: "Top level" }, ...parents.map((p) => ({ value: p.id, label: p.path }))]}
+          onChange={(v) => changeFolder(id, "parent", v || null)}
+        />
       </Section>
 
       <Section
@@ -580,7 +577,7 @@ function FolderPanel({ id }: { id: string }) {
         }
       >
         <div className="muted small">
-          {folder.cover ? "Chosen by you." : "The first item is used."} Right-click an item in this folder and choose “Set as Folder Cover” to change it. Drag the cover to reframe it; double-click to center it again.
+          {folder.cover ? "Chosen by you." : "The first item is used."} Right-click an item in this folder and choose “Set as Folder Cover” to change it. Drag the cover to move it and scroll on it to zoom; double-click resets it.
         </div>
       </Section>
 
@@ -618,19 +615,65 @@ function FolderPanel({ id }: { id: string }) {
   );
 }
 
-/** Parses "x% y%" into numbers; anything else means centered. */
-function parsePos(pos: string | null): [number, number] {
-  const m = pos?.match(/^(-?[\d.]+)% (-?[\d.]+)%$/);
-  return m ? [Number(m[1]), Number(m[2])] : [50, 50];
+/** Cover framing: focal point in % and zoom (1 = just fills the frame). */
+type Frame = { x: number; y: number; z: number };
+
+/** Parses "x% y%" or "x% y% zoom"; anything else means centered, no zoom. */
+function parseFrame(pos: string | null): Frame {
+  const m = pos?.match(/^(-?[\d.]+)% (-?[\d.]+)%(?: ([\d.]+))?$/);
+  return m ? { x: Number(m[1]), y: Number(m[2]), z: m[3] ? Number(m[3]) : 1 } : { x: 50, y: 50, z: 1 };
 }
 
+const MAX_COVER_ZOOM = 4;
+const round1 = (v: number) => Math.round(v * 10) / 10;
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
 /**
- * Full-width folder cover. Dragging it moves which part of the image shows in the crop
- * (saved as the folder's coverPos); double-click centers it again.
+ * Full-width folder cover. Drag to move the image inside the frame, scroll to zoom in or out
+ * (saved as the folder's coverPos). Double-click resets it.
  */
-function FolderCover({ src, pos, onChange }: { src: string | null; pos: string | null; onChange: (pos: string | null) => void }) {
-  const [live, setLive] = useState<[number, number] | null>(null);
-  const [x, y] = live ?? parsePos(pos);
+function FolderCover({ src, pos, onChange }: { src: string | null; pos: string | null; onChange: (pos: string | null) => unknown }) {
+  const [live, setLive] = useState<Frame | null>(null);
+  const frame = live ?? parseFrame(pos);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const frameRef = useRef(frame);
+  frameRef.current = frame;
+  const saveTimer = useRef<number | undefined>(undefined);
+
+  const save = (f: Frame) => {
+    const centered = f.x === 50 && f.y === 50 && f.z === 1;
+    Promise.resolve(onChange(centered ? null : `${f.x}% ${f.y}%${f.z !== 1 ? ` ${f.z}` : ""}`)).finally(() => setLive(null));
+  };
+
+  // How far the zoomed image sticks out of the frame on each axis, in screen pixels.
+  const overflow = (z: number) => {
+    const img = imgRef.current!;
+    const box = img.getBoundingClientRect();
+    const zoomNow = frameRef.current.z;
+    const w = box.width / zoomNow,
+      h = box.height / zoomNow; // getBoundingClientRect includes the current scale
+    const fit = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+    return { x: img.naturalWidth * fit * z - w, y: img.naturalHeight * fit * z - h };
+  };
+
+  // Wheel zoom needs a non-passive listener so the panel does not scroll instead.
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img) return;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const cur = frameRef.current;
+      const z = round1(clamp(cur.z * (e.deltaY < 0 ? 1.1 : 1 / 1.1), 1, MAX_COVER_ZOOM));
+      if (z === cur.z) return;
+      const next = { ...cur, z };
+      setLive(next);
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = window.setTimeout(() => save(frameRef.current), 400);
+    };
+    img.addEventListener("wheel", wheel, { passive: false });
+    return () => img.removeEventListener("wheel", wheel);
+  });
+
   if (!src) {
     return (
       <div className="folder-cover empty">
@@ -638,47 +681,50 @@ function FolderCover({ src, pos, onChange }: { src: string | null; pos: string |
       </div>
     );
   }
+
   const onPointerDown = (e: React.PointerEvent<HTMLImageElement>) => {
     if (e.button !== 0) return;
     const img = e.currentTarget;
-    const box = img.getBoundingClientRect();
-    const scale = Math.max(box.width / img.naturalWidth, box.height / img.naturalHeight);
-    // How far the image sticks out of the frame on each axis, in screen pixels.
-    const overX = img.naturalWidth * scale - box.width;
-    const overY = img.naturalHeight * scale - box.height;
-    if (overX < 1 && overY < 1) return;
-    const start = { px: e.clientX, py: e.clientY, x, y };
-    let last: [number, number] = [x, y];
+    const start = { px: e.clientX, py: e.clientY, ...frameRef.current };
+    const over = overflow(start.z);
     img.setPointerCapture(e.pointerId);
-    const clamp = (v: number) => Math.round(Math.min(100, Math.max(0, v)) * 10) / 10;
+    let moved = false;
     const move = (ev: PointerEvent) => {
-      last = [
-        overX >= 1 ? clamp(start.x - ((ev.clientX - start.px) / overX) * 100) : start.x,
-        overY >= 1 ? clamp(start.y - ((ev.clientY - start.py) / overY) * 100) : start.y,
-      ];
-      setLive(last);
+      moved = true;
+      setLive({
+        z: start.z,
+        x: over.x >= 1 ? round1(clamp(start.x - ((ev.clientX - start.px) / over.x) * 100, 0, 100)) : start.x,
+        y: over.y >= 1 ? round1(clamp(start.y - ((ev.clientY - start.py) / over.y) * 100, 0, 100)) : start.y,
+      });
     };
     const up = () => {
       img.removeEventListener("pointermove", move);
       img.removeEventListener("pointerup", up);
       img.removeEventListener("pointercancel", up);
-      if (last[0] !== start.x || last[1] !== start.y) {
-        Promise.resolve(onChange(`${last[0]}% ${last[1]}%`)).finally(() => setLive(null));
-      } else setLive(null);
+      if (moved) save(frameRef.current);
     };
     img.addEventListener("pointermove", move);
     img.addEventListener("pointerup", up);
     img.addEventListener("pointercancel", up);
   };
+
   return (
-    <div className={`folder-cover ${live ? "dragging" : ""}`} title="Drag to reframe the cover · double-click to center">
+    <div className={`folder-cover ${live ? "dragging" : ""}`} title="Drag to move · scroll to zoom · double-click to reset">
       <img
+        ref={imgRef}
         src={src}
         alt=""
         draggable={false}
-        style={{ objectPosition: `${x}% ${y}%` }}
+        style={{
+          objectPosition: `${frame.x}% ${frame.y}%`,
+          transformOrigin: `${frame.x}% ${frame.y}%`,
+          transform: frame.z !== 1 ? `scale(${frame.z})` : undefined,
+        }}
         onPointerDown={onPointerDown}
-        onDoubleClick={() => pos && onChange(null)}
+        onDoubleClick={() => {
+          setLive({ x: 50, y: 50, z: 1 });
+          save({ x: 50, y: 50, z: 1 });
+        }}
       />
     </div>
   );

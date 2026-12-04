@@ -139,7 +139,6 @@ async function captureFrame(video: HTMLVideoElement | null, item: Item) {
     // Same tags as the video.
     for (const t of item.tags) await st.change(r.imported, `tag:${t}`, true);
     if (r.imported.length) st.toast(`Frame at ${timeLabel(video.currentTime).replace(/s\d+$/, "s")} saved`, "ok");
-    else if (r.duplicates.length) st.toast("That frame is already in the library", "warn");
     st.reload();
   } catch (e) {
     st.toast(`Could not capture the frame: ${errorText(e)}`, "error");

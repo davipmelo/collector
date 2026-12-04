@@ -71,6 +71,8 @@ pub struct Failed {
 #[serde(rename_all = "camelCase")]
 pub struct ImportReport {
     pub imported: Vec<String>,
+    /// Files identical to an item already in the library. They are imported anyway
+    /// (the user decides in Possible Duplicates); this only lets the app say so.
     pub duplicates: Vec<Dup>,
     pub failed: Vec<Failed>,
     pub needs_client: Vec<String>,
@@ -195,8 +197,7 @@ fn import_one(app: &AppHandle, inc: Incoming, folder: Option<&str>, report: &mut
         let guard = state.lib.lock().unwrap_or_else(|e| e.into_inner());
         let lib = guard.as_ref().ok_or_else(|| anyhow!("No library is open"))?;
         if let Some((existing_id, in_trash)) = lib.find_by_hash(&hash)? {
-            report.duplicates.push(Dup { name, existing_id, in_trash });
-            return Ok(());
+            report.duplicates.push(Dup { name: name.clone(), existing_id, in_trash });
         }
         lib.root.clone()
     };

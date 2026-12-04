@@ -27,7 +27,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub const FORMAT_VERSION: i64 = 1;
-const SCHEMA_VERSION: &str = "3";
+const SCHEMA_VERSION: &str = "4";
 const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 const SNAPSHOTS_KEPT: usize = 30;
 
@@ -220,6 +220,7 @@ impl Library {
              CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY, name TEXT, parent TEXT,
                 deleted INTEGER NOT NULL DEFAULT 0, color TEXT, note TEXT, cover TEXT, cover_pos TEXT, created_at INTEGER);
              CREATE TABLE IF NOT EXISTS tags(name TEXT PRIMARY KEY, live INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE IF NOT EXISTS not_dup(pair TEXT PRIMARY KEY, on_ INTEGER NOT NULL DEFAULT 0);
              CREATE TABLE IF NOT EXISTS clocks(x TEXT, e TEXT, f TEXT, t INTEGER, d TEXT, s INTEGER,
                 PRIMARY KEY(x, e, f));
              CREATE TABLE IF NOT EXISTS purged(id TEXT PRIMARY KEY);
@@ -578,6 +579,13 @@ impl Library {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Pairs ("idA|idB") the user marked as not duplicates.
+    pub fn not_dup_pairs(&self) -> Result<std::collections::HashSet<String>> {
+        let mut st = self.db.prepare("SELECT pair FROM not_dup WHERE on_ = 1")?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Existing item with the same content: (id, is in trash).
     pub fn find_by_hash(&self, hash: &str) -> Result<Option<(String, bool)>> {
         Ok(self
@@ -774,6 +782,16 @@ fn apply(tx: &Transaction, op: &Op) -> Result<()> {
                 )?,
                 _ => 0,
             };
+        }
+        // Two items the user said are not duplicates; e is "idA|idB" with idA < idB.
+        ("set", "pair") => {
+            if op.f.as_deref() != Some("notDup") || !lww(tx, "pair", &op.e, "notDup", op)? {
+                return Ok(());
+            }
+            tx.execute(
+                "INSERT INTO not_dup(pair, on_) VALUES(?1, ?2) ON CONFLICT(pair) DO UPDATE SET on_=?2",
+                params![op.e, op.v.as_bool().unwrap_or(false) as i64],
+            )?;
         }
         ("set", "tag") => {
             if op.f.as_deref() != Some("live") || !lww(tx, "tag", &op.e, "live", op)? {

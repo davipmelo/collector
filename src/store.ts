@@ -13,6 +13,12 @@ export interface Prefs {
   sort: Sort;
   showLeft: boolean;
   showRight: boolean;
+  /** Gallery background (mosaic and single view); null follows the theme. */
+  galleryBg: string | null;
+  /** Corner rounding of mosaic thumbnails, px. */
+  tileRadius: number;
+  /** Space between mosaic thumbnails, px. */
+  tileGap: number;
 }
 
 const PREFS_KEY = "collector.prefs";
@@ -23,6 +29,9 @@ const defaultPrefs: Prefs = {
   sort: { key: "imported", desc: true },
   showLeft: true,
   showRight: true,
+  galleryBg: null,
+  tileRadius: 10,
+  tileGap: 10,
 };
 
 function loadPrefs(): Prefs {
@@ -265,14 +274,8 @@ export const useStore = create<State>((set, get) => ({
     const { toast } = get();
     if (r.imported.length) toast(`Added ${r.imported.length} item${r.imported.length > 1 ? "s" : ""}`, "ok");
     if (r.duplicates.length) {
-      const inTrash = r.duplicates.filter((d) => d.inTrash).length;
-      toast(
-        `${r.duplicates.length} already in the library${inTrash ? ` (${inTrash} in Trash)` : ""}, skipped`,
-        "warn",
-      );
-      if (!r.imported.length && r.duplicates.length === 1 && !r.duplicates[0].inTrash) {
-        get().select([r.duplicates[0].existingId]);
-      }
+      const n = r.duplicates.length;
+      toast(`${n === 1 ? "1 is identical to an item" : `${n} are identical to items`} already in the library. See Possible Duplicates.`, "info");
     }
     if (r.failed.length) toast(`${r.failed.length} could not be added: ${r.failed[0].error}`, "error");
     if (r.unsupported) toast(`${r.unsupported} file${r.unsupported > 1 ? "s" : ""} of unsupported type ignored`, "info");

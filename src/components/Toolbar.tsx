@@ -1,7 +1,5 @@
 import { useState } from "react";
 import {
-  ArrowDownWideNarrow,
-  ArrowUpNarrowWide,
   ClipboardPaste,
   Download,
   FolderInput,
@@ -10,6 +8,8 @@ import {
   PanelLeft,
   PanelRight,
   SlidersHorizontal,
+  SortAsc,
+  SortDesc,
   Square,
   Trash2,
   Upload,
@@ -22,13 +22,14 @@ import { Popover, StepSlider } from "./common";
 /** Thumbnail sizes (px) the mosaic zoom slider snaps to. */
 export const ZOOM_STEPS = [100, 140, 190, 250, 330, 440, 560];
 
-const SORTS: { key: SortKey; label: string }[] = [
-  { key: "imported", label: "Date added" },
-  { key: "created", label: "Date created" },
-  { key: "rating", label: "Rating" },
-  { key: "name", label: "Name" },
-  { key: "size", label: "File size" },
-  { key: "random", label: "Shuffle" },
+/** Each sort with what ascending and descending mean for it, in plain words. */
+const SORTS: { key: SortKey; label: string; asc: string; desc: string }[] = [
+  { key: "imported", label: "Date added", asc: "Oldest first", desc: "Newest first" },
+  { key: "created", label: "Date created", asc: "Oldest first", desc: "Newest first" },
+  { key: "rating", label: "Rating", asc: "Lowest first", desc: "Highest first" },
+  { key: "name", label: "Name", asc: "A to Z", desc: "Z to A" },
+  { key: "size", label: "File size", asc: "Smallest first", desc: "Largest first" },
+  { key: "random", label: "Shuffle", asc: "", desc: "" },
 ];
 
 export function Toolbar({ title, count }: { title: string; count: number }) {
@@ -44,6 +45,7 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
   const [importOpen, setImportOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
   const mod = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl+";
+  const sortInfo = SORTS.find((s) => s.key === prefs.sort.key);
 
   return (
     <div className="toolbar" data-tauri-drag-region>
@@ -88,10 +90,19 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
         )}
 
         <div className="pop-anchor">
-          <button className="ghost-btn" onClick={() => setSortOpen((o) => !o)} title="Sort">
-            {prefs.sort.desc ? <ArrowDownWideNarrow size={15} /> : <ArrowUpNarrowWide size={15} />}
-            {SORTS.find((s) => s.key === prefs.sort.key)?.label}
-          </button>
+          <div className="sort-btn">
+            <button
+              className="ghost-btn sort-dir"
+              disabled={prefs.sort.key === "random"}
+              onClick={() => setPrefs({ sort: { ...prefs.sort, desc: !prefs.sort.desc } })}
+              title={sortInfo?.asc ? `${prefs.sort.desc ? sortInfo.desc : sortInfo.asc} — click to reverse` : "Shuffled"}
+            >
+              {prefs.sort.desc ? <SortDesc size={15} /> : <SortAsc size={15} />}
+            </button>
+            <button className="ghost-btn sort-key" onClick={() => setSortOpen((o) => !o)} title="Sort by">
+              {sortInfo?.label}
+            </button>
+          </div>
           <Popover open={sortOpen} onClose={() => setSortOpen(false)} align="right" className="menu-pop">
             {SORTS.map((s) => (
               <button
@@ -106,8 +117,19 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
               </button>
             ))}
             <div className="pop-divider" />
-            <button className="pop-row" onClick={() => setPrefs({ sort: { ...prefs.sort, desc: !prefs.sort.desc } })}>
-              {prefs.sort.desc ? "Descending" : "Ascending"} — click to flip
+            <button
+              className={`pop-row ${!prefs.sort.desc ? "on" : ""}`}
+              disabled={prefs.sort.key === "random"}
+              onClick={() => setPrefs({ sort: { ...prefs.sort, desc: false } })}
+            >
+              <SortAsc size={14} /> Ascending{sortInfo?.asc ? ` · ${sortInfo.asc}` : ""}
+            </button>
+            <button
+              className={`pop-row ${prefs.sort.desc ? "on" : ""}`}
+              disabled={prefs.sort.key === "random"}
+              onClick={() => setPrefs({ sort: { ...prefs.sort, desc: true } })}
+            >
+              <SortDesc size={14} /> Descending{sortInfo?.desc ? ` · ${sortInfo.desc}` : ""}
             </button>
           </Popover>
         </div>

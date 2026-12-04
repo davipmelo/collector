@@ -2,6 +2,26 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. While the app is in early development it stays on `0.0.x`.
 
+## 0.1.1 — 2026-12-04
+
+### New
+- **Possible Duplicates, rebuilt.** In the mosaic view every group is a row showing which items belong together, with size, resolution, format and date, and a "Best quality" mark. In the single view you compare one group at a time, large, with arrows to move between groups.
+  - **Keep this one**: the others go to Trash, and the item you keep takes over their tags, folders, highest rating, notes, source link, flag and color label.
+  - **Not duplicates**: the group leaves the list and is never suggested again (synced to your other computers).
+- **Identical files are imported** instead of skipped. Collector tells you, and they show up in Possible Duplicates for you to decide.
+- **Gallery background**: right-click an empty part of the gallery → Background, and pick the theme default, white, three grays or black. It applies to the mosaic and the single view.
+- **Settings → Mosaic**: rounded corners (None, Small, Medium, Large) and space between items (None, Thin, Normal, Wide).
+- **Folder cover zoom**: scroll on the cover to zoom in, then drag it to frame it. Double-click resets it.
+- Click the arrow next to the sort name to reverse the order. The sort menu says what each order means ("Newest first", "A to Z"…).
+
+### Fixed
+- Dragging the folder cover did nothing when the image already fit the frame.
+- The Location list in the folder panel is now drawn by the app, so it follows the dark theme.
+- The ascending and descending sort icons were swapped.
+- Deleting in the single view left an empty screen. It now shows the next item (or the previous one at the end).
+- Possible Duplicates no longer chains unrelated images into one big group.
+- A view with no items and no filters said "Try removing some filters".
+
 ## 0.1.0 — 2026-12-04
 
 ### New
