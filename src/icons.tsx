@@ -24,6 +24,7 @@ export const ChevronRight = wrap(P.CaretRight);
 export const ClipboardPaste = wrap(P.ClipboardText);
 export const Clock = wrap(P.Clock);
 export const Copy = wrap(P.Copy);
+export const Pencil = wrap(P.PencilSimple);
 export const Download = wrap(P.DownloadSimple);
 export const Export = wrap(P.Export);
 export const ExternalLink = wrap(P.ArrowSquareOut);

@@ -117,6 +117,7 @@ export const api = {
     invoke<void>("set_client_media", { id, thumb, width, height, duration }),
   copyImage: (id: string) => invoke<void>("copy_image", { id }),
   copyPng: (pngB64: string) => invoke<void>("copy_png", { pngB64 }),
+  saveDragIcon: (pngB64: string) => invoke<string>("save_drag_icon", { pngB64 }),
   copyFiles: (ids: string[]) => invoke<void>("copy_files", { ids }),
   revealItem: (id: string) => invoke<void>("reveal_item", { id }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),

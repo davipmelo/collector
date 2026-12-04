@@ -6,6 +6,7 @@ import { useStore } from "../store";
 import { useUi } from "../actions";
 import { uploadFiles } from "../drop";
 import { itemMenu } from "./menus";
+import { isSpaceDown, isZoomWheel, onSpace } from "../platform";
 
 function isTyping(t: EventTarget | null) {
   const el = t as HTMLElement | null;
@@ -85,7 +86,7 @@ export function Viewer({ items }: { items: Item[] }) {
   );
 }
 
-/** C captures the current video frame. */
+/** C captures the current video frame; Space plays/pauses. */
 function FrameKey({ video, item }: { video: React.RefObject<HTMLVideoElement | null>; item: Item }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -93,6 +94,11 @@ function FrameKey({ video, item }: { video: React.RefObject<HTMLVideoElement | n
       if (e.key.toLowerCase() === "c") {
         e.preventDefault();
         captureFrame(video.current, item);
+      } else if (e.key === " " && !e.repeat && video.current) {
+        // Space plays and pauses (it no longer switches views).
+        const v = video.current;
+        if (v.paused) v.play().catch(() => {});
+        else v.pause();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -158,6 +164,7 @@ function ZoomImage({ item }: { item: Item }) {
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [loaded, setLoaded] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  const [space, setSpace] = useState(isSpaceDown());
   const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
 
   useLayoutEffect(() => {
@@ -167,22 +174,31 @@ function ZoomImage({ item }: { item: Item }) {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  useEffect(() => onSpace(setSpace), []);
 
   const [nw, nh] = nat[0] && nat[1] ? nat : [1600, 1200];
   const fit = Math.min((box.w - 48) / nw, (box.h - 48) / nh, 1);
   const scale = zoom ?? fit;
 
+  // The image stays centered: it can only be moved where it is larger than the stage,
+  // and never so far that a gap opens between its edge and the stage's.
+  const clamp = (p: { x: number; y: number }, sc = scale) => {
+    const mx = Math.max(0, (nw * sc - box.w) / 2);
+    const my = Math.max(0, (nh * sc - box.h) / 2);
+    return { x: Math.min(mx, Math.max(-mx, p.x)), y: Math.min(my, Math.max(-my, p.y)) };
+  };
+  const pannable = nw * scale > box.w + 0.5 || nh * scale > box.h + 0.5;
+
   useEffect(() => {
     if (zoom === null) setPan({ x: 0, y: 0 });
-  }, [zoom]);
+    else setPan((p) => clamp(p));
+  }, [zoom, box.w, box.h, nw, nh]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const zoomAt = (next: number, cx?: number, cy?: number) => {
+  /** Zoom around the center of what is on screen. */
+  const zoomAt = (next: number) => {
     next = Math.min(8, Math.max(Math.min(fit, 0.05), next));
-    const rect = ref.current!.getBoundingClientRect();
-    const mx = cx === undefined ? 0 : cx - rect.left - rect.width / 2;
-    const my = cy === undefined ? 0 : cy - rect.top - rect.height / 2;
     const k = next / scale;
-    setPan((p) => ({ x: mx - (mx - p.x) * k, y: my - (my - p.y) * k }));
+    setPan((p) => clamp({ x: p.x * k, y: p.y * k }, next));
     setZoom(Math.abs(next - fit) < 1e-6 ? null : next);
   };
   const step = (dir: 1 | -1) => {
@@ -192,8 +208,8 @@ function ZoomImage({ item }: { item: Item }) {
   const toggle = () => (zoom === null ? zoomAt(1) : setZoom(null));
 
   // Z: fit ↔ 100%.  + / −: zoom in and out.
-  const keys = useRef({ toggle, step });
-  keys.current = { toggle, step };
+  const keys = useRef({ toggle, step, zoomAt, scale });
+  keys.current = { toggle, step, zoomAt, scale };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target) || useUi.getState().prompt) return;
@@ -203,6 +219,21 @@ function ZoomImage({ item }: { item: Item }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // ⌘ + wheel (Alt + wheel on Windows) zooms; the wheel alone does nothing here.
+  // A native listener, because React's wheel listener is passive and cannot stop the page zoom/scroll.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (!isZoomWheel(e) || !e.deltaY) return;
+      const { zoomAt, scale } = keys.current;
+      zoomAt(scale * Math.pow(1.0015, -Math.max(-120, Math.min(120, e.deltaY))));
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
   }, []);
 
   const thumb = thumbUrl(lib, item, item.media?.phash ?? 0);
@@ -222,19 +253,20 @@ function ZoomImage({ item }: { item: Item }) {
   return (
     <div
       ref={ref}
-      className={`zoom-stage ${zoom !== null ? "zoomed" : ""}`}
-      onWheel={(e) => zoomAt(scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX, e.clientY)}
-      onDoubleClick={(e) => (zoom === null ? zoomAt(1 > fit ? 1 : fit * 2, e.clientX, e.clientY) : setZoom(null))}
+      className={`zoom-stage ${pannable ? "pannable" : ""} ${space && pannable ? "space" : ""}`}
+      onDoubleClick={() => (zoom === null ? zoomAt(1 > fit ? 1 : fit * 2) : setZoom(null))}
       onPointerDown={(e) => {
-        if (zoom === null || e.button !== 0) return;
+        // Drag (or hold Space and drag) to look around an image larger than the window.
+        if (!pannable || e.button !== 0) return;
         drag.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
-        (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+        (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
       }}
       onPointerMove={(e) => {
         const d = drag.current;
-        if (d) setPan({ x: d.px + e.clientX - d.x, y: d.py + e.clientY - d.y });
+        if (d) setPan(clamp({ x: d.px + e.clientX - d.x, y: d.py + e.clientY - d.y }));
       }}
       onPointerUp={() => (drag.current = null)}
+      onPointerCancel={() => (drag.current = null)}
     >
       {thumb && !loaded && <img className="zoom-img blur" src={thumb} style={style} alt="" draggable={false} />}
       <img

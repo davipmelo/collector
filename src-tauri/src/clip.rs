@@ -84,7 +84,7 @@ fn decode_entities(s: &str) -> String {
 }
 
 fn attr(tag: &str, name: &str) -> Option<String> {
-    let lower = tag.to_lowercase();
+    let lower = tag.to_ascii_lowercase(); // ASCII only: byte offsets must match `tag`
     let mut from = 0;
     while let Some(pos) = lower[from..].find(&format!("{name}=")) {
         let at = from + pos;
@@ -119,7 +119,7 @@ pub fn extract_img_urls(html: &str) -> Vec<String> {
             base.as_ref().and_then(|b| b.join(u).ok()).map(|x| x.to_string())
         }
     };
-    let lower = html.to_lowercase();
+    let lower = html.to_ascii_lowercase(); // ASCII only: byte offsets must match `html`
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(pos) = lower[from..].find("<img") {

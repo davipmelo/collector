@@ -8,7 +8,7 @@ Inspirado no **Eagle** (organização), no **Lightroom Classic** (triagem, filtr
 - Guarda tudo em **resolução original**, sem nenhum downscale
 - Biblioteca sincronizada entre computadores via **Google Drive**, com proteção contra corrupção
 
-**Versão atual: 0.1.1** · veja o [CHANGELOG](CHANGELOG.md)
+**Versão atual: 0.1.2** · veja o [CHANGELOG](CHANGELOG.md)
 
 ## Documentação
 
@@ -18,7 +18,7 @@ Inspirado no **Eagle** (organização), no **Lightroom Classic** (triagem, filtr
 
 ## Instalar
 
-Os instaladores de Windows e macOS são gerados automaticamente pelo GitHub quando uma versão é marcada (tag `v0.1.1`…). Eles aparecem em **Releases**. No Windows, prefira o `…_x64-setup.exe`.
+Os instaladores de Windows e macOS são gerados automaticamente pelo GitHub quando uma versão é marcada (tag `v0.1.2`…). Eles aparecem em **Releases**. No Windows, prefira o `…_x64-setup.exe`.
 
 Depois de instalado, o app **se atualiza sozinho**: ele verifica novas versões ao abrir e a cada hora e pergunta antes de instalar.
 

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ClipboardPaste, ImagePlus, SearchX } from "./icons";
 import { useStore } from "./store";
+import type { Folder, Item } from "./api";
 import { activeFilterCount, inSource, matches, sortItems, type Source } from "./filter";
 import { copySmart, importDialog, removeSmart, setVisibleOrder, useUi } from "./actions";
 import { installDrop } from "./drop";
@@ -15,7 +16,6 @@ import { FilterBar } from "./components/FilterBar";
 import { Mosaic } from "./components/Mosaic";
 import { Viewer } from "./components/Viewer";
 import { ContextMenu, DropOverlay, Prompt, Settings, Toasts, UpdatePrompt, Welcome } from "./components/Overlays";
-import type { Item } from "./api";
 import { useTheme } from "./theme";
 
 function sourceTitle(src: Source, folders: { id: string; name: string }[]) {
@@ -39,6 +39,21 @@ function sourceTitle(src: Source, folders: { id: string; name: string }[]) {
   }
 }
 
+/** A folder and all the folders under it, at any depth. */
+function subtree(root: string, folders: Folder[]): Set<string> {
+  const kids = new Map<string, string[]>();
+  for (const f of folders) if (f.parent) kids.set(f.parent, [...(kids.get(f.parent) ?? []), f.id]);
+  const out = new Set<string>();
+  const stack = [root];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (out.has(id)) continue;
+    out.add(id);
+    stack.push(...(kids.get(id) ?? []));
+  }
+  return out;
+}
+
 function useVisible(): Item[] {
   const items = useStore((s) => s.items);
   const source = useStore((s) => s.source);
@@ -46,6 +61,8 @@ function useVisible(): Item[] {
   const sort = useStore((s) => s.prefs.sort);
   const seed = useStore((s) => s.randomSeed);
   const groups = useStore((s) => s.similarGroups);
+  const withSubfolders = useStore((s) => s.prefs.includeSubfolders);
+  const folders = useStore((s) => s.folders);
   return useMemo(() => {
     const now = Date.now();
     if (source.kind === "similar") {
@@ -60,9 +77,13 @@ function useVisible(): Item[] {
       }
       return out;
     }
-    const list = items.filter((it) => inSource(it, source, null, now) && matches(it, filters));
+    // A folder can also show everything in its subfolders (any depth); each item still appears once.
+    const tree = source.kind === "folder" && withSubfolders ? subtree(source.id, folders) : null;
+    const list = items.filter(
+      (it) => (tree ? it.deletedAt === null && it.folders.some((f) => tree.has(f)) : inSource(it, source, null, now)) && matches(it, filters),
+    );
     return sortItems(list, sort, seed);
-  }, [items, source, filters, sort, seed, groups]);
+  }, [items, source, filters, sort, seed, groups, withSubfolders, folders]);
 }
 
 function isTyping(t: EventTarget | null) {
@@ -114,7 +135,6 @@ function Main() {
   const view = useStore((s) => s.view);
   const source = useStore((s) => s.source);
   const folders = useStore((s) => s.folders);
-  const showFilters = useStore((s) => s.showFilters);
   const prefs = useStore((s) => s.prefs);
   const total = useStore((s) => s.items.length);
   const groups = useStore((s) => s.similarGroups);
@@ -158,7 +178,6 @@ function Main() {
       }
       if (mod && k === "f") {
         e.preventDefault();
-        useStore.setState({ showFilters: true });
         setTimeout(() => document.getElementById("search-input")?.focus());
         return;
       }
@@ -176,10 +195,9 @@ function Main() {
         else s.select([], null, null);
         return;
       }
-      if (e.key === "Enter" || e.key === " ") {
+      // Space is for panning a zoomed image (held), not for switching views: that is G and E.
+      if (e.key === " ") {
         e.preventDefault();
-        if (s.view === "single") s.setView("mosaic");
-        else if (s.focusId) s.setView("single");
         return;
       }
       if (k === "f") return s.setFocusMode(!s.focusMode);
@@ -229,12 +247,15 @@ function Main() {
   const cols = `${showLeft ? "248px" : "0px"} 1fr ${showRight ? "300px" : "0px"}`;
 
   const galleryBg = useStore((s) => s.prefs.galleryBg);
+  const isMac = useStore((s) => s.app?.platform) === "macos";
   return (
-    <div className={`app ${focusMode ? "focus-mode" : ""}`} style={{ gridTemplateColumns: cols }}>
+    <div className={`app ${focusMode ? "focus-mode" : ""} ${isMac ? "mac" : ""} ${showLeft ? "" : "no-left"}`} style={{ gridTemplateColumns: cols }}>
       {showLeft ? <Sidebar /> : <div />}
       <main className="center">
+        {/* macOS draws its window buttons over the top-left corner: keep that strip free when nothing else does. */}
+        {isMac && focusMode && <div className="mac-titlebar" data-tauri-drag-region />}
         {!focusMode && <Toolbar title={title} count={visible.length} />}
-        {showFilters && view === "mosaic" && !focusMode && <FilterBar />}
+        {view === "mosaic" && !focusMode && <FilterBar />}
         <div
           className="stage"
           data-bg-tone={galleryBg ? (parseInt(galleryBg.slice(1, 3), 16) > 140 ? "light" : "dark") : undefined}

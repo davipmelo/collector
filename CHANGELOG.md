@@ -2,6 +2,35 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. While the app is in early development it stays on `0.0.x`.
 
+## 0.1.2 — 2026-12-04
+
+### New
+- **Zoom the mosaic from the mouse**: ⌘ + scroll on macOS, Alt + scroll on Windows. Scroll up for bigger thumbnails, down for smaller. The spot under the mouse stays in place.
+- **Folders can include their subfolders**: Settings → Folders with subfolders → "Include subfolders". A folder then also shows everything in its subfolders, at any depth, each item once. The counts in the sidebar still count each folder on its own.
+- **Edit the folder cover**: hover the cover and click **Edit**. Drag to move it and scroll (or use the slider) to zoom, then **Save** or **Cancel**. Enter saves, Esc cancels. Reset centers it again.
+- **Hold Space and drag** to look around a zoomed image in the single view.
+- Space plays and pauses a video in the single view.
+- Release notes: every release on GitHub (and the update prompt in the app) now lists everything that was added, changed, removed and fixed.
+
+### Changed
+- **Single view zoom**: ⌘ + scroll on macOS, Alt + scroll on Windows. The scroll wheel alone no longer zooms. The image always stays centered and can only be moved where it is larger than the window, so it never drifts off.
+- **Dragging items out** shows a small picture (at most 140 px) instead of the full thumbnail that covered the window. Several items show as a stack with the number of items.
+- The **filter bar is always visible** in the mosaic (it hides in Focus mode, F).
+- **Import and Export** swapped places in the top bar: Import first, then Export.
+- **Thin** space between items is 6 px instead of 3 px.
+- Videos and GIFs in the mosaic **loop on their own by default** (Settings → Video & GIF playback). Only the ones actually on screen play, and they pause while the window is hidden, to keep the app light.
+- **Space no longer opens or closes the single view, and neither does Enter**. Use **E** (single item) and **G** (mosaic), as in Lightroom. Double-click and Esc still work.
+
+### Removed
+- The **Filters** button in the top bar (the filter bar no longer hides).
+
+### Fixed
+- **The app closed unexpectedly on macOS**, above all around videos. When a video stopped loading (scrolling past it, switching items, using the player), macOS raised an error that the app was built to survive but could not, because of how the app was compiled. The app now survives it on every system. Any other unexpected error is written to a log file instead of closing the app.
+- Two other cases that could close the app: copying images from a web page whose HTML has certain accented capital letters, and dropping files with such letters in their name.
+- **Videos in the single view were too big** in some windows, hiding the player controls at the bottom. They now always fit, controls included.
+- **Videos in the mosaic froze** now and then even with looping on. A frozen video is detected and restarted on its own.
+- With both side panels hidden (Tab), the macOS window buttons (red, yellow, green) covered the top bar. The top bar now leaves room for them, and Focus mode keeps a strip free at the top.
+
 ## 0.1.1 — 2026-12-04
 
 ### New

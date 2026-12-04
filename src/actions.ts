@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
-import { api, errorText, originalPath, thumbPath, type Item } from "./api";
+import { api, errorText, originalPath, thumbPath, thumbUrl, type Item } from "./api";
 import { copyViaCanvas } from "./clientMedia";
 import { useStore } from "./store";
 
@@ -218,6 +218,73 @@ export function draggedIds() {
   return dragIds;
 }
 
+const DRAG_ICON = 140;
+
+/** A thumbnail at most 140 px on its longest side; with several items, a stack and a count badge. */
+async function smallDragIcon(item: Item, count: number): Promise<string | null> {
+  const { lib } = useStore.getState();
+  const url = lib && thumbUrl(lib, item, item.media?.phash ?? 0);
+  if (!url) return null;
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.src = url;
+  await img.decode();
+  const k = DRAG_ICON / Math.max(img.naturalWidth, img.naturalHeight, 1);
+  const w = Math.max(1, Math.round(img.naturalWidth * k));
+  const h = Math.max(1, Math.round(img.naturalHeight * k));
+  const dpr = window.devicePixelRatio || 1;
+  const stack = count > 1 ? 8 : 0;
+  const badge = count > 1 ? 13 : 0;
+  const cw = w + stack + badge,
+    ch = h + stack + badge;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(cw * dpr);
+  canvas.height = Math.round(ch * dpr);
+  const g = canvas.getContext("2d")!;
+  g.scale(dpr, dpr);
+  const card = (x: number, y: number) => {
+    g.beginPath();
+    g.roundRect(x, y, w, h, 6);
+  };
+  if (stack) {
+    // Cards behind the picture hint that several items are coming along.
+    for (const d of [stack, stack / 2]) {
+      card(d, badge + stack - d);
+      g.fillStyle = "rgba(60,60,66,0.9)";
+      g.fill();
+      g.strokeStyle = "rgba(255,255,255,0.35)";
+      g.stroke();
+    }
+  }
+  const x0 = 0,
+    y0 = badge + stack;
+  g.save();
+  card(x0, y0);
+  g.clip();
+  g.drawImage(img, x0, y0, w, h);
+  g.restore();
+  card(x0, y0);
+  g.strokeStyle = "rgba(255,255,255,0.5)";
+  g.stroke();
+  if (count > 1) {
+    const label = count > 999 ? "999+" : String(count);
+    g.font = "600 12px -apple-system, system-ui, sans-serif";
+    const bw = Math.max(24, g.measureText(label).width + 14);
+    const bx = cw - bw,
+      by = 0;
+    g.beginPath();
+    g.roundRect(bx, by, bw, 24, 12);
+    g.fillStyle = "#e5484d";
+    g.fill();
+    g.fillStyle = "#fff";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(label, bx + bw / 2, by + 12.5);
+  }
+  const b64 = canvas.toDataURL("image/png").split(",")[1];
+  return api.saveDragIcon(b64);
+}
+
 /** Drag originals out of the app (to Canva, a folder, another app...). */
 export async function dragOut(ids: string[]) {
   const { lib } = useStore.getState();
@@ -225,10 +292,11 @@ export async function dragOut(ids: string[]) {
   const items = itemsByIds(ids);
   if (!items.length) return;
   const first = items[0];
-  const icon = first.media?.thumb ? thumbPath(lib, first) : originalPath(lib, first);
   dragging = true;
   dragIds = items.map((i) => i.id);
   try {
+    // macOS shows the drag picture at its real size: a full thumbnail would cover the window.
+    const icon = (await smallDragIcon(first, items.length).catch(() => null)) ?? (first.media?.thumb ? thumbPath(lib, first) : originalPath(lib, first));
     await startDrag({ item: items.map((i) => originalPath(lib, i)), icon });
   } catch (e) {
     console.warn("drag failed", e);

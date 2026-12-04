@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Copy, ExternalLink, FolderOpen, FolderPlus, RotateCcw, Trash2, Upload, X } from "../icons";
+import { Copy, ExternalLink, Pencil, FolderOpen, FolderPlus, RotateCcw, Trash2, Upload, X } from "../icons";
 import { thumbUrl, type Folder, type Item } from "../api";
 import { useStore } from "../store";
 import { aspectLabel, dims, formatBytes, formatDuration, hostOf } from "../filter";
@@ -577,7 +577,7 @@ function FolderPanel({ id }: { id: string }) {
         }
       >
         <div className="muted small">
-          {folder.cover ? "Chosen by you." : "The first item is used."} Right-click an item in this folder and choose “Set as Folder Cover” to change it. Drag the cover to move it and scroll on it to zoom; double-click resets it.
+          {folder.cover ? "Chosen by you." : "The first item is used."} Right-click an item in this folder and choose “Set as Folder Cover” to change it. Hover the cover and click Edit to move and zoom it.
         </div>
       </Section>
 
@@ -629,50 +629,56 @@ const round1 = (v: number) => Math.round(v * 10) / 10;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /**
- * Full-width folder cover. Drag to move the image inside the frame, scroll to zoom in or out
- * (saved as the folder's coverPos). Double-click resets it.
+ * Full-width folder cover. Hovering shows "Edit"; in edit mode the image can be dragged and
+ * zoomed (wheel or slider) inside the frame, then saved as the folder's coverPos or cancelled.
  */
 function FolderCover({ src, pos, onChange }: { src: string | null; pos: string | null; onChange: (pos: string | null) => unknown }) {
-  const [live, setLive] = useState<Frame | null>(null);
-  const frame = live ?? parseFrame(pos);
+  const saved = parseFrame(pos);
+  const [draft, setDraft] = useState<Frame | null>(null);
+  const [busy, setBusy] = useState(false);
+  const editing = draft !== null;
+  const frame = draft ?? saved;
+  const boxRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
-  const frameRef = useRef(frame);
-  frameRef.current = frame;
-  const saveTimer = useRef<number | undefined>(undefined);
-
-  const save = (f: Frame) => {
-    const centered = f.x === 50 && f.y === 50 && f.z === 1;
-    Promise.resolve(onChange(centered ? null : `${f.x}% ${f.y}%${f.z !== 1 ? ` ${f.z}` : ""}`)).finally(() => setLive(null));
-  };
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
 
   // How far the zoomed image sticks out of the frame on each axis, in screen pixels.
   const overflow = (z: number) => {
-    const img = imgRef.current!;
-    const box = img.getBoundingClientRect();
-    const zoomNow = frameRef.current.z;
-    const w = box.width / zoomNow,
-      h = box.height / zoomNow; // getBoundingClientRect includes the current scale
+    const box = boxRef.current,
+      img = imgRef.current;
+    if (!box || !img?.naturalWidth) return { x: 0, y: 0 };
+    const w = box.clientWidth,
+      h = box.clientHeight;
     const fit = Math.max(w / img.naturalWidth, h / img.naturalHeight);
     return { x: img.naturalWidth * fit * z - w, y: img.naturalHeight * fit * z - h };
   };
 
-  // Wheel zoom needs a non-passive listener so the panel does not scroll instead.
+  // Wheel zoom while editing; a non-passive listener so the panel does not scroll instead.
   useEffect(() => {
-    const img = imgRef.current;
-    if (!img) return;
+    const box = boxRef.current;
+    if (!box || !editing) return;
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
-      const cur = frameRef.current;
+      const cur = draftRef.current;
+      if (!cur) return;
       const z = round1(clamp(cur.z * (e.deltaY < 0 ? 1.1 : 1 / 1.1), 1, MAX_COVER_ZOOM));
-      if (z === cur.z) return;
-      const next = { ...cur, z };
-      setLive(next);
-      window.clearTimeout(saveTimer.current);
-      saveTimer.current = window.setTimeout(() => save(frameRef.current), 400);
+      if (z !== cur.z) setDraft({ ...cur, z });
     };
-    img.addEventListener("wheel", wheel, { passive: false });
-    return () => img.removeEventListener("wheel", wheel);
-  });
+    box.addEventListener("wheel", wheel, { passive: false });
+    return () => box.removeEventListener("wheel", wheel);
+  }, [editing]);
+
+  // Esc cancels, Enter saves.
+  useEffect(() => {
+    if (!editing) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") (e.preventDefault(), e.stopImmediatePropagation(), setDraft(null));
+      else if (e.key === "Enter") (e.preventDefault(), e.stopImmediatePropagation(), commit());
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!src) {
     return (
@@ -682,34 +688,43 @@ function FolderCover({ src, pos, onChange }: { src: string | null; pos: string |
     );
   }
 
-  const onPointerDown = (e: React.PointerEvent<HTMLImageElement>) => {
-    if (e.button !== 0) return;
-    const img = e.currentTarget;
-    const start = { px: e.clientX, py: e.clientY, ...frameRef.current };
+  const commit = async () => {
+    const f = draftRef.current;
+    if (!f) return;
+    const centered = f.x === 50 && f.y === 50 && f.z === 1;
+    setBusy(true);
+    try {
+      await onChange(centered ? null : `${f.x}% ${f.y}%${f.z !== 1 ? ` ${f.z}` : ""}`);
+      setDraft(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draft || e.button !== 0 || (e.target as HTMLElement).closest(".cover-edit-bar")) return;
+    const el = e.currentTarget;
+    const start = { px: e.clientX, py: e.clientY, ...draft };
     const over = overflow(start.z);
-    img.setPointerCapture(e.pointerId);
-    let moved = false;
-    const move = (ev: PointerEvent) => {
-      moved = true;
-      setLive({
+    el.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) =>
+      setDraft({
         z: start.z,
         x: over.x >= 1 ? round1(clamp(start.x - ((ev.clientX - start.px) / over.x) * 100, 0, 100)) : start.x,
         y: over.y >= 1 ? round1(clamp(start.y - ((ev.clientY - start.py) / over.y) * 100, 0, 100)) : start.y,
       });
-    };
     const up = () => {
-      img.removeEventListener("pointermove", move);
-      img.removeEventListener("pointerup", up);
-      img.removeEventListener("pointercancel", up);
-      if (moved) save(frameRef.current);
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
     };
-    img.addEventListener("pointermove", move);
-    img.addEventListener("pointerup", up);
-    img.addEventListener("pointercancel", up);
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
   };
 
   return (
-    <div className={`folder-cover ${live ? "dragging" : ""}`} title="Drag to move · scroll to zoom · double-click to reset">
+    <div ref={boxRef} className={`folder-cover ${editing ? "editing" : ""}`} onPointerDown={onPointerDown}>
       <img
         ref={imgRef}
         src={src}
@@ -720,12 +735,37 @@ function FolderCover({ src, pos, onChange }: { src: string | null; pos: string |
           transformOrigin: `${frame.x}% ${frame.y}%`,
           transform: frame.z !== 1 ? `scale(${frame.z})` : undefined,
         }}
-        onPointerDown={onPointerDown}
-        onDoubleClick={() => {
-          setLive({ x: 50, y: 50, z: 1 });
-          save({ x: 50, y: 50, z: 1 });
-        }}
       />
+      {editing ? (
+        <>
+          <div className="cover-edit-hint">Drag to move · scroll to zoom</div>
+          <div className="cover-edit-bar" onPointerDown={(e) => e.stopPropagation()}>
+            <input
+              type="range"
+              min={1}
+              max={MAX_COVER_ZOOM}
+              step={0.1}
+              value={frame.z}
+              onChange={(e) => setDraft({ ...frame, z: round1(Number(e.target.value)) })}
+              title="Zoom"
+            />
+            <button className="ghost-btn small" onClick={() => setDraft({ x: 50, y: 50, z: 1 })} title="Centered, no zoom">
+              Reset
+            </button>
+            <span className="grow" />
+            <button className="ghost-btn small" onClick={() => setDraft(null)} disabled={busy}>
+              Cancel
+            </button>
+            <button className="primary-btn small" onClick={commit} disabled={busy}>
+              Save
+            </button>
+          </div>
+        </>
+      ) : (
+        <button className="cover-edit-btn" onClick={() => setDraft(saved)} title="Reframe the cover">
+          <Pencil size={13} /> Edit
+        </button>
+      )}
     </div>
   );
 }

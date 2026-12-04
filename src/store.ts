@@ -19,12 +19,14 @@ export interface Prefs {
   tileRadius: number;
   /** Space between mosaic thumbnails, px. */
   tileGap: number;
+  /** A folder also shows the items of all its subfolders. */
+  includeSubfolders: boolean;
 }
 
 const PREFS_KEY = "collector.prefs";
 const defaultPrefs: Prefs = {
   theme: "dark",
-  playback: "hover",
+  playback: "always",
   zoom: 250,
   sort: { key: "imported", desc: true },
   showLeft: true,
@@ -32,11 +34,14 @@ const defaultPrefs: Prefs = {
   galleryBg: null,
   tileRadius: 10,
   tileGap: 10,
+  includeSubfolders: false,
 };
 
 function loadPrefs(): Prefs {
   try {
-    return { ...defaultPrefs, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") };
+    const prefs: Prefs = { ...defaultPrefs, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") };
+    if (prefs.tileGap === 3) prefs.tileGap = 6; // "Thin" was 3 px until 0.1.2
+    return prefs;
   } catch {
     return defaultPrefs;
   }
@@ -59,7 +64,6 @@ interface State {
   tagList: string[];
   source: Source;
   filters: Filters;
-  showFilters: boolean;
   similarGroups: string[][] | null;
   view: "mosaic" | "single";
   selection: string[];
@@ -123,7 +127,6 @@ export const useStore = create<State>((set, get) => ({
   tagList: [],
   source: { kind: "all" },
   filters: emptyFilters,
-  showFilters: true,
   similarGroups: null,
   view: "mosaic",
   selection: [],

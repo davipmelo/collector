@@ -15,7 +15,7 @@ const RADIUS_STEPS = [
 ];
 const GAP_STEPS = [
   { v: 0, label: "None" },
-  { v: 3, label: "Thin" },
+  { v: 6, label: "Thin" },
   { v: 10, label: "Normal" },
   { v: 20, label: "Wide" },
 ];
@@ -245,6 +245,25 @@ export function Settings() {
               <button key={p.key} className={`choice ${prefs.playback === p.key ? "on" : ""}`} onClick={() => setPrefs({ playback: p.key })}>
                 <b>{p.title}</b>
                 <span>{p.text}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="set-group">
+          <div className="set-title">Folders with subfolders</div>
+          <div className="choice-grid">
+            {[
+              { on: false, title: "Only its own items", text: "A folder shows just the items placed in it." },
+              { on: true, title: "Include subfolders", text: "A folder also shows everything in its subfolders, at any depth." },
+            ].map((c) => (
+              <button
+                key={String(c.on)}
+                className={`choice ${prefs.includeSubfolders === c.on ? "on" : ""}`}
+                onClick={() => setPrefs({ includeSubfolders: c.on })}
+              >
+                <b>{c.title}</b>
+                <span>{c.text}</span>
               </button>
             ))}
           </div>

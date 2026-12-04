@@ -43,7 +43,7 @@ fn anyerr(e: anyhow::Error) -> String {
 
 impl AppState {
     fn save_config(&self) {
-        let cfg = self.config.lock().unwrap().clone();
+        let cfg = self.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(dir) = self.config_path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -61,14 +61,14 @@ impl AppState {
 
 fn open_at(app: &AppHandle, state: &AppState, path: &Path) -> Res<LibInfo> {
     let root = library::resolve_root(path).map_err(anyerr)?;
-    let device = state.config.lock().unwrap().device_id.clone();
+    let device = state.config.lock().unwrap_or_else(|e| e.into_inner()).device_id.clone();
     let lib = Library::open(&root, &state.index_dir, &device).map_err(anyerr)?;
     let info = lib.info();
     app.asset_protocol_scope()
         .allow_directory(&root, true)
         .map_err(err)?;
     *state.lib.lock().unwrap_or_else(|e| e.into_inner()) = Some(lib);
-    state.config.lock().unwrap().library_path = Some(root.to_string_lossy().to_string());
+    state.config.lock().unwrap_or_else(|e| e.into_inner()).library_path = Some(root.to_string_lossy().to_string());
     state.save_config();
     Ok(info)
 }
@@ -89,7 +89,7 @@ fn get_state(app: AppHandle, state: State<AppState>) -> AppInfo {
     let library = state.lib.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|l| l.info());
     AppInfo {
         version: app.package_info().version.to_string(),
-        device: state.config.lock().unwrap().device_id.clone(),
+        device: state.config.lock().unwrap_or_else(|e| e.into_inner()).device_id.clone(),
         library,
         platform: std::env::consts::OS.into(),
     }
@@ -318,7 +318,7 @@ async fn upload_finish(app: AppHandle, files: Vec<UploadMeta>, folder_id: Option
     let mut incoming = Vec::new();
     for f in files {
         let temp = upload_path(&state, &f.token)?;
-        let lower = f.name.to_lowercase();
+        let lower = f.name.to_ascii_lowercase(); // ASCII only: byte offsets must match `f.name`
         let (stem, ext) = lower
             .rsplit_once('.')
             .map(|(_, e)| (f.name[..f.name.len() - e.len() - 1].to_string(), e.to_string()))
@@ -405,6 +405,23 @@ async fn copy_image(app: AppHandle, id: String) -> Res<()> {
 fn copy_png(png_b64: String) -> Res<()> {
     let png = base64::engine::general_purpose::STANDARD.decode(png_b64).map_err(err)?;
     clip::copy_image_png(&png).map_err(anyerr)
+}
+
+/// Writes the small picture shown under the cursor while dragging items out of the app.
+/// The plugin wants a file path; a fresh name each time, so macOS never reuses an old picture.
+#[tauri::command]
+fn save_drag_icon(state: State<AppState>, png_b64: String) -> Res<String> {
+    let png = base64::engine::general_purpose::STANDARD.decode(png_b64).map_err(err)?;
+    let dir = state.uploads_dir.with_file_name("drag-icons");
+    if let Ok(old) = std::fs::read_dir(&dir) {
+        for f in old.flatten() {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let path = dir.join(format!("{}.png", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&path, png).map_err(err)?;
+    Ok(path.to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -495,6 +512,29 @@ fn sync_now(state: State<AppState>) -> Res<bool> {
 
 // ----- app -------------------------------------------------------------------
 
+/// Appends every panic (message, place in the code, thread) to a log file, so a crash
+/// on a user's machine can be traced. The default hook still prints to stderr.
+fn install_panic_log(path: PathBuf) {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let thread = std::thread::current();
+            let _ = writeln!(
+                f,
+                "{} v{} [{}] {info}",
+                chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                env!("CARGO_PKG_VERSION"),
+                thread.name().unwrap_or("?"),
+            );
+        }
+        default(info);
+    }));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -510,6 +550,9 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            if let Ok(dir) = app.path().app_log_dir() {
+                install_panic_log(dir.join("panics.log"));
+            }
             let config_path = app.path().app_config_dir()?.join("config.json");
             let index_dir = app.path().app_data_dir()?.join("index");
             let uploads_dir = app.path().app_cache_dir()?.join("uploads");
@@ -547,7 +590,8 @@ pub fn run() {
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(4));
                 let st = handle.state::<AppState>();
-                let changed = {
+                // A panic here must not end the loop: sync would silently stop for the session.
+                let changed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let mut g = st.lib.lock().unwrap_or_else(|e| e.into_inner());
                     match g.as_mut() {
                         Some(l) => l.ingest().unwrap_or_else(|e| {
@@ -556,7 +600,8 @@ pub fn run() {
                         }),
                         None => false,
                     }
-                };
+                }))
+                .unwrap_or(false);
                 if changed {
                     let _ = handle.emit("library-changed", ());
                 }
@@ -583,6 +628,7 @@ pub fn run() {
             set_client_media,
             copy_image,
             copy_png,
+            save_drag_icon,
             copy_files,
             reveal_item,
             open_url,

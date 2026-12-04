@@ -6,6 +6,8 @@ import { useStore, type Playback } from "../store";
 import { dragOut, targetIds } from "../actions";
 import { itemMenu } from "./menus";
 import { StarIcon, labelColor } from "./common";
+import { ZOOM_STEPS } from "./Toolbar";
+import { isZoomWheel } from "../platform";
 
 const PAD = 18;
 
@@ -47,6 +49,34 @@ export function Mosaic({ items }: { items: Item[] }) {
     return () => ro.disconnect();
   }, []);
 
+  // ⌘ + wheel (Alt + wheel on Windows): wheel up = bigger thumbnails. The point under the
+  // mouse stays where it is. Small trackpad deltas add up until they make one step.
+  const wheelAcc = useRef(0);
+  const anchor = useRef<{ frac: number; y: number } | null>(null);
+  const zoomRef = useRef({ zoom, total: 0 });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      if (!isZoomWheel(e)) return;
+      e.preventDefault();
+      wheelAcc.current += e.deltaY;
+      if (Math.abs(wheelAcc.current) < 40) return;
+      const dir = wheelAcc.current < 0 ? 1 : -1;
+      wheelAcc.current = 0;
+      const cur = zoomRef.current.zoom;
+      const i = ZOOM_STEPS.reduce((b, v, j) => (Math.abs(v - cur) < Math.abs(ZOOM_STEPS[b] - cur) ? j : b), 0);
+      const next = ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, i + dir))];
+      if (next === cur) return;
+      const y = e.clientY - el.getBoundingClientRect().top;
+      const total = zoomRef.current.total || 1;
+      anchor.current = { frac: (el.scrollTop + y) / total, y };
+      useStore.getState().setPrefs({ zoom: next });
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, []);
+
   const layout = useMemo(() => {
     if (width <= 0) return { pos: [] as Pos[], total: 0 };
     const cols = Math.max(1, Math.floor((width + GAP) / (zoom + GAP)));
@@ -64,6 +94,16 @@ export function Mosaic({ items }: { items: Item[] }) {
     });
     return { pos, total: Math.max(0, ...heights) };
   }, [items, width, zoom, GAP]);
+
+  zoomRef.current = { zoom, total: layout.total + PAD * 2 };
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const a = anchor.current;
+    if (!el || !a) return;
+    anchor.current = null;
+    el.scrollTop = a.frac * (layout.total + PAD * 2) - a.y;
+    setView({ top: el.scrollTop, h: el.clientHeight });
+  }, [layout]);
 
   const revealFocus = () => {
     const el = ref.current;
@@ -151,8 +191,12 @@ export function Mosaic({ items }: { items: Item[] }) {
       <div className="mosaic-inner" style={{ height: layout.total + PAD * 2 }}>
         {visible.map((i) => {
           const it = items[i];
+          const p = layout.pos[i];
+          // Only tiles actually on screen play; the ones in the overscan margin show their thumbnail.
+          const onScreen = p.y + p.h + PAD >= view.top - 80 && p.y + PAD <= view.top + view.h + 80;
           return (
             <Tile
+              onScreen={onScreen}
               key={it.id}
               item={it}
               pos={layout.pos[i]}
@@ -172,6 +216,7 @@ export function Mosaic({ items }: { items: Item[] }) {
 }
 
 interface TileProps {
+  onScreen: boolean;
   item: Item;
   pos: Pos;
   lib: LibInfo;
@@ -183,21 +228,19 @@ interface TileProps {
   onOpen: (id: string) => void;
 }
 
-const Tile = memo(function Tile({ item, pos, lib, playback, selected, focused, thumbVersion, onClick, onOpen }: TileProps) {
+const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, focused, thumbVersion, onClick, onOpen }: TileProps) {
   const [hover, setHover] = useState(false);
   const [failed, setFailed] = useState(false);
   const down = useRef<{ x: number; y: number } | null>(null);
   useEffect(() => setFailed(false), [thumbVersion]);
 
   const thumb = thumbUrl(lib, item, item.media?.phash ?? 0);
-  const animated = item.kind !== "image" && (playback === "always" || hover);
+  const animated = item.kind !== "image" && onScreen && (playback === "always" || hover);
   const label = labelColor(item.label);
 
   let content: React.ReactNode;
   if (animated && item.kind === "video") {
-    content = (
-      <video src={originalUrl(lib, item)} poster={thumb ?? undefined} muted loop autoPlay playsInline disablePictureInPicture />
-    );
+    content = <TileVideo src={originalUrl(lib, item)} poster={thumb ?? undefined} />;
   } else if (animated && item.kind === "gif") {
     content = <img src={originalUrl(lib, item)} draggable={false} alt="" />;
   } else if (thumb && !failed) {
@@ -276,3 +319,57 @@ const Tile = memo(function Tile({ item, pos, lib, playback, selected, focused, t
     </div>
   );
 });
+
+/**
+ * A muted looping video in the mosaic. WebKit sometimes stalls a looping video (above all
+ * when the file comes slowly, as from a cloud folder) and never resumes it: a watchdog
+ * notices when playback stops moving and starts it again, reloading the file if needed.
+ * It also pauses while the window is hidden.
+ */
+function TileVideo({ src, poster }: { src: string; poster?: string }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    let last = -1;
+    let stuck = 0;
+    const play = () => {
+      if (!document.hidden) v.play().catch(() => {});
+    };
+    const tick = setInterval(() => {
+      if (document.hidden) return;
+      if (v.paused || v.ended) return play();
+      stuck = v.currentTime === last ? stuck + 1 : 0;
+      last = v.currentTime;
+      if (stuck === 2) {
+        // Nudge: seeking to the same place unsticks most stalls.
+        v.currentTime = v.currentTime;
+        play();
+      } else if (stuck >= 4) {
+        stuck = 0;
+        const t = v.currentTime;
+        v.load();
+        v.currentTime = t;
+        play();
+      }
+    }, 1500);
+    const onVis = () => (document.hidden ? v.pause() : play());
+    document.addEventListener("visibilitychange", onVis);
+    // A loop that reaches the end without looping (seen with some files) starts over.
+    const onEnded = () => {
+      v.currentTime = 0;
+      play();
+    };
+    v.addEventListener("ended", onEnded);
+    return () => {
+      clearInterval(tick);
+      document.removeEventListener("visibilitychange", onVis);
+      v.removeEventListener("ended", onEnded);
+      // Release the decoder and stop the download right away.
+      v.pause();
+      v.removeAttribute("src");
+      v.load();
+    };
+  }, [src]);
+  return <video ref={ref} src={src} poster={poster} muted loop autoPlay playsInline disablePictureInPicture preload="auto" />;
+}

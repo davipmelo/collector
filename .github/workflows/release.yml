@@ -39,6 +39,23 @@ jobs:
 
       - run: npm ci
 
+      # The release page (and the update prompt in the app) shows this version's section of CHANGELOG.md.
+      - name: Release notes from CHANGELOG.md
+        id: notes
+        shell: bash
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" 'index($0, "## " v " ") == 1 {on=1; next} /^## / && on {exit} on' CHANGELOG.md > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "::error::CHANGELOG.md has no section for $v"
+            exit 1
+          fi
+          {
+            echo "body<<NOTES_EOF"
+            cat release-notes.md
+            echo "NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -47,7 +64,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Collector ${{ github.ref_name }}"
-          releaseBody: "See CHANGELOG.md for what changed."
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true

@@ -458,6 +458,15 @@ textarea.field {
   min-height: 0;
   background: var(--gallery-bg, transparent);
 }
+/* macOS draws the red/yellow/green buttons over the window's top-left corner. */
+.app.mac.no-left .toolbar {
+  padding-left: 82px;
+}
+.mac-titlebar {
+  height: 30px;
+  flex-shrink: 0;
+  background: var(--gallery-bg, transparent);
+}
 /* Text over a custom gallery background stays readable whatever the theme. */
 .stage[data-bg-tone="light"] {
   --text: #19191c;
@@ -1474,11 +1483,15 @@ input[type="range"]::-webkit-slider-thumb {
   flex: 1;
   min-height: 0;
   display: grid;
+  /* A definite cell, so the video's max-height in % fits the stage (controls stay visible). */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
 }
 .viewer-video {
   max-width: calc(100% - 48px);
   max-height: calc(100% - 48px);
+  min-width: 0;
+  min-height: 0;
   border-radius: 8px;
   box-shadow: 0 24px 70px -20px rgba(0, 0, 0, 0.9);
   outline: none;
@@ -1488,10 +1501,11 @@ input[type="range"]::-webkit-slider-thumb {
   inset: 0;
   overflow: hidden;
 }
-.zoom-stage.zoomed {
+.zoom-stage.pannable {
   cursor: grab;
 }
-.zoom-stage.zoomed:active {
+.zoom-stage.pannable:active,
+.zoom-stage.space:active {
   cursor: grabbing;
 }
 .zoom-img {
@@ -2105,12 +2119,74 @@ input[type="range"]::-webkit-slider-thumb {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  cursor: grab;
   touch-action: none;
   user-select: none;
+  pointer-events: none;
 }
-.folder-cover.dragging img {
+.folder-cover.editing {
+  cursor: grab;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.folder-cover.editing:active {
   cursor: grabbing;
+}
+.cover-edit-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(16, 16, 20, 0.62);
+  backdrop-filter: blur(10px);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.folder-cover:hover .cover-edit-btn,
+.cover-edit-btn:focus-visible {
+  opacity: 1;
+}
+.cover-edit-hint {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #fff;
+  background: rgba(16, 16, 20, 0.62);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.cover-edit-bar {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: rgba(16, 16, 20, 0.72);
+  backdrop-filter: blur(12px);
+  cursor: default;
+}
+.cover-edit-bar input[type="range"] {
+  width: 80px;
+}
+.cover-edit-bar .grow {
+  flex: 1;
+}
+.cover-edit-bar .ghost-btn {
+  color: #fff;
 }
 .folder-cover.empty {
   height: 140px;

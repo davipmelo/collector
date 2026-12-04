@@ -7,7 +7,6 @@ import {
   LayoutGrid,
   PanelLeft,
   PanelRight,
-  SlidersHorizontal,
   SortAsc,
   SortDesc,
   Square,
@@ -16,7 +15,7 @@ import {
 } from "../icons";
 import { useStore } from "../store";
 import { emptyTrash, exportZip, importDialog, importFolderDialog } from "../actions";
-import { activeFilterCount, type SortKey } from "../filter";
+import { type SortKey } from "../filter";
 import { Popover, StepSlider } from "./common";
 
 /** Thumbnail sizes (px) the mosaic zoom slider snaps to. */
@@ -39,8 +38,6 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
   const nSelected = useStore((s) => s.selection.length);
   const inTrash = useStore((s) => s.source.kind === "trash");
   const trashCount = useStore((s) => (s.source.kind === "trash" ? s.items.filter((i) => i.deletedAt !== null).length : 0));
-  const showFilters = useStore((s) => s.showFilters);
-  const nFilters = useStore((s) => activeFilterCount(s.filters));
   const setPrefs = useStore((s) => s.setPrefs);
   const [importOpen, setImportOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
@@ -134,29 +131,11 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
           </Popover>
         </div>
 
-        <button
-          className={`ghost-btn ${showFilters ? "on" : ""}`}
-          onClick={() => useStore.setState({ showFilters: !showFilters })}
-          title="Filters"
-        >
-          <SlidersHorizontal size={15} /> Filters
-          {nFilters > 0 && <span className="pill">{nFilters}</span>}
-        </button>
-
         {inTrash && (
           <button className="ghost-btn danger" disabled={!trashCount} onClick={() => emptyTrash()} title="Permanently delete everything in Trash">
             <Trash2 size={15} /> Empty Trash
           </button>
         )}
-
-        <button
-          className="ghost-btn"
-          disabled={!nSelected}
-          onClick={() => exportZip(useStore.getState().selection)}
-          title={nSelected ? `Export the ${nSelected} selected item${nSelected > 1 ? "s" : ""} as a ZIP` : "Select items to export them as a ZIP"}
-        >
-          <Upload size={15} /> Export
-        </button>
 
         <div className="pop-anchor">
           <button className="primary-btn" onClick={() => setImportOpen((o) => !o)} title={`Import (${mod}I opens the file picker)`}>
@@ -174,6 +153,15 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
             </button>
           </Popover>
         </div>
+
+        <button
+          className="ghost-btn"
+          disabled={!nSelected}
+          onClick={() => exportZip(useStore.getState().selection)}
+          title={nSelected ? `Export the ${nSelected} selected item${nSelected > 1 ? "s" : ""} as a ZIP` : "Select items to export them as a ZIP"}
+        >
+          <Upload size={15} /> Export
+        </button>
 
         <button
           className={`icon-btn ${prefs.showRight ? "" : "dim"}`}
