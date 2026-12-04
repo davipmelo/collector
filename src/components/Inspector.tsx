@@ -1,0 +1,429 @@
+import { useEffect, useMemo, useState } from "react";
+import { Copy, ExternalLink, FolderOpen, FolderPlus, RotateCcw, Trash2, X } from "lucide-react";
+import type { Item } from "../api";
+import { useStore } from "../store";
+import { aspectLabel, dims, formatBytes, formatDuration, hostOf } from "../filter";
+import { copyImage, copyFiles, openSource, restore, reveal, trash } from "../actions";
+import { FlagPicker, LabelPicker, Popover, Stars } from "./common";
+
+export function Inspector() {
+  const selection = useStore((s) => s.selection);
+  const items = useStore((s) => s.items);
+  const selected = useMemo(() => {
+    const set = new Set(selection);
+    return items.filter((i) => set.has(i.id));
+  }, [selection, items]);
+
+  return (
+    <aside className="sidebar right">
+      <div className="side-scroll">
+        {selected.length === 0 && <LibrarySummary />}
+        {selected.length === 1 && <Single item={selected[0]} />}
+        {selected.length > 1 && <Multi items={selected} />}
+      </div>
+    </aside>
+  );
+}
+
+function Section({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
+  return (
+    <section className="insp-section">
+      <div className="insp-head">
+        <span>{title}</span>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function LibrarySummary() {
+  const items = useStore((s) => s.items);
+  const lib = useStore((s) => s.lib)!;
+  const stats = useMemo(() => {
+    let n = 0,
+      size = 0,
+      img = 0,
+      vid = 0,
+      gif = 0;
+    for (const it of items) {
+      if (it.deletedAt !== null) continue;
+      n++;
+      size += it.size;
+      if (it.kind === "video") vid++;
+      else if (it.kind === "gif") gif++;
+      else img++;
+    }
+    return { n, size, img, vid, gif };
+  }, [items]);
+  return (
+    <>
+      <Section title="Library">
+        <div className="lib-card">
+          <div className="lib-card-name">{lib.name}</div>
+          <div className="muted small break">{lib.path}</div>
+        </div>
+        <dl className="info">
+          <dt>Items</dt>
+          <dd>{stats.n.toLocaleString()}</dd>
+          <dt>Images</dt>
+          <dd>{stats.img.toLocaleString()}</dd>
+          <dt>GIFs</dt>
+          <dd>{stats.gif.toLocaleString()}</dd>
+          <dt>Videos</dt>
+          <dd>{stats.vid.toLocaleString()}</dd>
+          <dt>Size</dt>
+          <dd>{formatBytes(stats.size)}</dd>
+        </dl>
+      </Section>
+      <div className="insp-hint">
+        Select an item to see its details. Paste anything with <b>{navigator.userAgent.includes("Mac") ? "⌘V" : "Ctrl+V"}</b> or drop files here.
+      </div>
+    </>
+  );
+}
+
+function TextField({
+  value,
+  placeholder,
+  multiline,
+  onCommit,
+}: {
+  value: string;
+  placeholder: string;
+  multiline?: boolean;
+  onCommit: (v: string) => void;
+}) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  const commit = () => v !== value && onCommit(v);
+  const props = {
+    value: v,
+    placeholder,
+    onChange: (e: React.ChangeEvent<HTMLInputElement & HTMLTextAreaElement>) => setV(e.target.value),
+    onBlur: commit,
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key === "Enter" && (!multiline || e.ctrlKey || e.metaKey)) (e.target as HTMLElement).blur();
+      if (e.key === "Escape") {
+        setV(value);
+        setTimeout(() => (e.target as HTMLElement).blur());
+      }
+    },
+  };
+  return multiline ? <textarea className="field" rows={3} {...props} /> : <input className="field" {...props} />;
+}
+
+function TagEditor({ items }: { items: Item[] }) {
+  const all = useStore((s) => s.items);
+  const change = useStore((s) => s.change);
+  const [q, setQ] = useState("");
+  const [focus, setFocus] = useState(false);
+  const ids = items.map((i) => i.id);
+  const common = useMemo(() => {
+    if (!items.length) return [];
+    return items[0].tags.filter((t) => items.every((i) => i.tags.includes(t)));
+  }, [items]);
+  const suggestions = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const it of all) for (const t of it.tags) m.set(t, (m.get(t) ?? 0) + 1);
+    const query = q.trim().toLowerCase();
+    return [...m.entries()]
+      .filter(([t]) => !common.includes(t) && (!query || t.toLowerCase().includes(query)))
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([t]) => t);
+  }, [all, q, common]);
+
+  const add = (t: string) => {
+    const tag = t.trim();
+    if (!tag) return;
+    change(ids, `tag:${tag}`, true);
+    setQ("");
+  };
+
+  return (
+    <div className="tag-editor">
+      <div className="tag-list">
+        {common.map((t) => (
+          <span key={t} className="tag-chip on">
+            <span onClick={() => useStore.getState().setSource({ kind: "tag", tag: t })}>{t}</span>
+            <button onClick={() => change(ids, `tag:${t}`, false)}>
+              <X size={11} />
+            </button>
+          </span>
+        ))}
+      </div>
+      <div className="tag-input-wrap">
+        <input
+          className="field"
+          placeholder="Add tag…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onFocus={() => setFocus(true)}
+          onBlur={() => setTimeout(() => setFocus(false), 150)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === ",") {
+              e.preventDefault();
+              add(q);
+            }
+            if (e.key === "Escape") (e.target as HTMLElement).blur();
+          }}
+        />
+        {focus && suggestions.length > 0 && (
+          <div className="suggest">
+            {suggestions.map((t) => (
+              <button key={t} onMouseDown={(e) => (e.preventDefault(), add(t))}>
+                {t}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function FolderEditor({ items }: { items: Item[] }) {
+  const folders = useStore((s) => s.folders);
+  const change = useStore((s) => s.change);
+  const [open, setOpen] = useState(false);
+  const ids = items.map((i) => i.id);
+  const byId = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
+  const pathOf = (id: string) => {
+    const parts: string[] = [];
+    let cur = byId.get(id);
+    let guard = 0;
+    while (cur && guard++ < 20) {
+      parts.unshift(cur.name);
+      cur = cur.parent ? byId.get(cur.parent) : undefined;
+    }
+    return parts.join(" / ");
+  };
+  const common = items.length ? items[0].folders.filter((f) => byId.has(f) && items.every((i) => i.folders.includes(f))) : [];
+  const options = folders
+    .filter((f) => !common.includes(f.id))
+    .map((f) => ({ id: f.id, path: pathOf(f.id) }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+
+  return (
+    <div className="folder-editor">
+      {common.map((f) => (
+        <div key={f} className="folder-chip">
+          <FolderOpen size={13} />
+          <span onClick={() => useStore.getState().setSource({ kind: "folder", id: f })}>{pathOf(f)}</span>
+          <button onClick={() => change(ids, `folder:${f}`, false)}>
+            <X size={11} />
+          </button>
+        </div>
+      ))}
+      <div className="pop-anchor">
+        <button className="ghost-btn small" onClick={() => setOpen((o) => !o)} disabled={!folders.length}>
+          <FolderPlus size={13} /> {folders.length ? "Add to folder" : "No folders yet"}
+        </button>
+        <Popover open={open} onClose={() => setOpen(false)} className="menu-pop">
+          <div className="pop-scroll">
+            {options.map((o) => (
+              <button
+                key={o.id}
+                className="pop-row"
+                onClick={() => {
+                  change(ids, `folder:${o.id}`, true);
+                  setOpen(false);
+                }}
+              >
+                {o.path}
+              </button>
+            ))}
+            {!options.length && <div className="muted pad">Already in every folder.</div>}
+          </div>
+        </Popover>
+      </div>
+    </div>
+  );
+}
+
+function Marks({ items }: { items: Item[] }) {
+  const change = useStore((s) => s.change);
+  const ids = items.map((i) => i.id);
+  const one = items.length === 1 ? items[0] : null;
+  const same = <K extends keyof Item>(k: K) => (items.every((i) => i[k] === items[0][k]) ? items[0][k] : null);
+  return (
+    <Section title="Marks">
+      <div className="marks">
+        <Stars value={(same("rating") as number) ?? 0} onChange={(v) => change(ids, "rating", v)} size={19} />
+        <FlagPicker value={(same("flag") as number) ?? 0} onChange={(v) => change(ids, "flag", v)} />
+        <LabelPicker value={one ? one.label : (same("label") as string | null)} onChange={(v) => change(ids, "label", v)} />
+      </div>
+    </Section>
+  );
+}
+
+function Single({ item }: { item: Item }) {
+  const change = useStore((s) => s.change);
+  const setFilters = useStore((s) => s.setFilters);
+  const [w, h] = dims(item);
+  const exif = item.media?.exif;
+  const inTrash = item.deletedAt !== null;
+
+  return (
+    <>
+      <div className="insp-title">
+        <TextField value={item.name} placeholder="Name" onCommit={(v) => v.trim() && change([item.id], "name", v.trim())} />
+        <div className="muted small">
+          {item.ext.toUpperCase()} · {formatBytes(item.size)}
+          {w ? ` · ${w} × ${h}` : ""}
+        </div>
+      </div>
+
+      <div className="insp-actions">
+        {item.kind !== "video" && (
+          <button className="ghost-btn small" onClick={() => copyImage(item)} title="Copy image to clipboard">
+            <Copy size={13} /> Copy
+          </button>
+        )}
+        <button className="ghost-btn small" onClick={() => reveal(item.id)} title="Show the original file">
+          <FolderOpen size={13} /> Show file
+        </button>
+        {inTrash ? (
+          <button className="ghost-btn small" onClick={() => restore([item.id])}>
+            <RotateCcw size={13} /> Restore
+          </button>
+        ) : (
+          <button className="ghost-btn small danger" onClick={() => trash([item.id])} title="Move to Trash">
+            <Trash2 size={13} />
+          </button>
+        )}
+      </div>
+
+      <Marks items={[item]} />
+
+      {!!item.media?.palette?.length && (
+        <Section title="Colors">
+          <div className="palette">
+            {item.media.palette.map(([hex, share]) => (
+              <button
+                key={hex}
+                style={{ background: hex, flexGrow: Math.max(share, 0.04) }}
+                title={`${hex} · ${(share * 100).toFixed(0)}% — click to find similar colors`}
+                onClick={() => setFilters({ colorHex: hex })}
+              />
+            ))}
+          </div>
+        </Section>
+      )}
+
+      <Section title="Tags">
+        <TagEditor items={[item]} />
+      </Section>
+
+      <Section title="Folders">
+        <FolderEditor items={[item]} />
+      </Section>
+
+      <Section title="Notes">
+        <TextField value={item.note ?? ""} placeholder="Write a note…" multiline onCommit={(v) => change([item.id], "note", v || null)} />
+      </Section>
+
+      <Section
+        title="Source"
+        action={
+          item.sourceUrl ? (
+            <button className="icon-btn tiny" title="Open link" onClick={() => openSource(item.sourceUrl!)}>
+              <ExternalLink size={12} />
+            </button>
+          ) : null
+        }
+      >
+        <TextField
+          value={item.sourceUrl ?? ""}
+          placeholder="https://…"
+          onCommit={(v) => change([item.id], "sourceUrl", v.trim() || null)}
+        />
+        {item.sourceUrl && <div className="muted small">{hostOf(item.sourceUrl)}</div>}
+      </Section>
+
+      <Section title="Information">
+        <dl className="info">
+          <dt>Dimensions</dt>
+          <dd>{w ? `${w} × ${h}` : "—"}</dd>
+          <dt>Aspect</dt>
+          <dd>{aspectLabel(w, h)}</dd>
+          {item.kind === "video" && (
+            <>
+              <dt>Duration</dt>
+              <dd>{formatDuration(item.duration ?? item.media?.dur) || "—"}</dd>
+            </>
+          )}
+          <dt>Type</dt>
+          <dd>
+            {item.kind === "video" ? "Video" : item.kind === "gif" ? "GIF" : "Image"} ({item.ext.toUpperCase()})
+          </dd>
+          <dt>File size</dt>
+          <dd>{formatBytes(item.size)}</dd>
+          <dt>Added</dt>
+          <dd>{new Date(item.importedAt).toLocaleString()}</dd>
+          {item.createdAt && (
+            <>
+              <dt>Created</dt>
+              <dd>{new Date(item.createdAt).toLocaleString()}</dd>
+            </>
+          )}
+          {exif?.make && (
+            <>
+              <dt>Camera</dt>
+              <dd>{[exif.make, exif.model].filter(Boolean).join(" ")}</dd>
+            </>
+          )}
+          {exif?.lens && (
+            <>
+              <dt>Lens</dt>
+              <dd>{exif.lens}</dd>
+            </>
+          )}
+          {(exif?.focal || exif?.aperture || exif?.shutter || exif?.iso) && (
+            <>
+              <dt>Exposure</dt>
+              <dd>{[exif.focal, exif.aperture, exif.shutter, exif.iso ? `ISO ${exif.iso}` : ""].filter(Boolean).join(" · ")}</dd>
+            </>
+          )}
+        </dl>
+      </Section>
+    </>
+  );
+}
+
+function Multi({ items }: { items: Item[] }) {
+  const ids = items.map((i) => i.id);
+  const inTrash = items.every((i) => i.deletedAt !== null);
+  const totalSize = items.reduce((a, b) => a + b.size, 0);
+  return (
+    <>
+      <div className="insp-title">
+        <div className="multi-title">{items.length} items selected</div>
+        <div className="muted small">{formatBytes(totalSize)} total</div>
+      </div>
+      <div className="insp-actions">
+        <button className="ghost-btn small" onClick={() => copyFiles(ids)}>
+          <Copy size={13} /> Copy files
+        </button>
+        {inTrash ? (
+          <button className="ghost-btn small" onClick={() => restore(ids)}>
+            <RotateCcw size={13} /> Restore
+          </button>
+        ) : (
+          <button className="ghost-btn small danger" onClick={() => trash(ids)}>
+            <Trash2 size={13} /> Trash
+          </button>
+        )}
+      </div>
+      <Marks items={items} />
+      <Section title="Tags in common">
+        <TagEditor items={items} />
+      </Section>
+      <Section title="Folders in common">
+        <FolderEditor items={items} />
+      </Section>
+      <div className="insp-hint">Changes here apply to all selected items.</div>
+    </>
+  );
+}

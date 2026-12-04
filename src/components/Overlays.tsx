@@ -1,0 +1,262 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { Download, FolderOpen, Plus, X } from "lucide-react";
+import { useUi } from "../actions";
+import { useStore, type Playback } from "../store";
+import { api, errorText } from "../api";
+import { useDrop } from "./dropState";
+
+export function ContextMenu() {
+  const menu = useUi((s) => s.menu);
+  const close = useUi((s) => s.closeMenu);
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ x: 0, y: 0 });
+
+  useLayoutEffect(() => {
+    if (!menu || !ref.current) return;
+    const r = ref.current.getBoundingClientRect();
+    setPos({
+      x: Math.min(menu.x, window.innerWidth - r.width - 8),
+      y: Math.min(menu.y, window.innerHeight - r.height - 8),
+    });
+  }, [menu]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const down = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && close();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
+    window.addEventListener("mousedown", down);
+    window.addEventListener("keydown", key);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("mousedown", down);
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("blur", close);
+    };
+  }, [menu, close]);
+
+  if (!menu) return null;
+  return (
+    <div ref={ref} className="context-menu" style={{ left: pos.x, top: pos.y }} onContextMenu={(e) => e.preventDefault()}>
+      {menu.entries.map((e, i) =>
+        e.divider ? (
+          <div key={i} className="pop-divider" />
+        ) : (
+          <button
+            key={i}
+            className={`pop-row ${e.danger ? "danger" : ""}`}
+            disabled={e.disabled}
+            onClick={() => {
+              close();
+              e.onClick?.();
+            }}
+          >
+            <span>{e.label}</span>
+            {e.hint && <span className="kbd">{e.hint}</span>}
+          </button>
+        ),
+      )}
+    </div>
+  );
+}
+
+export function Prompt() {
+  const prompt = useUi((s) => s.prompt);
+  const close = useUi((s) => s.closePrompt);
+  const [value, setValue] = useState("");
+  useEffect(() => setValue(prompt?.value ?? ""), [prompt]);
+  if (!prompt) return null;
+  const submit = () => {
+    const v = value.trim();
+    if (!v) return;
+    close();
+    prompt.onSubmit(v);
+  };
+  return (
+    <div className="modal-back" onMouseDown={close}>
+      <div className="modal small" onMouseDown={(e) => e.stopPropagation()}>
+        <h2>{prompt.title}</h2>
+        <input
+          autoFocus
+          className="field big"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") submit();
+            if (e.key === "Escape") close();
+          }}
+          onFocus={(e) => e.target.select()}
+        />
+        <div className="modal-actions">
+          <button className="ghost-btn" onClick={close}>
+            Cancel
+          </button>
+          <button className="primary-btn" onClick={submit} disabled={!value.trim()}>
+            {prompt.confirm}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function Toasts() {
+  const toasts = useStore((s) => s.toasts);
+  const progress = useStore((s) => s.progress);
+  return (
+    <div className="toasts">
+      {progress && (
+        <div className="toast progress">
+          <Download size={14} />
+          <span>{progress.total ? `Adding ${progress.done} of ${progress.total}…` : "Working…"}</span>
+          <div className="bar">
+            <i style={{ width: progress.total ? `${(progress.done / progress.total) * 100}%` : "30%" }} className={progress.total ? "" : "indeterminate"} />
+          </div>
+        </div>
+      )}
+      {toasts.map((t) => (
+        <div key={t.id} className={`toast ${t.tone}`}>
+          {t.text}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function DropOverlay() {
+  const external = useDrop((s) => s.external);
+  const folderId = useDrop((s) => s.folderId);
+  const folders = useStore((s) => s.folders);
+  if (!external) return null;
+  const folder = folders.find((f) => f.id === folderId);
+  return (
+    <div className="drop-overlay">
+      <div className="drop-card">
+        <Plus size={26} />
+        <div>{folder ? `Add to “${folder.name}”` : "Drop to add to Collector"}</div>
+      </div>
+    </div>
+  );
+}
+
+export function Settings() {
+  const openState = useStore((s) => s.settingsOpen);
+  const prefs = useStore((s) => s.prefs);
+  const app = useStore((s) => s.app);
+  const lib = useStore((s) => s.lib);
+  const setPrefs = useStore((s) => s.setPrefs);
+  const close = () => useStore.getState().setSettings(false);
+  if (!openState) return null;
+
+  const playback: { key: Playback; title: string; text: string }[] = [
+    { key: "hover", title: "On hover", text: "Videos and GIFs play when the mouse is over them." },
+    { key: "always", title: "Always", text: "Videos and GIFs on screen loop on their own, muted." },
+  ];
+
+  return (
+    <div className="modal-back" onMouseDown={close}>
+      <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h2>Settings</h2>
+          <button className="icon-btn" onClick={close}>
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="set-group">
+          <div className="set-title">Video & GIF playback in the mosaic</div>
+          <div className="choice-grid">
+            {playback.map((p) => (
+              <button key={p.key} className={`choice ${prefs.playback === p.key ? "on" : ""}`} onClick={() => setPrefs({ playback: p.key })}>
+                <b>{p.title}</b>
+                <span>{p.text}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="set-group">
+          <div className="set-title">Library</div>
+          <div className="lib-card">
+            <div className="lib-card-name">{lib?.name}</div>
+            <div className="muted small break">{lib?.path}</div>
+          </div>
+          <div className="row-gap">
+            <LibraryButtons onDone={close} />
+          </div>
+        </div>
+
+        <div className="set-group">
+          <div className="set-title">About</div>
+          <div className="muted small">
+            Collector {app?.version} · this computer's ID: {app?.device}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function LibraryButtons({ onDone, big }: { onDone?: () => void; big?: boolean }) {
+  const toast = useStore((s) => s.toast);
+  const askText = useUi((s) => s.askText);
+
+  const create = async () => {
+    const parent = await open({ directory: true, title: "Where should the library live? (e.g. your Google Drive folder)" });
+    if (!parent || Array.isArray(parent)) return;
+    askText("Name your library", "Collector", "Create library", async (name) => {
+      try {
+        const lib = await api.createLibrary(parent, name);
+        await useStore.getState().setLib(lib);
+        onDone?.();
+      } catch (e) {
+        toast(errorText(e), "error");
+      }
+    });
+  };
+
+  const openExisting = async () => {
+    const path = await open({ directory: true, title: "Choose a Collector library (a folder ending in .library)" });
+    if (!path || Array.isArray(path)) return;
+    try {
+      const lib = await api.openLibrary(path);
+      await useStore.getState().setLib(lib);
+      onDone?.();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+
+  return (
+    <>
+      <button className={big ? "primary-btn big" : "ghost-btn"} onClick={create}>
+        <Plus size={15} /> New library…
+      </button>
+      <button className={big ? "ghost-btn big" : "ghost-btn"} onClick={openExisting}>
+        <FolderOpen size={15} /> Open library…
+      </button>
+    </>
+  );
+}
+
+export function Welcome() {
+  return (
+    <div className="welcome" data-tauri-drag-region>
+      <div className="welcome-glow" />
+      <div className="welcome-card">
+        <div className="brand-mark big" />
+        <h1>
+          Welcome to <span className="grad-text">Collector</span>
+        </h1>
+        <p>Your home for visual references: photos, videos, GIFs and anything creative, always at full resolution.</p>
+        <div className="welcome-actions">
+          <LibraryButtons big />
+        </div>
+        <p className="muted small">
+          Tip: create the library inside your Google Drive folder to use it on all your computers. Keep that folder
+          available offline.
+        </p>
+      </div>
+    </div>
+  );
+}

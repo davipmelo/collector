@@ -12,4 +12,7 @@
 | 2026-12-03 | Filtro por cor sem IA; IA semântica fica para o futuro | Prioridade do usuário |
 | 2026-12-03 | Sem importação do Eagle | O usuário não usa o Eagle |
 | 2026-12-03 | Interface em inglês; português depois | Preferência do usuário |
-| 2026-12-03 | Tecnologia: Tauri 2 (Rust) + interface em TypeScript (proposta, a confirmar) | App leve e rápido nos dois sistemas |
+| 2026-12-03 | Tecnologia: Tauri 2 (Rust) + interface em React/TypeScript | App leve e rápido nos dois sistemas (confirmado pelo usuário) |
+| 2026-12-03 | Visual: tema escuro cinza-chumbo com detalhes em degradê amarelo/dourado | Preferência do usuário: moderno, elegante e clean |
+| 2026-12-03 | Versionamento a partir de 0.0.1; instaladores gerados pelo GitHub Actions a cada tag | Pedido do usuário |
+| 2026-12-03 | Ctrl/Cmd+C copia a imagem; vídeos e GIFs animados saem como arquivo ou arrastando | O clipboard do sistema não guarda vídeo nem animação como imagem |

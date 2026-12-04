@@ -1,8 +1,9 @@
-# Arquitetura (proposta)
+# Arquitetura
 
 ## Tecnologia
 
 - **Tauri 2**: app de desktop instalável para Windows e macOS
+  - Pacotes do Tauri fixados no `Cargo.lock` (`tauri-macros` e `tauri-codegen` 2.6.3), porque as versões 2.8.0 desses pacotes não compilam com o `tauri` 2.11
   - **Rust** para o trabalho pesado: importação, miniaturas, hash, análise de cor e banco de dados
   - Interface desenhada com **HTML/CSS/TypeScript** dentro da janela do app. É a mesma técnica usada por VS Code, Discord, Slack, Spotify e Figma. Não usa navegador nem internet.
 - **SQLite** como índice local, para buscas e filtros instantâneos
@@ -17,10 +18,10 @@ Collector.library/
 ├── items/
 │   └── <id>/
 │       ├── original.<ext>     ← arquivo original, intocado e imutável
-│       └── thumb.webp         ← miniatura (regenerável)
+│       └── thumb.jpg|png      ← miniatura até 720 px de largura (regenerável)
 ├── meta/
 │   └── <dispositivo>/         ← cada computador grava SÓ na sua pasta
-│       └── log-*.jsonl        ← registro de alterações (tags, estrelas, pastas...)
+│       └── ops-00001.jsonl    ← registro de alterações (tags, estrelas, pastas...), novo arquivo a cada 8 MB
 ├── snapshots/                 ← backups periódicos do estado completo
 └── library.json               ← identificação e versão da biblioteca
 ```
@@ -40,6 +41,19 @@ O índice SQLite fica **fora do Drive**, na pasta local do app em cada computado
 - **Escrita atômica**: grava num arquivo temporário e renomeia, para que um arquivo nunca fique pela metade.
 - **Snapshots** periódicos e lixeira permitem voltar atrás.
 - Os dois computadores abertos ao mesmo tempo funcionam normalmente: as alterações de um aparecem no outro quando o Drive sincroniza.
+
+## Código
+
+| Parte | Onde | O que faz |
+|---|---|---|
+| Biblioteca e sincronização | `src-tauri/src/library.rs` | Logs por dispositivo, mesclagem, índice SQLite, snapshots |
+| Importação | `src-tauri/src/importer.rs` | Cópia byte a byte, hash SHA-256, duplicatas |
+| Mídia | `src-tauri/src/media.rs` | Decodificação, miniaturas, EXIF, hash perceptual |
+| Cor | `src-tauri/src/color.rs` | Paleta (k-means em Lab), famílias de cor, brilho |
+| Área de transferência | `src-tauri/src/clip.rs` | Colar e copiar, baixar originais de links |
+| Interface | `src/` | React + TypeScript: mosaico virtualizado, visualizador, filtros, painéis |
+
+Formatos que o Rust não decodifica (vídeos, AVIF, HEIC, SVG) ganham a prévia gerada pelo próprio navegador interno do app (`src/clientMedia.ts`).
 
 ## Requisito do Google Drive
 

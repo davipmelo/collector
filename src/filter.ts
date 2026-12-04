@@ -1,0 +1,308 @@
+import type { Item } from "./api";
+
+export const FAMILIES: { key: string; label: string; color: string }[] = [
+  { key: "red", label: "Red", color: "#e5484d" },
+  { key: "orange", label: "Orange", color: "#f76b15" },
+  { key: "yellow", label: "Yellow", color: "#ffd60a" },
+  { key: "green", label: "Green", color: "#30a46c" },
+  { key: "teal", label: "Teal", color: "#12a594" },
+  { key: "blue", label: "Blue", color: "#0090ff" },
+  { key: "purple", label: "Purple", color: "#8e4ec6" },
+  { key: "pink", label: "Pink", color: "#e93d82" },
+  { key: "brown", label: "Brown", color: "#8d5a3b" },
+  { key: "black", label: "Black", color: "#111113" },
+  { key: "gray", label: "Gray", color: "#8b8d98" },
+  { key: "white", label: "White", color: "#f4f4f5" },
+];
+
+const HUES = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown"];
+const WARM = ["red", "orange", "yellow", "brown", "pink"];
+const COOL = ["green", "teal", "blue", "purple"];
+
+export const LABELS: { key: string; label: string; color: string }[] = [
+  { key: "red", label: "Red", color: "#ef4444" },
+  { key: "yellow", label: "Yellow", color: "#facc15" },
+  { key: "green", label: "Green", color: "#22c55e" },
+  { key: "blue", label: "Blue", color: "#3b82f6" },
+  { key: "purple", label: "Purple", color: "#a855f7" },
+];
+
+export type Orientation = "portrait" | "landscape" | "square" | "panorama";
+export type Tone = "bw" | "color" | "warm" | "cool" | "light" | "dark";
+export type Source =
+  | { kind: "all" }
+  | { kind: "uncategorized" }
+  | { kind: "untagged" }
+  | { kind: "recent" }
+  | { kind: "similar" }
+  | { kind: "trash" }
+  | { kind: "folder"; id: string }
+  | { kind: "tag"; tag: string };
+
+export interface Filters {
+  text: string;
+  ratingOp: ">=" | "=" | "<=";
+  rating: number | null;
+  flags: ("pick" | "none" | "reject")[];
+  labels: string[];
+  kinds: ("image" | "video" | "gif")[];
+  orientations: Orientation[];
+  colors: string[];
+  colorHex: string | null;
+  colorTolerance: number;
+  tones: Tone[];
+  tags: string[];
+  tagMode: "any" | "all";
+  minWidth: number | null;
+  site: string;
+}
+
+export const emptyFilters: Filters = {
+  text: "",
+  ratingOp: ">=",
+  rating: null,
+  flags: [],
+  labels: [],
+  kinds: [],
+  orientations: [],
+  colors: [],
+  colorHex: null,
+  colorTolerance: 20,
+  tones: [],
+  tags: [],
+  tagMode: "any",
+  minWidth: null,
+  site: "",
+};
+
+export function activeFilterCount(f: Filters) {
+  let n = 0;
+  if (f.text.trim()) n++;
+  if (f.rating !== null) n++;
+  if (f.flags.length) n++;
+  if (f.labels.length) n++;
+  if (f.kinds.length) n++;
+  if (f.orientations.length) n++;
+  if (f.colors.length || f.colorHex) n++;
+  if (f.tones.length) n++;
+  if (f.tags.length) n++;
+  if (f.minWidth) n++;
+  if (f.site.trim()) n++;
+  return n;
+}
+
+export type SortKey = "imported" | "created" | "rating" | "name" | "size" | "random";
+export interface Sort {
+  key: SortKey;
+  desc: boolean;
+}
+
+export function dims(it: Item): [number, number] {
+  return [it.width || it.media?.w || 0, it.height || it.media?.h || 0];
+}
+
+export function orientationOf(it: Item): Orientation | null {
+  const [w, h] = dims(it);
+  if (!w || !h) return null;
+  const r = w / h;
+  if (r >= 2) return "panorama";
+  if (r > 1.05) return "landscape";
+  if (r < 0.95) return "portrait";
+  return "square";
+}
+
+export function hostOf(url: string | null): string {
+  if (!url) return "";
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+// ----- color math (same as the Rust side) -----
+function lin(c: number) {
+  c /= 255;
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+export function hexToLab(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  const r = lin((n >> 16) & 255),
+    g = lin((n >> 8) & 255),
+    b = lin(n & 255);
+  const x = (r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047;
+  const y = r * 0.2126 + g * 0.7152 + b * 0.0722;
+  const z = (r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883;
+  const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const fx = f(x),
+    fy = f(y),
+    fz = f(z);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+const labCache = new Map<string, [number, number, number]>();
+function labOf(hex: string) {
+  let v = labCache.get(hex);
+  if (!v) {
+    v = hexToLab(hex);
+    labCache.set(hex, v);
+  }
+  return v;
+}
+
+function share(it: Item, keys: string[]) {
+  const fam = it.media?.fam;
+  if (!fam) return 0;
+  let s = 0;
+  for (const k of keys) s += fam[k] ?? 0;
+  return s;
+}
+
+function matchesTone(it: Item, t: Tone): boolean {
+  if (!it.media?.fam) return false;
+  const colored = share(it, HUES);
+  switch (t) {
+    case "bw":
+      return colored < 0.04;
+    case "color":
+      return colored >= 0.04;
+    case "warm":
+      return colored > 0.1 && share(it, WARM) > share(it, COOL) * 1.5;
+    case "cool":
+      return colored > 0.1 && share(it, COOL) > share(it, WARM) * 1.5;
+    case "light":
+      return (it.media.lum ?? 0.5) > 0.62;
+    case "dark":
+      return (it.media.lum ?? 0.5) < 0.32;
+  }
+}
+
+export function inSource(it: Item, src: Source, similar: Set<string> | null, now: number): boolean {
+  if (src.kind === "trash") return it.deletedAt !== null;
+  if (it.deletedAt !== null) return false;
+  switch (src.kind) {
+    case "all":
+      return true;
+    case "uncategorized":
+      return it.folders.length === 0;
+    case "untagged":
+      return it.tags.length === 0;
+    case "recent":
+      return now - it.importedAt < 7 * 24 * 3600 * 1000;
+    case "similar":
+      return similar?.has(it.id) ?? false;
+    case "folder":
+      return it.folders.includes(src.id);
+    case "tag":
+      return it.tags.includes(src.tag);
+  }
+}
+
+export function matches(it: Item, f: Filters): boolean {
+  const text = f.text.trim().toLowerCase();
+  if (text) {
+    const hay = `${it.name} ${it.tags.join(" ")} ${it.note ?? ""} ${it.sourceUrl ?? ""} ${it.ext}`.toLowerCase();
+    for (const word of text.split(/\s+/)) if (!hay.includes(word)) return false;
+  }
+  if (f.rating !== null) {
+    if (f.ratingOp === ">=" && it.rating < f.rating) return false;
+    if (f.ratingOp === "=" && it.rating !== f.rating) return false;
+    if (f.ratingOp === "<=" && it.rating > f.rating) return false;
+  }
+  if (f.flags.length) {
+    const fl = it.flag === 1 ? "pick" : it.flag === -1 ? "reject" : "none";
+    if (!f.flags.includes(fl)) return false;
+  }
+  if (f.labels.length && !f.labels.includes(it.label ?? "none")) return false;
+  if (f.kinds.length && !f.kinds.includes(it.kind)) return false;
+  if (f.orientations.length) {
+    const o = orientationOf(it);
+    if (!o) return false;
+    const ok = f.orientations.some((want) => want === o || (want === "landscape" && o === "panorama"));
+    if (!ok) return false;
+  }
+  if (f.colors.length) {
+    const fam = it.media?.fam;
+    if (!fam) return false;
+    if (!f.colors.some((c) => (fam[c] ?? 0) >= 0.12)) return false;
+  }
+  if (f.colorHex) {
+    const pal = it.media?.palette;
+    if (!pal) return false;
+    const target = labOf(f.colorHex);
+    const hit = pal.some(([hex, s]) => {
+      if (s < 0.06) return false;
+      const l = labOf(hex);
+      const d = Math.hypot(l[0] - target[0], l[1] - target[1], l[2] - target[2]);
+      return d <= f.colorTolerance;
+    });
+    if (!hit) return false;
+  }
+  if (f.tones.length && !f.tones.every((t) => matchesTone(it, t))) return false;
+  if (f.tags.length) {
+    if (f.tagMode === "all" ? !f.tags.every((t) => it.tags.includes(t)) : !f.tags.some((t) => it.tags.includes(t)))
+      return false;
+  }
+  if (f.minWidth && Math.max(...dims(it)) < f.minWidth) return false;
+  if (f.site.trim() && !hostOf(it.sourceUrl).includes(f.site.trim().toLowerCase())) return false;
+  return true;
+}
+
+function hashStr(s: string, seed: number) {
+  let h = seed ^ 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+export function sortItems(items: Item[], sort: Sort, seed: number): Item[] {
+  const dir = sort.desc ? -1 : 1;
+  const out = items.slice();
+  const by = (fn: (it: Item) => number | string) =>
+    out.sort((a, b) => {
+      const x = fn(a),
+        y = fn(b);
+      if (x < y) return -dir;
+      if (x > y) return dir;
+      return a.id < b.id ? 1 : -1;
+    });
+  switch (sort.key) {
+    case "imported":
+      return by((i) => i.importedAt);
+    case "created":
+      return by((i) => i.createdAt ?? i.importedAt);
+    case "rating":
+      return by((i) => i.rating);
+    case "name":
+      return by((i) => i.name.toLowerCase());
+    case "size":
+      return by((i) => i.size);
+    case "random":
+      return out.sort((a, b) => hashStr(a.id, seed) - hashStr(b.id, seed));
+  }
+}
+
+export function formatBytes(n: number) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 ** 2) return `${(n / 1024).toFixed(0)} KB`;
+  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  return `${(n / 1024 ** 3).toFixed(2)} GB`;
+}
+
+export function formatDuration(s: number | null | undefined) {
+  if (!s && s !== 0) return "";
+  const m = Math.floor(s / 60);
+  const sec = Math.floor(s % 60);
+  return `${m}:${sec.toString().padStart(2, "0")}`;
+}
+
+export function aspectLabel(w: number, h: number) {
+  if (!w || !h) return "—";
+  const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+  const g = gcd(w, h);
+  const a = w / g,
+    b = h / g;
+  if (a <= 32 && b <= 32) return `${a}:${b}`;
+  return `${(w / h).toFixed(2)}:1`;
+}

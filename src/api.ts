@@ -1,0 +1,122 @@
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+
+export type Kind = "image" | "video" | "gif";
+
+export interface Media {
+  w?: number;
+  h?: number;
+  dur?: number | null;
+  thumb?: "jpg" | "png" | null;
+  palette?: [string, number][];
+  fam?: Record<string, number>;
+  lum?: number;
+  phash?: string;
+  exif?: Record<string, string> | null;
+  error?: boolean;
+}
+
+export interface Item {
+  id: string;
+  name: string;
+  ext: string;
+  kind: Kind;
+  size: number;
+  width: number;
+  height: number;
+  duration: number | null;
+  sourceUrl: string | null;
+  importedAt: number;
+  createdAt: number | null;
+  rating: number;
+  flag: number;
+  label: string | null;
+  note: string | null;
+  deletedAt: number | null;
+  hasMedia: boolean;
+  media: Media | null;
+  tags: string[];
+  folders: string[];
+}
+
+export interface Folder {
+  id: string;
+  name: string;
+  parent: string | null;
+  color: string | null;
+  createdAt: number | null;
+}
+
+export interface LibInfo {
+  path: string;
+  id: string;
+  name: string;
+  device: string;
+  itemsDir: string;
+  sep: string;
+}
+
+export interface AppInfo {
+  version: string;
+  device: string;
+  library: LibInfo | null;
+  platform: string;
+}
+
+export interface ImportReport {
+  imported: string[];
+  duplicates: { name: string; existingId: string; inTrash: boolean }[];
+  failed: { name: string; error: string }[];
+  needsClient: string[];
+  unsupported: number;
+}
+
+export interface Change {
+  x: "item" | "folder";
+  e: string;
+  f: string;
+  v: unknown;
+}
+
+export const api = {
+  getState: () => invoke<AppInfo>("get_state"),
+  createLibrary: (parent: string, name: string) => invoke<LibInfo>("create_library", { parent, name }),
+  openLibrary: (path: string) => invoke<LibInfo>("open_library", { path }),
+  getItems: () => invoke<Item[]>("get_items"),
+  getFolders: () => invoke<Folder[]>("get_folders"),
+  applyChanges: (changes: Change[]) => invoke<void>("apply_changes", { changes }),
+  createFolder: (name: string, parent: string | null) => invoke<Folder>("create_folder", { name, parent }),
+  importPaths: (paths: string[], folderId: string | null) => invoke<ImportReport>("import_paths", { paths, folderId }),
+  pasteClipboard: (folderId: string | null) => invoke<ImportReport>("paste_clipboard", { folderId }),
+  pendingMedia: () => invoke<[string, string][]>("pending_media"),
+  setClientMedia: (id: string, thumb: string | null, width: number, height: number, duration: number | null) =>
+    invoke<void>("set_client_media", { id, thumb, width, height, duration }),
+  copyImage: (id: string) => invoke<void>("copy_image", { id }),
+  copyPng: (pngB64: string) => invoke<void>("copy_png", { pngB64 }),
+  copyFiles: (ids: string[]) => invoke<void>("copy_files", { ids }),
+  revealItem: (id: string) => invoke<void>("reveal_item", { id }),
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
+  emptyTrash: () => invoke<number>("empty_trash"),
+  purgeItems: (ids: string[]) => invoke<void>("purge_items", { ids }),
+  findSimilar: () => invoke<string[][]>("find_similar"),
+};
+
+export function originalPath(lib: LibInfo, item: Pick<Item, "id" | "ext">) {
+  return `${lib.itemsDir}${lib.sep}${item.id}${lib.sep}original.${item.ext}`;
+}
+
+export function thumbPath(lib: LibInfo, item: Item) {
+  return `${lib.itemsDir}${lib.sep}${item.id}${lib.sep}thumb.${item.media?.thumb ?? "jpg"}`;
+}
+
+export const fileUrl = (p: string) => convertFileSrc(p);
+
+export const originalUrl = (lib: LibInfo, item: Pick<Item, "id" | "ext">) => fileUrl(originalPath(lib, item));
+
+export const thumbUrl = (lib: LibInfo, item: Item, version: string | number = 0) =>
+  item.media?.thumb ? `${fileUrl(thumbPath(lib, item))}?v=${version}` : null;
+
+export function errorText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}

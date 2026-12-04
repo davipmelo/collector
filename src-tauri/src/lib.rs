@@ -1,0 +1,451 @@
+mod clip;
+mod color;
+mod importer;
+mod library;
+mod media;
+
+use base64::Engine;
+use importer::{ImportReport, Incoming, Source};
+use library::{FolderDto, ItemDto, LibInfo, Library};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct AppConfig {
+    pub device_id: String,
+    pub library_path: Option<String>,
+}
+
+pub struct AppState {
+    pub lib: Mutex<Option<Library>>,
+    pub config: Mutex<AppConfig>,
+    pub config_path: PathBuf,
+    pub index_dir: PathBuf,
+}
+
+type Res<T> = Result<T, String>;
+
+fn err<E: std::fmt::Display>(e: E) -> String {
+    format!("{e:#}")
+}
+
+fn anyerr(e: anyhow::Error) -> String {
+    format!("{e:#}")
+}
+
+impl AppState {
+    fn save_config(&self) {
+        let cfg = self.config.lock().unwrap().clone();
+        if let Some(dir) = self.config_path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(s) = serde_json::to_string_pretty(&cfg) {
+            let _ = library::write_atomic(&self.config_path, s.as_bytes());
+        }
+    }
+
+    fn with_lib<T>(&self, f: impl FnOnce(&mut Library) -> anyhow::Result<T>) -> Res<T> {
+        let mut g = self.lib.lock().unwrap_or_else(|e| e.into_inner());
+        let lib = g.as_mut().ok_or("No library is open")?;
+        f(lib).map_err(anyerr)
+    }
+}
+
+fn open_at(app: &AppHandle, state: &AppState, path: &Path) -> Res<LibInfo> {
+    let root = library::resolve_root(path).map_err(anyerr)?;
+    let device = state.config.lock().unwrap().device_id.clone();
+    let lib = Library::open(&root, &state.index_dir, &device).map_err(anyerr)?;
+    let info = lib.info();
+    app.asset_protocol_scope()
+        .allow_directory(&root, true)
+        .map_err(err)?;
+    *state.lib.lock().unwrap_or_else(|e| e.into_inner()) = Some(lib);
+    state.config.lock().unwrap().library_path = Some(root.to_string_lossy().to_string());
+    state.save_config();
+    Ok(info)
+}
+
+// ----- commands --------------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppInfo {
+    version: String,
+    device: String,
+    library: Option<LibInfo>,
+    platform: String,
+}
+
+#[tauri::command]
+fn get_state(app: AppHandle, state: State<AppState>) -> AppInfo {
+    let library = state.lib.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|l| l.info());
+    AppInfo {
+        version: app.package_info().version.to_string(),
+        device: state.config.lock().unwrap().device_id.clone(),
+        library,
+        platform: std::env::consts::OS.into(),
+    }
+}
+
+#[tauri::command]
+fn create_library(app: AppHandle, state: State<AppState>, parent: String, name: String) -> Res<LibInfo> {
+    let root = library::create(Path::new(&parent), &name).map_err(anyerr)?;
+    open_at(&app, &state, &root)
+}
+
+#[tauri::command]
+fn open_library(app: AppHandle, state: State<AppState>, path: String) -> Res<LibInfo> {
+    open_at(&app, &state, Path::new(&path))
+}
+
+#[tauri::command]
+fn get_items(state: State<AppState>) -> Res<Vec<ItemDto>> {
+    state.with_lib(|l| l.items())
+}
+
+#[tauri::command]
+fn get_folders(state: State<AppState>) -> Res<Vec<FolderDto>> {
+    state.with_lib(|l| l.folders())
+}
+
+#[derive(Deserialize)]
+struct Change {
+    x: String,
+    e: String,
+    f: String,
+    v: Value,
+}
+
+#[tauri::command]
+fn apply_changes(state: State<AppState>, changes: Vec<Change>) -> Res<()> {
+    for c in &changes {
+        let ok = match c.x.as_str() {
+            "item" => {
+                library::ITEM_FIELDS.contains(&c.f.as_str())
+                    || c.f.starts_with("tag:")
+                    || c.f.starts_with("folder:")
+            }
+            "folder" => matches!(c.f.as_str(), "name" | "parent" | "color" | "deleted"),
+            _ => false,
+        };
+        if !ok {
+            return Err(format!("Unknown field {}.{}", c.x, c.f));
+        }
+    }
+    state.with_lib(|l| l.set_many(changes.into_iter().map(|c| (c.x, c.e, c.f, c.v)).collect()))
+}
+
+#[tauri::command]
+fn create_folder(state: State<AppState>, name: String, parent: Option<String>) -> Res<FolderDto> {
+    state.with_lib(|l| {
+        let id = uuid::Uuid::now_v7().simple().to_string();
+        let ops = vec![
+            l.op("add", "folder", &id, None, Value::Null),
+            l.op("set", "folder", &id, Some("name"), json!(name)),
+            l.op("set", "folder", &id, Some("parent"), json!(parent)),
+        ];
+        l.commit(ops)?;
+        Ok(FolderDto { id, name, parent, color: None, created_at: Some(library::now_ms()) })
+    })
+}
+
+async fn run_import(app: AppHandle, incoming: Vec<Incoming>, folder: Option<String>, report: ImportReport) -> Res<ImportReport> {
+    tauri::async_runtime::spawn_blocking(move || importer::import_all(&app, incoming, folder, report))
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+async fn import_paths(app: AppHandle, paths: Vec<String>, folder_id: Option<String>) -> Res<ImportReport> {
+    let mut report = ImportReport::default();
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    let files = importer::expand_paths(&paths, &mut report);
+    let incoming = files
+        .into_iter()
+        .map(|p| Incoming { source: Source::Path(p), source_url: None })
+        .collect();
+    run_import(app, incoming, folder_id, report).await
+}
+
+/// Paste: files copied in Explorer/Finder, an image copied in a browser
+/// (downloading the original from its link when possible), or a link.
+#[tauri::command]
+async fn paste_clipboard(app: AppHandle, folder_id: Option<String>) -> Res<ImportReport> {
+    let gathered = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<(Vec<Incoming>, ImportReport)> {
+        let clip = clip::read()?;
+        let mut report = ImportReport::default();
+        if !clip.files.is_empty() {
+            let files = importer::expand_paths(&clip.files, &mut report);
+            let inc = files.into_iter().map(|p| Incoming { source: Source::Path(p), source_url: None }).collect();
+            return Ok((inc, report));
+        }
+        for url in &clip.image_urls {
+            if url.starts_with("data:") {
+                if let Some(data) = clip::decode_data_url(url) {
+                    if media::sniff(&data).is_some() {
+                        return Ok((vec![Incoming { source: Source::Bytes { data, name: "Pasted image".into() }, source_url: None }], report));
+                    }
+                }
+                continue;
+            }
+            for cand in clip::candidates(url) {
+                if let Ok((data, name)) = clip::download(&cand) {
+                    return Ok((vec![Incoming { source: Source::Bytes { data, name }, source_url: Some(cand) }], report));
+                }
+            }
+        }
+        if let Some(png) = clip.png {
+            let source_url = clip.image_urls.iter().find(|u| u.starts_with("http")).cloned();
+            let name = format!("Pasted {}", chrono::Local::now().format("%Y-%m-%d %H-%M-%S"));
+            return Ok((vec![Incoming { source: Source::Bytes { data: png, name }, source_url }], report));
+        }
+        if let Some(text) = clip.text {
+            if text.starts_with("http://") || text.starts_with("https://") {
+                for cand in clip::candidates(&text) {
+                    if let Ok((data, name)) = clip::download(&cand) {
+                        return Ok((vec![Incoming { source: Source::Bytes { data, name }, source_url: Some(cand) }], report));
+                    }
+                }
+                anyhow::bail!("Could not download an image or video from that link");
+            }
+        }
+        anyhow::bail!("Nothing to paste. Copy an image, a file or an image link first.")
+    })
+    .await
+    .map_err(err)?
+    .map_err(anyerr)?;
+    run_import(app, gathered.0, folder_id, gathered.1).await
+}
+
+#[tauri::command]
+fn pending_media(state: State<AppState>) -> Res<Vec<(String, String)>> {
+    state.with_lib(|l| l.pending_media())
+}
+
+/// Preview made by the webview for formats Rust cannot decode (video, AVIF, HEIC, SVG).
+#[tauri::command]
+async fn set_client_media(
+    app: AppHandle,
+    id: String,
+    thumb: Option<String>,
+    width: u32,
+    height: u32,
+    duration: Option<f64>,
+) -> Res<()> {
+    tauri::async_runtime::spawn_blocking(move || -> Res<()> {
+        let state = app.state::<AppState>();
+        let dir = state.with_lib(|l| Ok(l.item_dir(&id)))?;
+        let media = match thumb {
+            Some(b64) => {
+                let bytes = base64::engine::general_purpose::STANDARD.decode(b64).map_err(err)?;
+                media::analyze_client_thumb(&bytes, width, height, duration, &dir).map_err(anyerr)?
+            }
+            None => json!({ "w": width, "h": height, "dur": duration, "thumb": null, "error": true }),
+        };
+        state.with_lib(|l| {
+            let op = l.op("set", "item", &id, Some("media"), media);
+            l.commit(vec![op])
+        })
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+async fn copy_image(app: AppHandle, id: String) -> Res<()> {
+    tauri::async_runtime::spawn_blocking(move || -> Res<()> {
+        let path = app.state::<AppState>().with_lib(|l| l.original_path(&id))?;
+        let img = media::decode_file(&path).map_err(anyerr)?;
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(err)?;
+        clip::copy_image_png(&png).map_err(anyerr)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+fn copy_png(png_b64: String) -> Res<()> {
+    let png = base64::engine::general_purpose::STANDARD.decode(png_b64).map_err(err)?;
+    clip::copy_image_png(&png).map_err(anyerr)
+}
+
+#[tauri::command]
+fn copy_files(state: State<AppState>, ids: Vec<String>) -> Res<()> {
+    let paths = state.with_lib(|l| {
+        ids.iter()
+            .map(|id| l.original_path(id).map(|p| p.to_string_lossy().to_string()))
+            .collect::<anyhow::Result<Vec<_>>>()
+    })?;
+    clip::copy_files(paths).map_err(anyerr)
+}
+
+#[tauri::command]
+fn reveal_item(app: AppHandle, state: State<AppState>, id: String) -> Res<()> {
+    let path = state.with_lib(|l| l.original_path(&id))?;
+    app.opener().reveal_item_in_dir(path).map_err(err)
+}
+
+#[tauri::command]
+fn open_url(app: AppHandle, url: String) -> Res<()> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("Only web links can be opened".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(err)
+}
+
+#[tauri::command]
+fn empty_trash(state: State<AppState>) -> Res<usize> {
+    state.with_lib(|l| {
+        let ids = l.trashed_ids()?;
+        l.purge(&ids)?;
+        Ok(ids.len())
+    })
+}
+
+#[tauri::command]
+fn purge_items(state: State<AppState>, ids: Vec<String>) -> Res<()> {
+    state.with_lib(|l| l.purge(&ids))
+}
+
+/// Groups of visually near-identical items (perceptual hash distance).
+#[tauri::command]
+async fn find_similar(app: AppHandle) -> Res<Vec<Vec<String>>> {
+    let hashes = app.state::<AppState>().with_lib(|l| l.phashes())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let n = hashes.len();
+        let mut parent: Vec<usize> = (0..n).collect();
+        fn find(p: &mut Vec<usize>, i: usize) -> usize {
+            let mut r = i;
+            while p[r] != r {
+                r = p[r];
+            }
+            let mut c = i;
+            while p[c] != r {
+                let next = p[c];
+                p[c] = r;
+                c = next;
+            }
+            r
+        }
+        for i in 0..n {
+            for j in (i + 1)..n {
+                if (hashes[i].1 ^ hashes[j].1).count_ones() <= 5 {
+                    let (a, b) = (find(&mut parent, i), find(&mut parent, j));
+                    if a != b {
+                        parent[b] = a;
+                    }
+                }
+            }
+        }
+        let mut groups: std::collections::HashMap<usize, Vec<String>> = Default::default();
+        for i in 0..n {
+            let r = find(&mut parent, i);
+            groups.entry(r).or_default().push(hashes[i].0.clone());
+        }
+        groups.into_values().filter(|g| g.len() > 1).collect()
+    })
+    .await
+    .map_err(err)
+}
+
+#[tauri::command]
+fn sync_now(state: State<AppState>) -> Res<bool> {
+    state.with_lib(|l| l.ingest())
+}
+
+// ----- app -------------------------------------------------------------------
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_drag::init())
+        .setup(|app| {
+            let config_path = app.path().app_config_dir()?.join("config.json");
+            let index_dir = app.path().app_data_dir()?.join("index");
+            let mut config: AppConfig = std::fs::read(&config_path)
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            if config.device_id.is_empty() {
+                config.device_id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+            }
+            let last = config.library_path.clone();
+            let state = AppState {
+                lib: Mutex::new(None),
+                config: Mutex::new(config),
+                config_path,
+                index_dir,
+            };
+            state.save_config();
+            app.manage(state);
+
+            let handle = app.handle().clone();
+            if let Some(p) = last {
+                let st = handle.state::<AppState>();
+                if Path::new(&p).exists() {
+                    if let Err(e) = open_at(&handle, &st, Path::new(&p)) {
+                        eprintln!("could not reopen library: {e}");
+                    }
+                }
+            }
+
+            // Pick up changes synced from other computers.
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(4));
+                let st = handle.state::<AppState>();
+                let changed = {
+                    let mut g = st.lib.lock().unwrap_or_else(|e| e.into_inner());
+                    match g.as_mut() {
+                        Some(l) => l.ingest().unwrap_or_else(|e| {
+                            eprintln!("sync error: {e:#}");
+                            false
+                        }),
+                        None => false,
+                    }
+                };
+                if changed {
+                    let _ = handle.emit("library-changed", ());
+                }
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            create_library,
+            open_library,
+            get_items,
+            get_folders,
+            apply_changes,
+            create_folder,
+            import_paths,
+            paste_clipboard,
+            pending_media,
+            set_client_media,
+            copy_image,
+            copy_png,
+            copy_files,
+            reveal_item,
+            open_url,
+            empty_trash,
+            purge_items,
+            find_similar,
+            sync_now,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Collector");
+}
