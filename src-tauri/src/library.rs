@@ -141,7 +141,7 @@ pub fn resolve_root(path: &Path) -> Result<PathBuf> {
         }
         p = cur.parent();
     }
-    bail!("This folder is not a Collector library")
+    bail!("This folder is not a Collector catalog")
 }
 
 pub fn create(parent: &Path, name: &str) -> Result<PathBuf> {
@@ -151,7 +151,7 @@ pub fn create(parent: &Path, name: &str) -> Result<PathBuf> {
         .collect();
     let clean = clean.trim();
     if clean.is_empty() {
-        bail!("Please choose a name for the library");
+        bail!("Please choose a name for the catalog");
     }
     let root = parent.join(format!("{clean}.library"));
     if root.exists() {
@@ -178,7 +178,7 @@ impl Library {
         .context("library.json is not valid")?;
         let format = info["format"].as_i64().unwrap_or(0);
         if format > FORMAT_VERSION {
-            bail!("This library was made by a newer version of Collector. Please update the app.");
+            bail!("This catalog was made by a newer version of Collector. Please update the app.");
         }
         let id = info["id"]
             .as_str()
@@ -620,17 +620,38 @@ impl Library {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    pub fn phashes(&self) -> Result<Vec<(String, u64)>> {
+    /// What the duplicate finder compares: hash, size, kind, brightness and thumbnail of each item.
+    pub fn dup_candidates(&self) -> Result<Vec<crate::dups::Candidate>> {
         let mut st = self.db.prepare(
-            "SELECT id, phash FROM items WHERE phash IS NOT NULL AND deleted_at IS NULL AND ext IS NOT NULL",
+            "SELECT id, phash, width, height, kind, media FROM items
+             WHERE phash IS NOT NULL AND deleted_at IS NULL AND ext IS NOT NULL",
         )?;
-        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let rows = st.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+            ))
+        })?;
         let mut out = Vec::new();
         for row in rows {
-            let (id, h) = row?;
-            if let Ok(v) = u64::from_str_radix(&h, 16) {
-                out.push((id, v));
-            }
+            let (id, h, w, hh, kind, media) = row?;
+            let Ok(hash) = u64::from_str_radix(&h, 16) else { continue };
+            let m: Value = media.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+            let w = w.or_else(|| m["w"].as_i64()).unwrap_or(0) as f64;
+            let hh = hh.or_else(|| m["h"].as_i64()).unwrap_or(0) as f64;
+            let thumb = m["thumb"].as_str().map(|e| self.item_dir(&id).join(format!("thumb.{e}")));
+            out.push(crate::dups::Candidate {
+                hash,
+                aspect: if w > 0.0 && hh > 0.0 { Some(w / hh) } else { None },
+                video: kind.as_deref() == Some("video"),
+                lum: m["lum"].as_f64(),
+                thumb,
+                id,
+            });
         }
         Ok(out)
     }

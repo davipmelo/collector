@@ -119,14 +119,14 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
               disabled={prefs.sort.key === "random"}
               onClick={() => setPrefs({ sort: { ...prefs.sort, desc: false } })}
             >
-              <SortAsc size={14} /> Ascending{sortInfo?.asc ? ` · ${sortInfo.asc}` : ""}
+              <SortAsc size={14} /> Ascending
             </button>
             <button
               className={`pop-row ${prefs.sort.desc ? "on" : ""}`}
               disabled={prefs.sort.key === "random"}
               onClick={() => setPrefs({ sort: { ...prefs.sort, desc: true } })}
             >
-              <SortDesc size={14} /> Descending{sortInfo?.desc ? ` · ${sortInfo.desc}` : ""}
+              <SortDesc size={14} /> Descending
             </button>
           </Popover>
         </div>

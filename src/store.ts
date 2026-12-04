@@ -1,7 +1,9 @@
 import { create } from "zustand";
-import { api, errorText, type AppInfo, type Change, type Folder, type ImportReport, type Item, type LibInfo } from "./api";
+import { api, errorText, type OfflineCheck, type AppInfo, type Change, type Folder, type ImportReport, type Item, type LibInfo } from "./api";
 import { emptyFilters, type Filters, type Sort, type Source } from "./filter";
 import { processPending } from "./clientMedia";
+import { clearThumbCache } from "./thumbCache";
+import { changeLabel, clearHistory, record, withoutHistory } from "./history";
 
 export type Playback = "hover" | "always";
 export type Theme = "dark" | "light" | "system";
@@ -21,7 +23,15 @@ export interface Prefs {
   tileGap: number;
   /** A folder also shows the items of all its subfolders. */
   includeSubfolders: boolean;
+  /** Widths of the side panels, px (each computer keeps its own). */
+  leftWidth: number;
+  rightWidth: number;
+  /** Videos in the single view start with sound (false: muted). */
+  videoSound: boolean;
 }
+
+export const LEFT_W = { min: 200, max: 440, def: 248 };
+export const RIGHT_W = { min: 260, max: 560, def: 300 };
 
 const PREFS_KEY = "collector.prefs";
 const defaultPrefs: Prefs = {
@@ -35,6 +45,9 @@ const defaultPrefs: Prefs = {
   tileRadius: 10,
   tileGap: 10,
   includeSubfolders: false,
+  leftWidth: LEFT_W.def,
+  rightWidth: RIGHT_W.def,
+  videoSound: true,
 };
 
 function loadPrefs(): Prefs {
@@ -78,6 +91,10 @@ interface State {
   expanded: Record<string, boolean>;
   /** F: only the gallery or image is shown. */
   focusMode: boolean;
+  /** Whether the open catalog's files are on this computer or only in the cloud. */
+  offline: OfflineCheck | null;
+  /** Show the "make the folder available offline" notice. */
+  offlineWarning: boolean;
 
   init(): Promise<void>;
   setLib(lib: LibInfo | null): Promise<void>;
@@ -101,6 +118,48 @@ interface State {
   setTagLive(tag: string, live: boolean): Promise<void>;
   /** Folder new items go into: the folder being viewed, if any. */
   currentFolder(): string | null;
+}
+
+let dupTimer: number | undefined;
+let dupSig = "";
+let dupRun = 0;
+
+/** Looks for possible duplicates in the background (the sidebar shows how many groups). */
+function refreshDuplicates(delay: number) {
+  clearTimeout(dupTimer);
+  dupTimer = window.setTimeout(async () => {
+    const run = ++dupRun;
+    try {
+      const g = await api.findSimilar();
+      if (run === dupRun && useStore.getState().lib) useStore.setState({ similarGroups: g });
+    } catch (e) {
+      console.warn("duplicate search failed", e);
+    }
+  }, delay);
+}
+
+const OFFLINE_DISMISS_KEY = "collector.offlineWarningOff";
+
+/** Checks whether a catalog in a cloud folder is really on this computer; warns once per catalog open. */
+async function checkOffline(path: string) {
+  try {
+    const r = await api.checkOffline();
+    if (useStore.getState().lib?.path !== path) return;
+    useStore.setState({ offline: r });
+    const off: string[] = JSON.parse(localStorage.getItem(OFFLINE_DISMISS_KEY) ?? "[]");
+    if (r.provider === "drive" && r.cloudOnly > 0 && !off.includes(path)) useStore.setState({ offlineWarning: true });
+  } catch (e) {
+    console.warn("offline check failed", e);
+  }
+}
+
+export function dismissOfflineWarning(forever: boolean) {
+  const path = useStore.getState().lib?.path;
+  if (forever && path) {
+    const off: string[] = JSON.parse(localStorage.getItem(OFFLINE_DISMISS_KEY) ?? "[]");
+    localStorage.setItem(OFFLINE_DISMISS_KEY, JSON.stringify([...new Set([...off, path])]));
+  }
+  useStore.setState({ offlineWarning: false });
 }
 
 function applyLocal(item: Item, field: string, value: unknown): Item {
@@ -140,6 +199,8 @@ export const useStore = create<State>((set, get) => ({
   settingsOpen: false,
   expanded: {},
   focusMode: false,
+  offline: null,
+  offlineWarning: false,
 
   async init() {
     const app = await api.getState();
@@ -148,10 +209,19 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async setLib(lib) {
-    set({ lib, items: [], folders: [], selection: [], focusId: null, source: { kind: "all" }, similarGroups: null });
+    if (lib?.path !== get().lib?.path) {
+      clearThumbCache();
+      clearHistory();
+    }
+    set({ lib, items: [], folders: [], selection: [], focusId: null, source: { kind: "all" }, similarGroups: null, offline: null });
     if (lib) {
       await get().reload();
       processPending();
+      // Up to 0.1.2 an item could be "rejected" (flag -1). That mark is gone: make it neutral.
+      const rejected = get().items.filter((i) => i.flag === -1).map((i) => i.id);
+      if (rejected.length) await withoutHistory(() => get().change(rejected, "flag", 0));
+      checkOffline(lib.path);
+      refreshDuplicates(1500);
     }
   },
 
@@ -168,6 +238,15 @@ export const useStore = create<State>((set, get) => ({
         selection: s.selection.filter((id) => ids.has(id)),
         focusId: s.focusId && ids.has(s.focusId) ? s.focusId : null,
       }));
+      // Look for duplicates again only when items came, went or got their picture analyzed.
+      let alive = 0,
+        hashed = 0;
+      for (const it of items) if (it.deletedAt === null) (alive++, it.media?.phash && hashed++);
+      const sig = `${alive}/${hashed}/${items.length}`;
+      if (sig !== dupSig) {
+        dupSig = sig;
+        refreshDuplicates(2000);
+      }
     } catch (e) {
       get().toast(errorText(e), "error");
     }
@@ -175,12 +254,7 @@ export const useStore = create<State>((set, get) => ({
 
   setSource(source) {
     set({ source, selection: [], focusId: null, anchor: null, view: "mosaic" });
-    if (source.kind === "similar") {
-      api
-        .findSimilar()
-        .then((g) => set({ similarGroups: g }))
-        .catch((e) => get().toast(errorText(e), "error"));
-    }
+    if (source.kind === "similar") refreshDuplicates(0);
   },
 
   setFilters(p) {
@@ -214,6 +288,21 @@ export const useStore = create<State>((set, get) => ({
   async change(ids, field, value) {
     if (!ids.length) return;
     const set_ = new Set(ids);
+    if (field !== "media") {
+      const before = get().items.filter((it) => set_.has(it.id));
+      const prev = (it: Item): unknown =>
+        field.startsWith("tag:")
+          ? it.tags.includes(field.slice(4))
+          : field.startsWith("folder:")
+            ? it.folders.includes(field.slice(7))
+            : ((it as unknown as Record<string, unknown>)[field] ?? null);
+      const changed = before.filter((it) => prev(it) !== value);
+      record(
+        changeLabel(field, value, changed.length),
+        changed.map((it) => ({ x: "item", e: it.id, f: field, v: prev(it) })),
+        changed.map((it) => ({ x: "item", e: it.id, f: field, v: value })),
+      );
+    }
     set((s) => ({ items: s.items.map((it) => (set_.has(it.id) ? applyLocal(it, field, value) : it)) }));
     const changes: Change[] = ids.map((e) => ({ x: "item", e, f: field, v: value }));
     try {
@@ -225,6 +314,18 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async changeFolder(id, field, value) {
+    const f = get().folders.find((x) => x.id === id);
+    const prev = field === "deleted" ? false : ((f as unknown as Record<string, unknown> | undefined)?.[field] ?? null);
+    const labels: Record<string, string> = {
+      name: "rename folder",
+      parent: "move folder",
+      color: "folder color",
+      note: "folder note",
+      cover: "folder cover",
+      coverPos: "folder cover",
+      deleted: value ? "delete folder" : "restore folder",
+    };
+    record(labels[field] ?? "folder", [{ x: "folder", e: id, f: field, v: prev }], [{ x: "folder", e: id, f: field, v: value }]);
     try {
       await api.applyChanges([{ x: "folder", e: id, f: field, v: value }]);
       set({ folders: await api.getFolders() });
@@ -237,6 +338,7 @@ export const useStore = create<State>((set, get) => ({
   async createFolder(name, parent) {
     try {
       const f = await api.createFolder(name, parent);
+      record("new folder", [{ x: "folder", e: f.id, f: "deleted", v: true }], [{ x: "folder", e: f.id, f: "deleted", v: false }]);
       set({ folders: await api.getFolders() });
       if (parent) get().toggleExpanded(parent, true);
       return f;
@@ -275,10 +377,18 @@ export const useStore = create<State>((set, get) => ({
 
   handleReport(r) {
     const { toast } = get();
+    if (r.imported.length) {
+      const now = Date.now();
+      record(
+        `import ${r.imported.length} item${r.imported.length > 1 ? "s" : ""}`,
+        r.imported.map((e) => ({ x: "item", e, f: "deletedAt", v: now })),
+        r.imported.map((e) => ({ x: "item", e, f: "deletedAt", v: null })),
+      );
+    }
     if (r.imported.length) toast(`Added ${r.imported.length} item${r.imported.length > 1 ? "s" : ""}`, "ok");
     if (r.duplicates.length) {
       const n = r.duplicates.length;
-      toast(`${n === 1 ? "1 is identical to an item" : `${n} are identical to items`} already in the library. See Possible Duplicates.`, "info");
+      toast(`${n === 1 ? "1 is identical to an item" : `${n} are identical to items`} already in the catalog. See Possible Duplicates.`, "info");
     }
     if (r.failed.length) toast(`${r.failed.length} could not be added: ${r.failed[0].error}`, "error");
     if (r.unsupported) toast(`${r.unsupported} file${r.unsupported > 1 ? "s" : ""} of unsupported type ignored`, "info");
@@ -312,6 +422,8 @@ export const useStore = create<State>((set, get) => ({
   async setTagLive(tag, live) {
     const t = tag.trim();
     if (!t) return;
+    const was = get().tagList.includes(t);
+    record(live ? "new tag" : "delete tag", [{ x: "tag", e: t, f: "live", v: was }], [{ x: "tag", e: t, f: "live", v: live }]);
     set((s) => ({
       tagList: live ? Array.from(new Set([...s.tagList, t])).sort((a, b) => a.localeCompare(b)) : s.tagList.filter((x) => x !== t),
     }));

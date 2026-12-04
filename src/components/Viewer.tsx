@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Camera, ChevronLeft, ChevronRight, Minus, Plus } from "../icons";
+import { Camera, ChevronLeft, ChevronRight, Focus, Minus, Pause, Play, Plus, SpeakerHigh, SpeakerLow, SpeakerX } from "../icons";
 import { errorText, originalUrl, thumbUrl, type Item } from "../api";
 import { dims } from "../filter";
 import { useStore } from "../store";
 import { useUi } from "../actions";
 import { uploadFiles } from "../drop";
-import { itemMenu } from "./menus";
+import { backgroundMenu, itemMenu } from "./menus";
 import { isSpaceDown, isZoomWheel, onSpace } from "../platform";
+import { originalSrc, preloadOriginals, thumbSrc } from "../thumbCache";
 
 function isTyping(t: EventTarget | null) {
   const el = t as HTMLElement | null;
@@ -20,6 +21,16 @@ export function Viewer({ items }: { items: Item[] }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const index = items.findIndex((i) => i.id === focusId);
   const item = index >= 0 ? items[index] : all.find((i) => i.id === focusId);
+
+  // Load the neighbours' full-size images ahead, so moving with ←/→ or A/D shows them at once.
+  useEffect(() => {
+    if (index < 0) return;
+    const near = [items[index + 1], items[index - 1], items[index + 2], items[index - 2]].filter(
+      (it): it is Item => !!it && it.kind === "image",
+    );
+    const t = setTimeout(() => preloadOriginals(near.map((it) => originalUrl(lib, it))), 150);
+    return () => clearTimeout(t);
+  }, [index, items, lib]);
 
   const go = (d: number) => {
     if (index < 0) return;
@@ -47,20 +58,38 @@ export function Viewer({ items }: { items: Item[] }) {
           )}
         </div>
       </div>
-      <div className="viewer-stage" onContextMenu={(e) => (e.preventDefault(), itemMenu(e.clientX, e.clientY, item.id))}>
+      <div
+        className="viewer-stage"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          // On the picture: the item's menu. Around it: the same menu as the mosaic's background.
+          const onMedia = (e.target as HTMLElement).closest(".zoom-img, .viewer-video");
+          if (onMedia) itemMenu(e.clientX, e.clientY, item.id);
+          else backgroundMenu(e.clientX, e.clientY);
+        }}
+      >
         {item.kind === "video" ? (
           <>
+            {/* Our own controls: WebKit's built-in volume slider froze the page for ~200 ms while dragged. */}
             <video
               key={item.id}
               ref={videoRef}
               className="viewer-video"
               src={originalUrl(lib, item)}
-              poster={thumbUrl(lib, item, item.media?.phash ?? 0) ?? undefined}
+              poster={(() => {
+                const t = thumbUrl(lib, item, item.media?.phash ?? 0);
+                return t ? thumbSrc(t) : undefined;
+              })()}
               crossOrigin="anonymous"
-              controls
               autoPlay
               loop
+              playsInline
+              onClick={() => {
+                const v = videoRef.current;
+                if (v) v.paused ? v.play().catch(() => {}) : v.pause();
+              }}
             />
+            <VideoBar key={`bar-${item.id}`} video={videoRef} />
             <div className="viewer-tools">
               <button className="ghost-btn small" onClick={() => captureFrame(videoRef.current, item)} title="Save the current frame as a new image (C)">
                 <Camera size={14} /> Capture frame
@@ -72,12 +101,12 @@ export function Viewer({ items }: { items: Item[] }) {
           <ZoomImage key={item.id} item={item} />
         )}
         {index > 0 && (
-          <button className="nav-btn left" onClick={() => go(-1)} title="Previous (←)">
+          <button className="nav-btn left" onClick={() => go(-1)} title="Previous (← or A)">
             <ChevronLeft size={22} />
           </button>
         )}
         {index >= 0 && index < items.length - 1 && (
-          <button className="nav-btn right" onClick={() => go(1)} title="Next (→)">
+          <button className="nav-btn right" onClick={() => go(1)} title="Next (→ or D)">
             <ChevronRight size={22} />
           </button>
         )}
@@ -105,6 +134,123 @@ function FrameKey({ video, item }: { video: React.RefObject<HTMLVideoElement | n
     return () => window.removeEventListener("keydown", onKey);
   }, [video, item]);
   return null;
+}
+
+const VOLUME_KEY = "collector.volume";
+
+function loadVolume(): { volume: number; muted: boolean } {
+  try {
+    const v = JSON.parse(localStorage.getItem(VOLUME_KEY) ?? "null");
+    if (v && typeof v.volume === "number") return { volume: Math.min(1, Math.max(0, v.volume)), muted: !!v.muted };
+  } catch {
+    /* default */
+  }
+  return { volume: 1, muted: false };
+}
+
+function clock(t: number) {
+  if (!isFinite(t)) return "0:00";
+  const m = Math.floor(t / 60);
+  const s = Math.floor(t % 60);
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+/**
+ * Play/pause, position, volume and full screen for the single view's video. Volume and mute
+ * are remembered between videos. Only this bar re-renders as the video plays.
+ */
+function VideoBar({ video }: { video: React.RefObject<HTMLVideoElement | null> }) {
+  const [paused, setPaused] = useState(false);
+  const [time, setTime] = useState(0);
+  const [dur, setDur] = useState(0);
+  // The level is remembered; whether it starts muted is a setting.
+  const [vol, setVol] = useState(() => ({ volume: loadVolume().volume, muted: !useStore.getState().prefs.videoSound }));
+  const seeking = useRef(false);
+
+  useEffect(() => {
+    const v = video.current;
+    if (!v) return;
+    v.volume = vol.volume;
+    v.muted = vol.muted;
+    const sync = () => {
+      setPaused(v.paused);
+      setDur(v.duration || 0);
+      if (!seeking.current) setTime(v.currentTime);
+    };
+    const evs = ["play", "pause", "timeupdate", "durationchange", "loadedmetadata", "seeked"];
+    evs.forEach((e) => v.addEventListener(e, sync));
+    sync();
+    return () => evs.forEach((e) => v.removeEventListener(e, sync));
+  }, [video]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const setVolume = (next: { volume: number; muted: boolean }) => {
+    setVol(next);
+    localStorage.setItem(VOLUME_KEY, JSON.stringify(next));
+    const v = video.current;
+    if (v) {
+      v.volume = next.volume;
+      v.muted = next.muted;
+    }
+  };
+  const v = video.current;
+  const silent = vol.muted || vol.volume === 0;
+  const VolIcon = silent ? SpeakerX : vol.volume < 0.5 ? SpeakerLow : SpeakerHigh;
+
+  return (
+    <div className="vbar" onDoubleClick={(e) => e.stopPropagation()}>
+      <button className="vbar-btn" title={paused ? "Play (Space)" : "Pause (Space)"} onClick={() => v && (v.paused ? v.play().catch(() => {}) : v.pause())}>
+        {paused ? <Play size={15} fill="currentColor" /> : <Pause size={15} fill="currentColor" />}
+      </button>
+      <span className="vbar-time">{clock(time)}</span>
+      <input
+        className="vbar-seek"
+        type="range"
+        min={0}
+        max={dur || 1}
+        step={0.01}
+        value={Math.min(time, dur || 1)}
+        style={{ "--p": `${dur ? (time / dur) * 100 : 0}%` } as React.CSSProperties}
+        onPointerDown={() => (seeking.current = true)}
+        onPointerUp={() => (seeking.current = false)}
+        onChange={(e) => {
+          const t = Number(e.target.value);
+          setTime(t);
+          if (v) v.currentTime = t;
+        }}
+      />
+      <span className="vbar-time">{clock(dur)}</span>
+      <button
+        className="vbar-btn"
+        title={silent ? "Unmute" : "Mute"}
+        onClick={() => setVolume({ volume: vol.volume || 1, muted: !silent })}
+      >
+        <VolIcon size={16} />
+      </button>
+      <input
+        className="vbar-vol"
+        type="range"
+        min={0}
+        max={1}
+        step={0.01}
+        value={vol.muted ? 0 : vol.volume}
+        style={{ "--p": `${(vol.muted ? 0 : vol.volume) * 100}%` } as React.CSSProperties}
+        onChange={(e) => setVolume({ volume: Number(e.target.value), muted: false })}
+        title="Volume"
+      />
+      <button
+        className="vbar-btn"
+        title="Full screen"
+        onClick={() => {
+          const el = v as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+          if (!el) return;
+          if (el.requestFullscreen) el.requestFullscreen().catch(() => el.webkitEnterFullscreen?.());
+          else el.webkitEnterFullscreen?.();
+        }}
+      >
+        <Focus size={15} />
+      </button>
+    </div>
+  );
 }
 
 function timeLabel(t: number) {
@@ -236,7 +382,9 @@ function ZoomImage({ item }: { item: Item }) {
     return () => el.removeEventListener("wheel", wheel);
   }, []);
 
-  const thumb = thumbUrl(lib, item, item.media?.phash ?? 0);
+  const rawThumb = thumbUrl(lib, item, item.media?.phash ?? 0);
+  const thumb = rawThumb ? thumbSrc(rawThumb) : null;
+  const full = originalSrc(originalUrl(lib, item));
   const style = {
     width: nw * scale,
     height: nh * scale,
@@ -271,7 +419,7 @@ function ZoomImage({ item }: { item: Item }) {
       {thumb && !loaded && <img className="zoom-img blur" src={thumb} style={style} alt="" draggable={false} />}
       <img
         className="zoom-img"
-        src={originalUrl(lib, item)}
+        src={full}
         style={{ ...style, opacity: loaded ? 1 : 0 }}
         alt=""
         draggable={false}

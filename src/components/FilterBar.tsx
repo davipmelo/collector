@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Flag, Palette, Search, Shapes, Star, Tag, Tags, X, Film, SlidersHorizontal } from "../icons";
+import { Heart, Palette, Search, Shapes, Star, Tag, Tags, X, Film, SlidersHorizontal } from "../icons";
 import { useStore } from "../store";
 import { FAMILIES, LABELS, activeFilterCount, type Filters, type Orientation, type Tone } from "../filter";
 import { Popover, StarIcon, StepSlider } from "./common";
@@ -124,20 +124,14 @@ export function FilterBar() {
         </div>
       </Chip>
 
-      <Chip
-        icon={<Flag size={13} />}
-        label="Flag"
-        active={f.flags.length > 0}
-        summary={f.flags.map((x) => (x === "pick" ? "Picks" : x === "reject" ? "Rejects" : "Unflagged")).join(", ")}
+      <button
+        className={`chip fav-chip ${f.favorites ? "active" : ""}`}
+        onClick={() => up({ favorites: !f.favorites })}
+        title="Show only favorites"
       >
-        <div className="pop-title">Flag</div>
-        {(["pick", "none", "reject"] as const).map((k) => (
-          <label key={k} className="check-row">
-            <input type="checkbox" checked={f.flags.includes(k)} onChange={() => up({ flags: toggle(f.flags, k) })} />
-            {k === "pick" ? "Picks" : k === "reject" ? "Rejected" : "Unflagged"}
-          </label>
-        ))}
-      </Chip>
+        <Heart size={13} fill={f.favorites ? "currentColor" : undefined} />
+        <span>Favorites</span>
+      </button>
 
       <Chip
         icon={<Tag size={13} />}

@@ -21,8 +21,30 @@ import {
   type MenuEntry,
 } from "../actions";
 import { useStore } from "../store";
+import { LABELS } from "../filter";
+import { undoGroup } from "../history";
 
 const mod = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl+";
+
+/** Every folder as a menu row, subfolders indented under their parent. */
+function folderEntries(onPick: (id: string) => void, isOn: (id: string) => boolean): MenuEntry[] {
+  const { folders } = useStore.getState();
+  const kids = new Map<string | null, typeof folders>();
+  const ids = new Set(folders.map((f) => f.id));
+  for (const f of folders) {
+    const p = f.parent && ids.has(f.parent) ? f.parent : null;
+    kids.set(p, [...(kids.get(p) ?? []), f]);
+  }
+  const out: MenuEntry[] = [];
+  const walk = (parent: string | null, depth: number) => {
+    for (const f of (kids.get(parent) ?? []).sort((a, b) => a.name.localeCompare(b.name))) {
+      out.push({ label: f.name, indent: depth, check: isOn(f.id), onClick: () => onPick(f.id) });
+      walk(f.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return out;
+}
 
 export function itemMenu(x: number, y: number, clickedId: string) {
   const ids = targetIds(clickedId);
@@ -32,26 +54,32 @@ export function itemMenu(x: number, y: number, clickedId: string) {
   const s = useStore.getState();
   const inTrash = first.deletedAt !== null;
   const many = ids.length > 1;
+  const n = many ? ` ${ids.length} Items` : "";
   const entries: MenuEntry[] = [];
 
-  if (!many) {
-    entries.push({ label: "Open", hint: "Enter", onClick: () => (s.select([first.id], first.id, first.id), s.setView("single")) });
+  if (!many && s.view !== "single") {
+    entries.push({ label: "Open", hint: "E", onClick: () => (s.select([first.id], first.id, first.id), s.setView("single")) });
     entries.push({ divider: true });
-    if (first.kind !== "video") entries.push({ label: "Copy Image", hint: `${mod}C`, onClick: () => copyImage(first) });
   }
-  entries.push({ label: many ? `Copy ${ids.length} Files` : "Copy File", onClick: () => copyFiles(ids) });
-  if (!many) {
-    entries.push({ label: navigator.userAgent.includes("Mac") ? "Show in Finder" : "Show in Explorer", onClick: () => reveal(first.id) });
-    if (first.sourceUrl) entries.push({ label: "Open Source Link", onClick: () => openSource(first.sourceUrl!) });
-  }
-  entries.push({ label: many ? `Export ${ids.length} Items as ZIP…` : "Export as ZIP…", onClick: () => exportZip(ids) });
-  entries.push({ divider: true });
-  if (inTrash) {
-    entries.push({ label: "Restore", onClick: () => restore(ids) });
-    entries.push({ label: "Delete Permanently…", danger: true, onClick: () => deleteForever(ids) });
-  } else {
+
+  if (!inTrash) {
+    const all = (f: (it: (typeof items)[number]) => boolean) => items.every(f);
+    // Filing and marking.
+    entries.push({
+      label: "Add to Folder",
+      submenu: [
+        { label: "New Folder with Selection…", onClick: () => newFolderWith(ids) },
+        ...(s.folders.length ? [{ divider: true } as MenuEntry] : []),
+        ...folderEntries(
+          (fid) => {
+            const inAll = all((it) => it.folders.includes(fid));
+            s.change(ids, `folder:${fid}`, !inAll);
+          },
+          (fid) => all((it) => it.folders.includes(fid)),
+        ),
+      ],
+    });
     const src = s.source;
-    const scoped = src.kind === "folder" || src.kind === "tag";
     if (src.kind === "folder") {
       const folder = s.folders.find((f) => f.id === src.id);
       entries.push({
@@ -60,15 +88,110 @@ export function itemMenu(x: number, y: number, clickedId: string) {
         onClick: () => s.change(ids, `folder:${src.id}`, false),
       });
     }
-    if (src.kind === "folder" && !many) {
-      entries.push({ label: "Set as Folder Cover", onClick: () => s.changeFolder(src.id, "cover", first.id).then(() => s.changeFolder(src.id, "coverPos", null)) });
-    }
+    entries.push({ label: "Add Tag…", onClick: () => addTagTo(ids) });
     if (src.kind === "tag") {
       entries.push({ label: `Remove Tag “${src.tag}”`, hint: "Del", onClick: () => s.change(ids, `tag:${src.tag}`, false) });
     }
+    entries.push({ divider: true });
+    const fav = all((it) => it.flag === 1);
+    entries.push({
+      label: fav ? "Remove from Favorites" : "Add to Favorites",
+      hint: fav ? "U" : "P",
+      onClick: () => s.change(ids, "flag", fav ? 0 : 1),
+    });
+    entries.push({
+      label: "Rating",
+      submenu: [0, 1, 2, 3, 4, 5].map((r) => ({
+        label: r ? "★".repeat(r) : "No stars",
+        hint: String(r),
+        check: all((it) => it.rating === r),
+        onClick: () => s.change(ids, "rating", r),
+      })),
+    });
+    entries.push({
+      label: "Color Label",
+      swatches: [
+        { color: null, label: "None", on: all((it) => !it.label), onClick: () => s.change(ids, "label", null) },
+        ...LABELS.map((l) => ({
+          color: l.color,
+          label: l.label,
+          on: all((it) => it.label === l.key),
+          onClick: () => s.change(ids, "label", l.key),
+        })),
+      ],
+    });
+    if (src.kind === "folder" && !many) {
+      entries.push({
+        label: "Set as Folder Cover",
+        onClick: () =>
+          undoGroup("folder cover", async () => {
+            await s.changeFolder(src.id, "cover", first.id);
+            await s.changeFolder(src.id, "coverPos", null);
+          }),
+      });
+    }
+    entries.push({ divider: true });
+  }
+
+  // Getting it out of the app.
+  if (!many && first.kind !== "video") entries.push({ label: "Copy Image", hint: `${mod}C`, onClick: () => copyImage(first) });
+  entries.push({ label: many ? `Copy${n} as Files` : "Copy File", onClick: () => copyFiles(ids) });
+  if (!many) {
+    entries.push({ label: navigator.userAgent.includes("Mac") ? "Show in Finder" : "Show in Explorer", onClick: () => reveal(first.id) });
+    if (first.sourceUrl) entries.push({ label: "Open Source Link", onClick: () => openSource(first.sourceUrl!) });
+  }
+  entries.push({ label: many ? `Export${n} as ZIP…` : "Export as ZIP…", onClick: () => exportZip(ids) });
+  entries.push({ divider: true });
+
+  if (inTrash) {
+    entries.push({ label: "Restore", onClick: () => restore(ids) });
+    entries.push({ label: "Delete Permanently…", danger: true, onClick: () => deleteForever(ids) });
+  } else {
+    const scoped = s.source.kind === "folder" || s.source.kind === "tag";
     entries.push({ label: "Move to Trash", hint: scoped ? `${mod}Del` : "Del", danger: true, onClick: () => trash(ids) });
   }
   useUi.getState().openMenu(x, y, entries);
+}
+
+function newFolderWith(ids: string[]) {
+  useUi.getState().askText("New folder with selection", "", "Create", async (name) => {
+    const s = useStore.getState();
+    await undoGroup("new folder with selection", async () => {
+      const f = await s.createFolder(name, null);
+      if (f) {
+        await s.change(ids, `folder:${f.id}`, true);
+        s.toast(`Added ${ids.length > 1 ? `${ids.length} items` : "1 item"} to “${f.name}”`, "ok");
+      }
+    });
+  });
+}
+
+/** Ask for one or more tags (comma separated) and add them to the items. */
+/** Every tag in the catalog: the declared ones and those on items. */
+function allTags(): string[] {
+  const s = useStore.getState();
+  const set = new Set(s.tagList);
+  for (const it of s.items) if (it.deletedAt === null) for (const t of it.tags) set.add(t);
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+
+function addTagTo(ids: string[]) {
+  useUi.getState().askText(
+    ids.length > 1 ? `Add tag to ${ids.length} items` : "Add tag",
+    "",
+    "Add",
+    async (text) => {
+      // A name typed in another case is the existing tag, not a new one.
+      const known = new Map(allTags().map((t) => [t.toLowerCase(), t]));
+      const tags = [...new Set(text.split(",").map((t) => t.trim()).filter(Boolean).map((t) => known.get(t.toLowerCase()) ?? t))];
+      if (!tags.length) return;
+      const s = useStore.getState();
+      await undoGroup("add tag", async () => {
+        for (const t of tags) await s.change(ids, `tag:${t}`, true);
+      });
+    },
+    allTags,
+  );
 }
 
 export function folderMenu(x: number, y: number, id: string, name: string) {

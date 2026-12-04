@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { BrandMark } from "./common";
 import {
+  ChevronDown,
   ChevronRight,
   Clock,
   Copy,
@@ -8,6 +9,7 @@ import {
   FolderOpen,
   FolderX,
   Hash,
+  Heart,
   Images,
   Plus,
   Settings,
@@ -18,6 +20,7 @@ import type { Folder } from "../api";
 import type { Source } from "../filter";
 import { useStore } from "../store";
 import { newFolder, newTag } from "../actions";
+import { catalogMenu } from "../catalog";
 import { folderMenu, tagMenu, trashMenu } from "./menus";
 import { folderColor } from "../folderColor";
 import { useDrop } from "./dropState";
@@ -61,6 +64,8 @@ export function Sidebar() {
   const lib = useStore((s) => s.lib)!;
   const platform = useStore((s) => s.app?.platform);
   const [tagQuery, setTagQuery] = useState("");
+  // Number of groups of look-alike items (searched in the background).
+  const dupGroups = useStore((s) => s.similarGroups?.length ?? null);
 
   const counts = useMemo(() => {
     const now = Date.now();
@@ -68,6 +73,7 @@ export function Sidebar() {
       uncategorized = 0,
       untagged = 0,
       recent = 0,
+      favorites = 0,
       trash = 0;
     const folder = new Map<string, number>();
     const tags = new Map<string, number>();
@@ -80,10 +86,11 @@ export function Sidebar() {
       if (!it.folders.length) uncategorized++;
       if (!it.tags.length) untagged++;
       if (now - it.importedAt < 7 * 86400000) recent++;
+      if (it.flag === 1) favorites++;
       for (const f of it.folders) folder.set(f, (folder.get(f) ?? 0) + 1);
       for (const t of it.tags) tags.set(t, (tags.get(t) ?? 0) + 1);
     }
-    return { all, uncategorized, untagged, recent, trash, folder, tags };
+    return { all, uncategorized, untagged, recent, favorites, trash, folder, tags };
   }, [items]);
 
   const children = useMemo(() => {
@@ -111,19 +118,28 @@ export function Sidebar() {
   return (
     <aside className="sidebar left">
       <div className={`brand ${platform === "macos" ? "mac" : ""}`} data-tauri-drag-region>
-        <BrandMark />
-        <span className="brand-name" data-tauri-drag-region>
-          Collector
-        </span>
+        <button
+          className="brand-btn"
+          title="Catalog menu"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            catalogMenu(r.left, r.bottom + 4);
+          }}
+        >
+          <BrandMark />
+          <span className="brand-name">Collector</span>
+          <ChevronDown size={12} className="brand-caret" />
+        </button>
       </div>
 
       <div className="side-scroll">
         <div className="side-section">
           <NavItem icon={<Images size={15} />} label="All Items" count={counts.all} source={{ kind: "all" }} />
           <NavItem icon={<Clock size={15} />} label="Recently Added" count={counts.recent} source={{ kind: "recent" }} />
+          <NavItem icon={<Heart size={15} />} label="Favorites" count={counts.favorites} source={{ kind: "favorites" }} />
           <NavItem icon={<FolderX size={15} />} label="Uncategorized" count={counts.uncategorized} source={{ kind: "uncategorized" }} />
           <NavItem icon={<Hash size={15} />} label="Untagged" count={counts.untagged} source={{ kind: "untagged" }} />
-          <NavItem icon={<Copy size={15} />} label="Possible Duplicates" source={{ kind: "similar" }} />
+          <NavItem icon={<Copy size={15} />} label="Possible Duplicates" count={dupGroups ?? undefined} source={{ kind: "similar" }} />
           <div
             onContextMenu={(e) => {
               e.preventDefault();

@@ -93,10 +93,37 @@ export interface UploadMeta {
   folders?: string[];
 }
 
+export interface RecentLib {
+  path: string;
+  name: string;
+  exists: boolean;
+}
+
+export type Provider = "drive" | "icloud" | "dropbox" | "onedrive" | "local";
+
+export interface CatalogStats {
+  createdAt: number | null;
+  provider: Provider;
+  devices: { id: string; lastChange: number | null; this: boolean }[];
+}
+
+export interface OfflineCheck {
+  provider: Provider;
+  checked: number;
+  cloudOnly: number;
+}
+
 export const api = {
   getState: () => invoke<AppInfo>("get_state"),
   createLibrary: (parent: string, name: string) => invoke<LibInfo>("create_library", { parent, name }),
   openLibrary: (path: string) => invoke<LibInfo>("open_library", { path }),
+  recentLibraries: () => invoke<RecentLib[]>("recent_libraries"),
+  forgetRecent: (path: string | null) => invoke<void>("forget_recent", { path }),
+  closeLibrary: () => invoke<void>("close_library"),
+  revealLibrary: () => invoke<void>("reveal_library"),
+  renameLibrary: (name: string) => invoke<LibInfo>("rename_library", { name }),
+  catalogStats: () => invoke<CatalogStats>("catalog_stats"),
+  checkOffline: () => invoke<OfflineCheck>("check_offline"),
   getItems: () => invoke<Item[]>("get_items"),
   getFolders: () => invoke<Folder[]>("get_folders"),
   getTags: () => invoke<string[]>("get_tags"),
@@ -117,7 +144,7 @@ export const api = {
     invoke<void>("set_client_media", { id, thumb, width, height, duration }),
   copyImage: (id: string) => invoke<void>("copy_image", { id }),
   copyPng: (pngB64: string) => invoke<void>("copy_png", { pngB64 }),
-  saveDragIcon: (pngB64: string) => invoke<string>("save_drag_icon", { pngB64 }),
+  saveDragIcon: (pngB64: string, scale = 1) => invoke<string>("save_drag_icon", { pngB64, scale }),
   copyFiles: (ids: string[]) => invoke<void>("copy_files", { ids }),
   revealItem: (id: string) => invoke<void>("reveal_item", { id }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),

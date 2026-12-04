@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
-import { ChevronRight, Download, FolderOpen, Plus, X } from "../icons";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight, CloudWarning, Download, FolderOpen, Plus, X } from "../icons";
 import { useUi } from "../actions";
-import { useStore, type Playback, type Theme } from "../store";
-import { api, errorText } from "../api";
+import { dismissOfflineWarning, useStore, type Playback, type Theme } from "../store";
+import { api, type RecentLib } from "../api";
+import { newCatalog, openCatalog, openRecent } from "../catalog";
 import { useDrop } from "./dropState";
 import { BrandMark, StepSlider } from "./common";
+import { GALLERY_BGS } from "./menus";
 
 const RADIUS_STEPS = [
   { v: 0, label: "None" },
@@ -60,7 +61,35 @@ export function ContextMenu() {
         e.divider ? (
           <div key={i} className="pop-divider" />
         ) : (
-          e.swatches ? (
+          e.submenu ? (
+            <div key={i} className="pop-row has-flyout">
+              <span>{e.label}</span>
+              <ChevronRight size={12} />
+              <div className="menu-flyout list">
+                {e.submenu.map((s, j) =>
+                  s.divider ? (
+                    <div key={j} className="pop-divider" />
+                  ) : (
+                    <button
+                      key={j}
+                      className={`pop-row ${s.danger ? "danger" : ""} ${s.check !== undefined ? "checkable" : ""}`}
+                      disabled={s.disabled}
+                      title={s.title}
+                      style={s.indent ? { paddingLeft: 10 + s.indent * 14 } : undefined}
+                      onClick={() => {
+                        close();
+                        s.onClick?.();
+                      }}
+                    >
+                      {s.check !== undefined && <span className="menu-check">{s.check ? "✓" : ""}</span>}
+                      <span>{s.label}</span>
+                      {s.hint && <span className="kbd">{s.hint}</span>}
+                    </button>
+                  ),
+                )}
+              </div>
+            </div>
+          ) : e.swatches ? (
             <div key={i} className="pop-row has-flyout">
               <span>{e.label}</span>
               <ChevronRight size={12} />
@@ -99,18 +128,45 @@ export function ContextMenu() {
   );
 }
 
+/** The comma-separated entry being typed (the last one) and the ones before it. */
+function splitLast(v: string) {
+  const i = v.lastIndexOf(",");
+  return { before: i < 0 ? [] : v.slice(0, i).split(",").map((t) => t.trim()).filter(Boolean), last: v.slice(i + 1).trim() };
+}
+
 export function Prompt() {
   const prompt = useUi((s) => s.prompt);
   const close = useUi((s) => s.closePrompt);
   const [value, setValue] = useState("");
+  const [hi, setHi] = useState(-1); // highlighted suggestion; -1: none, Enter adds what is typed
+  const names = useMemo(() => prompt?.suggest?.() ?? [], [prompt]);
   useEffect(() => setValue(prompt?.value ?? ""), [prompt]);
+
+  // Names matching what is being typed: starting with it first, then containing it.
+  const { before, last } = splitLast(value);
+  const matches = useMemo(() => {
+    if (!names.length) return [];
+    const q = last.toLowerCase();
+    const taken = new Set(before.map((t) => t.toLowerCase()));
+    const pool = names.filter((n) => !taken.has(n.toLowerCase()));
+    if (!q) return pool.slice(0, 8);
+    const starts = pool.filter((n) => n.toLowerCase().startsWith(q));
+    const contains = pool.filter((n) => !n.toLowerCase().startsWith(q) && n.toLowerCase().includes(q));
+    return [...starts, ...contains].slice(0, 8);
+  }, [names, before.join(","), last]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setHi(-1), [last]);
+
   if (!prompt) return null;
   const submit = () => {
-    const v = value.trim();
+    const v = value.trim().replace(/,\s*$/, "");
     if (!v) return;
     close();
     prompt.onSubmit(v);
   };
+  /** Put a suggestion in place of the entry being typed. */
+  const pick = (name: string) => setValue([...before, name].join(", ") + ", ");
+  const showList = names.length > 0 && matches.length > 0;
+
   return (
     <div className="modal-back" onMouseDown={close}>
       <div className="modal small" onMouseDown={(e) => e.stopPropagation()}>
@@ -119,13 +175,39 @@ export function Prompt() {
           autoFocus
           className="field big"
           value={value}
+          placeholder={names.length ? "Type to search your tags (comma for several)" : undefined}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") submit();
-            if (e.key === "Escape") close();
+            if (showList && e.key === "ArrowDown") (e.preventDefault(), setHi((h) => (h + 1) % matches.length));
+            else if (showList && e.key === "ArrowUp") (e.preventDefault(), setHi((h) => (h <= 0 ? matches.length - 1 : h - 1)));
+            else if (showList && e.key === "Tab" && last) (e.preventDefault(), pick(matches[Math.max(0, hi)]));
+            else if (e.key === "Enter") {
+              // Enter on a suggestion chosen with the arrows takes it; otherwise it adds what is typed.
+              if (showList && hi >= 0) (e.preventDefault(), pick(matches[hi]));
+              else submit();
+            } else if (e.key === "Escape") close();
           }}
           onFocus={(e) => e.target.select()}
         />
+        {names.length > 0 && (
+          <div className="suggest">
+            {showList ? (
+              matches.map((m, i) => (
+                <button
+                  key={m}
+                  className={`suggest-row ${i === hi ? "on" : ""}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => pick(m)}
+                >
+                  <span className="tag-chip item-tag">{m}</span>
+                  {m.toLowerCase() === last.toLowerCase() && <span className="muted small">existing tag</span>}
+                </button>
+              ))
+            ) : (
+              <div className="muted small suggest-empty">{last ? `“${last}” will be a new tag` : "No tags yet"}</div>
+            )}
+          </div>
+        )}
         <div className="modal-actions">
           <button className="ghost-btn" onClick={close}>
             Cancel
@@ -178,118 +260,196 @@ export function DropOverlay() {
   );
 }
 
+type SettingsTab = "general" | "gallery" | "video" | "catalog" | "about";
+
+/** One line of the settings: name (and a short hint) on the left, the control on the right. */
+function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="set-row">
+      <div className="set-row-label">
+        <span>{label}</span>
+        {hint && <small>{hint}</small>}
+      </div>
+      <div className="set-row-control">{children}</div>
+    </div>
+  );
+}
+
+function Seg<T extends string | boolean>({ value, options, onChange }: { value: T; options: { v: T; label: string }[]; onChange: (v: T) => void }) {
+  return (
+    <div className="seg small">
+      {options.map((o) => (
+        <button key={String(o.v)} className={value === o.v ? "on" : ""} onClick={() => onChange(o.v)}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Settings() {
   const openState = useStore((s) => s.settingsOpen);
   const prefs = useStore((s) => s.prefs);
   const app = useStore((s) => s.app);
   const lib = useStore((s) => s.lib);
   const setPrefs = useStore((s) => s.setPrefs);
+  const [tab, setTab] = useState<SettingsTab>("general");
   const close = () => useStore.getState().setSettings(false);
+  useEffect(() => {
+    if (!openState) return;
+    // Esc closes the settings (in the capture phase, before the app's own shortcuts).
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || useUi.getState().prompt) return;
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [openState]);
   if (!openState) return null;
+  const mac = navigator.userAgent.includes("Mac");
 
-  const themes: { key: Theme; title: string }[] = [
-    { key: "dark", title: "Dark" },
-    { key: "light", title: "Light" },
-    { key: "system", title: "Match system" },
-  ];
-
-  const playback: { key: Playback; title: string; text: string }[] = [
-    { key: "hover", title: "On hover", text: "Videos and GIFs play when the mouse is over them." },
-    { key: "always", title: "Always", text: "Videos and GIFs on screen loop on their own, muted." },
+  const tabs: { key: SettingsTab; label: string }[] = [
+    { key: "general", label: "General" },
+    { key: "gallery", label: "Gallery" },
+    { key: "video", label: "Video & GIF" },
+    { key: "catalog", label: "Catalog" },
+    { key: "about", label: "Updates & About" },
   ];
 
   return (
     <div className="modal-back" onMouseDown={close}>
-      <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="modal-head">
-          <h2>Settings</h2>
-          <button className="icon-btn" onClick={close}>
-            <X size={16} />
-          </button>
-        </div>
+      <div className="modal settings" onMouseDown={(e) => e.stopPropagation()}>
+        <nav className="set-nav">
+          <div className="set-nav-title">Settings</div>
+          {tabs.map((t) => (
+            <button key={t.key} className={`set-nav-item ${tab === t.key ? "on" : ""}`} onClick={() => setTab(t.key)}>
+              {t.label}
+            </button>
+          ))}
+        </nav>
+        <div className="set-body">
+          <div className="set-body-head">
+            <h2>{tabs.find((t) => t.key === tab)?.label}</h2>
+            <button className="icon-btn" onClick={close} title="Close (Esc)">
+              <X size={16} />
+            </button>
+          </div>
 
-        <div className="set-group">
-          <div className="set-title">Appearance</div>
-          <div className="choice-grid three">
-            {themes.map((t) => (
-              <button key={t.key} className={`choice ${prefs.theme === t.key ? "on" : ""}`} onClick={() => setPrefs({ theme: t.key })}>
-                <span className={`theme-preview ${t.key}`}>
-                  <i />
-                  <i />
-                  <i />
-                </span>
-                <b>{t.title}</b>
-              </button>
-            ))}
-          </div>
-        </div>
+          {tab === "general" && (
+            <>
+              <Row label="Theme">
+                <Seg<Theme>
+                  value={prefs.theme}
+                  options={[
+                    { v: "dark", label: "Dark" },
+                    { v: "light", label: "Light" },
+                    { v: "system", label: "Match system" },
+                  ]}
+                  onChange={(theme) => setPrefs({ theme })}
+                />
+              </Row>
+              <Row label="Folders with subfolders" hint="What a folder shows when it has subfolders.">
+                <Seg<boolean>
+                  value={prefs.includeSubfolders}
+                  options={[
+                    { v: false, label: "Only its own items" },
+                    { v: true, label: "Include subfolders" },
+                  ]}
+                  onChange={(includeSubfolders) => setPrefs({ includeSubfolders })}
+                />
+              </Row>
+            </>
+          )}
 
-        <div className="set-group">
-          <div className="set-title">Mosaic</div>
-          <div className="set-slider">
-            <span>Rounded corners</span>
-            <StepSlider steps={RADIUS_STEPS.map((s) => s.v)} value={prefs.tileRadius} onChange={(tileRadius) => setPrefs({ tileRadius })} />
-            <span className="muted">{nearestLabel(RADIUS_STEPS, prefs.tileRadius)}</span>
-          </div>
-          <div className="set-slider">
-            <span>Space between items</span>
-            <StepSlider steps={GAP_STEPS.map((s) => s.v)} value={prefs.tileGap} onChange={(tileGap) => setPrefs({ tileGap })} />
-            <span className="muted">{nearestLabel(GAP_STEPS, prefs.tileGap)}</span>
-          </div>
-        </div>
+          {tab === "gallery" && (
+            <>
+              <Row label="Rounded corners">
+                <div className="set-slider">
+                  <StepSlider steps={RADIUS_STEPS.map((s) => s.v)} value={prefs.tileRadius} onChange={(tileRadius) => setPrefs({ tileRadius })} />
+                  <span className="muted">{nearestLabel(RADIUS_STEPS, prefs.tileRadius)}</span>
+                </div>
+              </Row>
+              <Row label="Space between items">
+                <div className="set-slider">
+                  <StepSlider steps={GAP_STEPS.map((s) => s.v)} value={prefs.tileGap} onChange={(tileGap) => setPrefs({ tileGap })} />
+                  <span className="muted">{nearestLabel(GAP_STEPS, prefs.tileGap)}</span>
+                </div>
+              </Row>
+              <Row label="Background" hint="Mosaic and single view. Also in the right-click menu.">
+                <div className="set-swatches">
+                  {GALLERY_BGS.map((b) => (
+                    <button
+                      key={b.label}
+                      className={`bg-swatch ${b.color ? "" : "auto"} ${prefs.galleryBg === b.color ? "on" : ""}`}
+                      style={b.color ? { background: b.color } : undefined}
+                      title={b.label}
+                      onClick={() => setPrefs({ galleryBg: b.color })}
+                    />
+                  ))}
+                </div>
+              </Row>
+            </>
+          )}
 
-        <div className="set-group">
-          <div className="set-title">Video & GIF playback in the mosaic</div>
-          <div className="choice-grid">
-            {playback.map((p) => (
-              <button key={p.key} className={`choice ${prefs.playback === p.key ? "on" : ""}`} onClick={() => setPrefs({ playback: p.key })}>
-                <b>{p.title}</b>
-                <span>{p.text}</span>
-              </button>
-            ))}
-          </div>
-        </div>
+          {tab === "video" && (
+            <>
+              <Row label="Play in the mosaic" hint="Always muted. Only what is on screen plays.">
+                <Seg<Playback>
+                  value={prefs.playback}
+                  options={[
+                    { v: "always", label: "Always" },
+                    { v: "hover", label: "On hover" },
+                  ]}
+                  onChange={(playback) => setPrefs({ playback })}
+                />
+              </Row>
+              <Row label="Videos in the single view start" hint="The volume level is remembered either way.">
+                <Seg<boolean>
+                  value={prefs.videoSound}
+                  options={[
+                    { v: true, label: "With sound" },
+                    { v: false, label: "Muted" },
+                  ]}
+                  onChange={(videoSound) => setPrefs({ videoSound })}
+                />
+              </Row>
+            </>
+          )}
 
-        <div className="set-group">
-          <div className="set-title">Folders with subfolders</div>
-          <div className="choice-grid">
-            {[
-              { on: false, title: "Only its own items", text: "A folder shows just the items placed in it." },
-              { on: true, title: "Include subfolders", text: "A folder also shows everything in its subfolders, at any depth." },
-            ].map((c) => (
-              <button
-                key={String(c.on)}
-                className={`choice ${prefs.includeSubfolders === c.on ? "on" : ""}`}
-                onClick={() => setPrefs({ includeSubfolders: c.on })}
-              >
-                <b>{c.title}</b>
-                <span>{c.text}</span>
-              </button>
-            ))}
-          </div>
-        </div>
+          {tab === "catalog" && (
+            <>
+              <Row label="Open catalog">
+                <div className="set-catalog">
+                  <b>{lib?.name}</b>
+                  <small className="break">{lib?.path}</small>
+                </div>
+              </Row>
+              <Row label="">
+                <div className="row-gap">
+                  <LibraryButtons onDone={close} />
+                  <button className="ghost-btn" onClick={() => api.revealLibrary().catch(() => {})}>
+                    {mac ? "Show in Finder" : "Show in Explorer"}
+                  </button>
+                </div>
+              </Row>
+            </>
+          )}
 
-        <div className="set-group">
-          <div className="set-title">Library</div>
-          <div className="lib-card">
-            <div className="lib-card-name">{lib?.name}</div>
-            <div className="muted small break">{lib?.path}</div>
-          </div>
-          <div className="row-gap">
-            <LibraryButtons onDone={close} />
-          </div>
-        </div>
-
-        <div className="set-group">
-          <div className="set-title">Updates</div>
-          <UpdateRow version={app?.version ?? ""} />
-        </div>
-
-        <div className="set-group">
-          <div className="set-title">About</div>
-          <div className="muted small">
-            Collector {app?.version} · this computer's ID: {app?.device}
-          </div>
+          {tab === "about" && (
+            <>
+              <Row label="Updates">
+                <UpdateRow version={app?.version ?? ""} />
+              </Row>
+              <Row label="Version">
+                <span className="muted">Collector {app?.version}</span>
+              </Row>
+              <Row label="This computer's ID" hint="Each computer writes its own change log in the catalog.">
+                <span className="muted">{app?.device}</span>
+              </Row>
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -297,44 +457,36 @@ export function Settings() {
 }
 
 export function LibraryButtons({ onDone, big }: { onDone?: () => void; big?: boolean }) {
-  const toast = useStore((s) => s.toast);
-  const askText = useUi((s) => s.askText);
-
-  const create = async () => {
-    const parent = await open({ directory: true, title: "Where should the library live? (e.g. your Google Drive folder)" });
-    if (!parent || Array.isArray(parent)) return;
-    askText("Name your library", "Collector", "Create library", async (name) => {
-      try {
-        const lib = await api.createLibrary(parent, name);
-        await useStore.getState().setLib(lib);
-        onDone?.();
-      } catch (e) {
-        toast(errorText(e), "error");
-      }
-    });
-  };
-
-  const openExisting = async () => {
-    const path = await open({ directory: true, title: "Choose a Collector library (a folder ending in .library)" });
-    if (!path || Array.isArray(path)) return;
-    try {
-      const lib = await api.openLibrary(path);
-      await useStore.getState().setLib(lib);
-      onDone?.();
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
-  };
-
   return (
     <>
-      <button className={big ? "primary-btn big" : "ghost-btn"} onClick={create}>
-        <Plus size={15} /> New library…
+      <button className={big ? "primary-btn big" : "ghost-btn"} onClick={() => newCatalog(onDone)}>
+        <Plus size={15} /> New catalog…
       </button>
-      <button className={big ? "ghost-btn big" : "ghost-btn"} onClick={openExisting}>
-        <FolderOpen size={15} /> Open library…
+      <button className={big ? "ghost-btn big" : "ghost-btn"} onClick={() => openCatalog(onDone)}>
+        <FolderOpen size={15} /> Open catalog…
       </button>
     </>
+  );
+}
+
+/** Catalogs opened before on this computer, for the welcome screen. */
+function RecentCatalogs() {
+  const [recent, setRecent] = useState<RecentLib[]>([]);
+  useEffect(() => {
+    api.recentLibraries().then(setRecent).catch(() => {});
+  }, []);
+  const list = recent.filter((r) => r.exists);
+  if (!list.length) return null;
+  return (
+    <div className="welcome-recent">
+      <div className="set-title">Recent catalogs</div>
+      {list.map((r) => (
+        <button key={r.path} className="pop-row" title={r.path} onClick={() => openRecent(r.path)}>
+          <FolderOpen size={15} />
+          <span>{r.name}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -350,8 +502,9 @@ export function Welcome() {
         <div className="welcome-actions">
           <LibraryButtons big />
         </div>
+        <RecentCatalogs />
         <p className="muted small">
-          Tip: create the library inside your Google Drive folder to use it on all your computers. Keep that folder
+          Tip: create the catalog inside your Google Drive folder to use it on all your computers. Keep that folder
           available offline.
         </p>
       </div>
@@ -380,6 +533,50 @@ function UpdateRow({ version }: { version: string }) {
   );
 }
 
+/** Shown when a catalog in Google Drive has files that are only in the cloud on this computer. */
+export function OfflineNotice() {
+  const show = useStore((s) => s.offlineWarning);
+  const offline = useStore((s) => s.offline);
+  const lib = useStore((s) => s.lib);
+  if (!show || !offline || !lib) return null;
+  const mac = navigator.userAgent.includes("Mac");
+  return (
+    <div className="update-card offline-card">
+      <div className="update-head">
+        <CloudWarning size={16} />
+        <b>Make this catalog available offline</b>
+      </div>
+      <div className="muted small">
+        {offline.cloudOnly.toLocaleString()} of its files are only in Google Drive's cloud on this computer, so Collector
+        has to wait for Drive to download them: browsing is slower and videos can stall.
+      </div>
+      <div className="small offline-how">
+        {mac ? (
+          <>
+            In Finder, right-click the folder <b>{lib.name}.library</b> and choose <b>Available offline</b>.
+          </>
+        ) : (
+          <>
+            In File Explorer, right-click the folder <b>{lib.name}.library</b> and choose{" "}
+            <b>Offline access › Available offline</b>.
+          </>
+        )}
+      </div>
+      <div className="row-gap">
+        <button className="primary-btn" onClick={() => api.revealLibrary().catch(() => {})}>
+          {mac ? "Show in Finder" : "Show in Explorer"}
+        </button>
+        <button className="ghost-btn" onClick={() => dismissOfflineWarning(false)}>
+          Later
+        </button>
+        <button className="ghost-btn" onClick={() => dismissOfflineWarning(true)}>
+          Don't warn again
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** Shown when a new version is available. */
 export function UpdatePrompt() {
   const u = useUpdate();
@@ -399,7 +596,7 @@ export function UpdatePrompt() {
             : `Downloading${pct !== null ? ` ${pct}%` : "…"}`
           : u.phase === "error"
             ? `The update failed: ${u.error}`
-            : `You have ${useStore.getState().app?.version}. Your library is not touched by the update.`}
+            : `You have ${useStore.getState().app?.version}. Your catalogs are not touched by the update.`}
       </div>
       {busy && (
         <div className="bar">

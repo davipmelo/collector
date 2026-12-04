@@ -2,6 +2,52 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. While the app is in early development it stays on `0.0.x`.
 
+## 0.1.3 — 2026-12-04
+
+### New
+- **Favorites**: a red heart replaces the flags. **P** adds the selected items to favorites, **U** removes them. Click the heart in the right panel to toggle it. **Favorites** is also in the left sidebar, with its count, and in the filter bar as a one-click on/off filter.
+- **Catalogs** (what used to be called the library): click the Collector icon or name at the top left for the catalog menu: New Catalog…, Open Catalog… (⌘O / Ctrl+O), Open Recent (the last 10 catalogs opened on this computer), Show in Finder/Explorer, Rename Catalog…, Close Catalog, Settings… (⌘, / Ctrl+,) and Check for Updates…. The welcome screen also lists recent catalogs.
+- **Catalog overview**: with nothing selected, the right panel shows the catalog's name, where it lives (Google Drive, iCloud, Dropbox, OneDrive or this computer), totals (items, size, folders, tags), a bar with the mix of images, GIFs and videos, favorites, items not in a folder, items without tags, the Trash, ratings, how much was added this week and month, when the catalog was created and which computers sync it. Click a row to go to those items.
+- **Resizable side panels**: drag the inner edge of either panel. Double-click the edge to go back to the default width. Each computer keeps its own widths.
+- **Hidden panels come out at the window edges**: when Tab (or F) hides the panels, touch the left or right edge of the window to bring that panel out over the content, and move back toward the middle to put it away. In focus mode (F) the top edge brings out the top bar and the filter bar.
+- **Google Drive offline check**: when a catalog is in Google Drive and some of its files are only in the cloud on this computer, Collector says so and explains how to make the folder available offline (with a button that shows the folder). "Don't warn again" turns it off for that catalog. On Windows this depends on what Drive reports about its files.
+- **A and D** go to the previous and next item in the single view, like ← and →.
+- **Possible Duplicates shows how many groups it found**, next to its name in the sidebar. The search runs by itself in the background when items are added, removed or analyzed.
+- **Undo and redo**: ⌘Z / Ctrl+Z undoes the last change (ratings, favorites, color labels, tags, folders, names, notes, moving to the Trash, imports, folder changes, keeping one of a set of duplicates…) and ⇧⌘Z / Ctrl+Y redoes it. A message says what was undone. Undoing is synced like any other change. Deleting permanently and emptying the Trash still can't be undone (they ask first).
+- **Richer right-click menu** for one or many items, in the mosaic and in the single view: Open, **Add to Folder** (a new folder with the selection, or any folder, ticked if the items are already in it), Remove from the current folder, Add Tag…, Add to/Remove from Favorites, Rating, Color Label, Set as Folder Cover, Copy Image, Copy File, Show in Finder/Explorer, Open Source Link, Export as ZIP and Move to Trash.
+- **Add Tag… searches your tags as you type**: matching tags show under the field (those starting with what you typed first). Click one, or pick it with ↑/↓ and Enter, or press Tab for the first one. A name typed in another case ("chuva" for "Chuva") goes to the existing tag instead of making a new one. Several tags can be added at once, separated by commas.
+- Right-clicking the empty space around the picture in the single view gives the background options (like the mosaic's background), including the white background.
+- **Videos in the single view can start muted**: Settings → Video & GIF.
+- The single view's video has its own control bar: play/pause, position, time, volume, mute and full screen. The volume and mute are remembered from one video to the next.
+
+### Changed
+- **Possible Duplicates is much stricter.** Two items now count as possible duplicates only if they are the same kind (a video only matches a video), have the same proportions, the same overall brightness, and a close match in a much finer comparison of the two pictures (8 times more detail than before). Items in a group must all match each other, not just one of them. Before, a portrait and a landscape photo with a similar layout could show up as duplicates.
+- **Going back from the single view to the mosaic is instant**: the mosaic stays ready underneath instead of being built again, and keeps its scroll position. Its videos stop while the single view is open.
+- **Faster everywhere**: thumbnails are kept in memory once loaded, so switching folders, tags or views, scrolling back and returning from another screen show them at once instead of reading them from disk (or Google Drive) again. Thumbnails near the screen load first and the rest of the list follows when the app is idle. Animated GIFs near the screen are kept in memory too. Collector uses more memory for this (at most about 770 MB of thumbnails).
+- **Each folder, tag and list remembers where it was scrolled**, so coming back to it lands at the same place.
+- In the single view, the next and previous images are loaded in advance, so moving with ←/→ or A/D shows them at once.
+- The side panels stay ready while hidden (Tab, F), so they come back instantly.
+- **Settings redone**: a wider, compact window with sections on the left (General, Gallery, Video & GIF, Catalog, Updates & About) and one row per setting.
+- **Esc goes back one step wherever it makes sense**: it closes a menu, a dialog or Settings first; then leaves the single view; then turns focus mode off; then clears the selection; then, inside a folder, a tag or another list, goes back to All Items. Esc in a text field leaves the field. Esc never clears the filters.
+- Clicking a color in the right panel while in the single view goes back to the mosaic with that color search.
+- **Light theme**: darker text and clearer contrast throughout; a few controls that were nearly invisible on light backgrounds (scroll bars, the cover editor's buttons, small buttons on tags) are readable now.
+- The sort menu just says Ascending and Descending.
+- The cover editor's controls are smaller and always fit, however narrow the right panel is.
+- No more shadow around images and videos in the single view.
+- The picture that follows the pointer while dragging items out is much smaller. On macOS it no longer adds its own count badge (macOS shows one already).
+- Tags on an item in the right panel are grey instead of yellow.
+- "Library" is now called **catalog** everywhere in the app. The folder on disk keeps its `.library` ending, so existing catalogs open as before.
+
+### Removed
+- **Reject** (the X key and the Reject button) and the flag filter. Items marked as rejected before are now unmarked: nothing is deleted or hidden.
+- The faded look of rejected items in the mosaic.
+
+### Fixed
+- **Changing the volume of a video in the single view made it stutter.** The built-in video controls of macOS froze the page for about 0.2 s while the volume was dragged. Collector now uses its own controls, which change the volume without any pause.
+- **Dragging items inside the window could import them again as copies.** The app forgot too early that the drag came from itself, so dropping the items back in the window treated them as new files. Dragging items onto a folder in the sidebar files them there; dropping them anywhere else in the window does nothing.
+- **A tall image used as a folder cover could not be moved up or down**: only its top showed and dragging did nothing. It now fills the frame and can be moved to show any part.
+- Pressing Esc to close a right-click menu also cleared the selection.
+
 ## 0.1.2 — 2026-12-04
 
 ### New

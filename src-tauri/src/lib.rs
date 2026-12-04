@@ -1,9 +1,11 @@
 mod clip;
+mod dups;
 mod export;
 mod color;
 mod importer;
 mod library;
 mod media;
+mod storage;
 
 use base64::Engine;
 use importer::{ImportReport, Incoming};
@@ -21,7 +23,12 @@ use tauri_plugin_opener::OpenerExt;
 pub struct AppConfig {
     pub device_id: String,
     pub library_path: Option<String>,
+    /// Catalogs opened on this computer, most recent first.
+    #[serde(default)]
+    pub recent_libraries: Vec<String>,
 }
+
+const MAX_RECENT: usize = 10;
 
 pub struct AppState {
     pub lib: Mutex<Option<Library>>,
@@ -54,7 +61,7 @@ impl AppState {
 
     fn with_lib<T>(&self, f: impl FnOnce(&mut Library) -> anyhow::Result<T>) -> Res<T> {
         let mut g = self.lib.lock().unwrap_or_else(|e| e.into_inner());
-        let lib = g.as_mut().ok_or("No library is open")?;
+        let lib = g.as_mut().ok_or("No catalog is open")?;
         f(lib).map_err(anyerr)
     }
 }
@@ -68,9 +75,166 @@ fn open_at(app: &AppHandle, state: &AppState, path: &Path) -> Res<LibInfo> {
         .allow_directory(&root, true)
         .map_err(err)?;
     *state.lib.lock().unwrap_or_else(|e| e.into_inner()) = Some(lib);
-    state.config.lock().unwrap_or_else(|e| e.into_inner()).library_path = Some(root.to_string_lossy().to_string());
+    {
+        let mut cfg = state.config.lock().unwrap_or_else(|e| e.into_inner());
+        let path = root.to_string_lossy().to_string();
+        cfg.recent_libraries.retain(|p| p != &path);
+        cfg.recent_libraries.insert(0, path.clone());
+        cfg.recent_libraries.truncate(MAX_RECENT);
+        cfg.library_path = Some(path);
+    }
     state.save_config();
     Ok(info)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecentLib {
+    path: String,
+    name: String,
+    exists: bool,
+}
+
+#[tauri::command]
+fn recent_libraries(state: State<AppState>) -> Vec<RecentLib> {
+    let cfg = state.config.lock().unwrap_or_else(|e| e.into_inner());
+    cfg.recent_libraries
+        .iter()
+        .map(|p| {
+            let path = Path::new(p);
+            RecentLib {
+                path: p.clone(),
+                name: path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+                exists: path.join("library.json").exists(),
+            }
+        })
+        .collect()
+}
+
+/// Forget one recent catalog, or all of them when `path` is None.
+#[tauri::command]
+fn forget_recent(state: State<AppState>, path: Option<String>) {
+    {
+        let mut cfg = state.config.lock().unwrap_or_else(|e| e.into_inner());
+        match path {
+            Some(p) => cfg.recent_libraries.retain(|x| x != &p),
+            None => {
+                let current = cfg.library_path.clone();
+                cfg.recent_libraries.retain(|x| Some(x) == current.as_ref());
+            }
+        }
+    }
+    state.save_config();
+}
+
+#[tauri::command]
+fn close_library(state: State<AppState>) {
+    *state.lib.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    state.config.lock().unwrap_or_else(|e| e.into_inner()).library_path = None;
+    state.save_config();
+}
+
+fn current_root(state: &AppState) -> Res<PathBuf> {
+    state.with_lib(|l| Ok(PathBuf::from(l.info().path)))
+}
+
+#[tauri::command]
+fn reveal_library(app: AppHandle, state: State<AppState>) -> Res<()> {
+    let root = current_root(&state)?;
+    app.opener().reveal_item_in_dir(root).map_err(err)
+}
+
+/// Renames the catalog's folder (keeping the .library ending) and opens it again.
+#[tauri::command]
+fn rename_library(app: AppHandle, state: State<AppState>, name: String) -> Res<LibInfo> {
+    let root = current_root(&state)?;
+    let clean: String = name
+        .chars()
+        .filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
+        .collect();
+    let clean = clean.trim();
+    if clean.is_empty() {
+        return Err("Please choose a name for the catalog".into());
+    }
+    let parent = root.parent().ok_or("The catalog has no parent folder")?;
+    let target = parent.join(format!("{clean}.library"));
+    if target == root {
+        return state.with_lib(|l| Ok(l.info()));
+    }
+    if target.exists() {
+        return Err(format!("A folder named {} already exists there", target.display()));
+    }
+    // Release the index and logs before moving the folder.
+    *state.lib.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    if let Err(e) = std::fs::rename(&root, &target) {
+        let _ = open_at(&app, &state, &root);
+        return Err(format!("Could not rename the folder: {e}"));
+    }
+    let old = root.to_string_lossy().to_string();
+    state.config.lock().unwrap_or_else(|e| e.into_inner()).recent_libraries.retain(|p| p != &old);
+    open_at(&app, &state, &target)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceInfo {
+    id: String,
+    /// Last change this computer wrote, ms since epoch.
+    last_change: Option<i64>,
+    this: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogStats {
+    created_at: Option<i64>,
+    provider: storage::Provider,
+    devices: Vec<DeviceInfo>,
+}
+
+fn mtime_ms(m: &std::fs::Metadata) -> Option<i64> {
+    m.modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_millis() as i64)
+}
+
+#[tauri::command]
+fn catalog_stats(state: State<AppState>) -> Res<CatalogStats> {
+    let root = current_root(&state)?;
+    let me = state.config.lock().unwrap_or_else(|e| e.into_inner()).device_id.clone();
+    let created_at = std::fs::read(root.join("library.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v["createdAt"].as_i64());
+    let mut devices = Vec::new();
+    if let Ok(dirs) = std::fs::read_dir(root.join("meta")) {
+        for d in dirs.flatten() {
+            if !d.path().is_dir() {
+                continue;
+            }
+            let id = d.file_name().to_string_lossy().to_string();
+            let last_change = std::fs::read_dir(d.path())
+                .ok()
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|f| f.metadata().ok().and_then(|m| mtime_ms(&m)))
+                .max();
+            devices.push(DeviceInfo { this: id == me, id, last_change });
+        }
+    }
+    devices.sort_by(|a, b| b.this.cmp(&a.this).then(b.last_change.cmp(&a.last_change)));
+    Ok(CatalogStats { created_at, provider: storage::provider(&root), devices })
+}
+
+#[tauri::command]
+async fn check_offline(state: State<'_, AppState>) -> Res<storage::Offline> {
+    let root = current_root(&state)?;
+    tauri::async_runtime::spawn_blocking(move || storage::check_offline(&root, 20_000))
+        .await
+        .map_err(err)
 }
 
 // ----- commands --------------------------------------------------------------
@@ -409,9 +573,46 @@ fn copy_png(png_b64: String) -> Res<()> {
 
 /// Writes the small picture shown under the cursor while dragging items out of the app.
 /// The plugin wants a file path; a fresh name each time, so macOS never reuses an old picture.
+/// Marks a PNG as drawn at `scale`× (a pHYs chunk of 72 × scale dpi), so macOS shows it at its
+/// size in points instead of one point per pixel (twice too big on a Retina screen).
+fn png_with_scale(png: Vec<u8>, scale: u32) -> Vec<u8> {
+    // Signature (8) + IHDR chunk (4 length + 4 type + 13 data + 4 crc).
+    const AFTER_IHDR: usize = 33;
+    if png.len() < AFTER_IHDR || &png[12..16] != b"IHDR" {
+        return png;
+    }
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut c = 0xFFFF_FFFFu32;
+        for &b in bytes {
+            c ^= b as u32;
+            for _ in 0..8 {
+                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            }
+        }
+        !c
+    }
+    // Pixels per metre: 72 dpi ≈ 2835.
+    let ppm = (2835 * scale).to_be_bytes();
+    let mut body = Vec::with_capacity(13);
+    body.extend_from_slice(b"pHYs");
+    body.extend_from_slice(&ppm);
+    body.extend_from_slice(&ppm);
+    body.push(1); // unit: metre
+    let mut out = Vec::with_capacity(png.len() + 21);
+    out.extend_from_slice(&png[..AFTER_IHDR]);
+    out.extend_from_slice(&9u32.to_be_bytes());
+    out.extend_from_slice(&body);
+    out.extend_from_slice(&crc32(&body).to_be_bytes());
+    out.extend_from_slice(&png[AFTER_IHDR..]);
+    out
+}
+
 #[tauri::command]
-fn save_drag_icon(state: State<AppState>, png_b64: String) -> Res<String> {
-    let png = base64::engine::general_purpose::STANDARD.decode(png_b64).map_err(err)?;
+fn save_drag_icon(state: State<AppState>, png_b64: String, scale: Option<u32>) -> Res<String> {
+    let mut png = base64::engine::general_purpose::STANDARD.decode(png_b64).map_err(err)?;
+    if let Some(s) = scale.filter(|s| *s > 1) {
+        png = png_with_scale(png, s);
+    }
     let dir = state.uploads_dir.with_file_name("drag-icons");
     if let Ok(old) = std::fs::read_dir(&dir) {
         for f in old.flatten() {
@@ -468,41 +669,11 @@ fn purge_items(state: State<AppState>, ids: Vec<String>) -> Res<()> {
 /// Pairs the user marked as not duplicates are never grouped.
 #[tauri::command]
 async fn find_similar(app: AppHandle) -> Res<Vec<Vec<String>>> {
-    let (hashes, not_dup) = app.state::<AppState>().with_lib(|l| Ok((l.phashes()?, l.not_dup_pairs()?)))?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let marked = |a: &str, b: &str| {
-            let key = if a < b { format!("{a}|{b}") } else { format!("{b}|{a}") };
-            not_dup.contains(&key)
-        };
-        let n = hashes.len();
-        let mut taken = vec![false; n];
-        let mut groups = Vec::new();
-        for i in 0..n {
-            if taken[i] {
-                continue;
-            }
-            let mut group = vec![i];
-            for j in (i + 1)..n {
-                if taken[j] || (hashes[i].1 ^ hashes[j].1).count_ones() > 5 {
-                    continue;
-                }
-                // Not marked against anyone already in the group.
-                if group.iter().any(|&g| marked(&hashes[g].0, &hashes[j].0)) {
-                    continue;
-                }
-                group.push(j);
-            }
-            if group.len() > 1 {
-                for &g in &group {
-                    taken[g] = true;
-                }
-                groups.push(group.into_iter().map(|g| hashes[g].0.clone()).collect::<Vec<String>>());
-            }
-        }
-        groups
-    })
-    .await
-    .map_err(err)
+    let (items, not_dup) = app.state::<AppState>().with_lib(|l| Ok((l.dup_candidates()?, l.not_dup_pairs()?)))?;
+    let not_dup: std::collections::HashSet<String> = not_dup.into_iter().collect();
+    tauri::async_runtime::spawn_blocking(move || dups::find(items, &not_dup))
+        .await
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -612,6 +783,13 @@ pub fn run() {
             get_state,
             create_library,
             open_library,
+            recent_libraries,
+            forget_recent,
+            close_library,
+            reveal_library,
+            rename_library,
+            catalog_stats,
+            check_offline,
             get_items,
             get_folders,
             get_tags,

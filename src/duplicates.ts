@@ -1,6 +1,7 @@
 // Possible Duplicates: keep one item of a group, or say the group is not duplicates.
 
 import { api, errorText, type Change, type Item } from "./api";
+import { record, undoGroup } from "./history";
 import { dims } from "./filter";
 import { useStore } from "./store";
 
@@ -29,9 +30,13 @@ function dropGroup(group: string[]) {
 /**
  * Keep `keepId` and move the rest of the group to Trash. The kept item takes over what the
  * others had: their tags and folders, the highest rating, their notes, and the source link,
- * flag and color label if it has none.
+ * favorite mark and color label if it has none.
  */
 export async function keepOne(group: Item[], keepId: string) {
+  return undoGroup("keep one of the duplicates", () => keepOneNow(group, keepId));
+}
+
+async function keepOneNow(group: Item[], keepId: string) {
   const st = useStore.getState();
   const keep = group.find((i) => i.id === keepId);
   if (!keep) return;
@@ -53,7 +58,8 @@ export async function keepOne(group: Item[], keepId: string) {
   if (url) await st.change(ids, "sourceUrl", url);
   const label = pick(keep.label, (o) => o.label);
   if (label) await st.change(ids, "label", label);
-  const flag = keep.flag === 0 ? (others.find((o) => o.flag !== 0)?.flag ?? 0) : 0;
+  // Keep the favorite mark if any copy had it.
+  const flag = keep.flag !== 1 && others.some((o) => o.flag === 1) ? 1 : 0;
   if (flag) await st.change(ids, "flag", flag);
 
   await st.change(
@@ -73,6 +79,11 @@ export async function notDuplicates(group: Item[]) {
     for (let j = i + 1; j < ids.length; j++) changes.push({ x: "pair", e: `${ids[i]}|${ids[j]}`, f: "notDup", v: true });
   try {
     await api.applyChanges(changes);
+    record(
+      "not duplicates",
+      changes.map((c) => ({ ...c, v: false })),
+      changes,
+    );
     dropGroup(ids);
     useStore.getState().toast("Marked as not duplicates. They won't be suggested again.", "ok");
   } catch (e) {

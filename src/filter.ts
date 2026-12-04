@@ -34,6 +34,7 @@ export type Source =
   | { kind: "uncategorized" }
   | { kind: "untagged" }
   | { kind: "recent" }
+  | { kind: "favorites" }
   | { kind: "similar" }
   | { kind: "trash" }
   | { kind: "folder"; id: string }
@@ -43,7 +44,8 @@ export interface Filters {
   text: string;
   ratingOp: ">=" | "=" | "<=";
   rating: number | null;
-  flags: ("pick" | "none" | "reject")[];
+  /** Only items marked as favorite. */
+  favorites: boolean;
   labels: string[];
   kinds: ("image" | "video" | "gif")[];
   orientations: Orientation[];
@@ -63,7 +65,7 @@ export const emptyFilters: Filters = {
   text: "",
   ratingOp: ">=",
   rating: null,
-  flags: [],
+  favorites: false,
   labels: [],
   kinds: [],
   orientations: [],
@@ -82,7 +84,7 @@ export function activeFilterCount(f: Filters) {
   let n = 0;
   if (f.text.trim()) n++;
   if (f.rating !== null) n++;
-  if (f.flags.length) n++;
+  if (f.favorites) n++;
   if (f.labels.length) n++;
   if (f.kinds.length) n++;
   if (f.orientations.length) n++;
@@ -191,6 +193,8 @@ export function inSource(it: Item, src: Source, similar: Set<string> | null, now
       return it.tags.length === 0;
     case "recent":
       return now - it.importedAt < 7 * 24 * 3600 * 1000;
+    case "favorites":
+      return it.flag === 1;
     case "similar":
       return similar?.has(it.id) ?? false;
     case "folder":
@@ -211,10 +215,7 @@ export function matches(it: Item, f: Filters): boolean {
     if (f.ratingOp === "=" && it.rating !== f.rating) return false;
     if (f.ratingOp === "<=" && it.rating > f.rating) return false;
   }
-  if (f.flags.length) {
-    const fl = it.flag === 1 ? "pick" : it.flag === -1 ? "reject" : "none";
-    if (!f.flags.includes(fl)) return false;
-  }
+  if (f.favorites && it.flag !== 1) return false;
   if (f.labels.length && !f.labels.includes(it.label ?? "none")) return false;
   if (f.kinds.length && !f.kinds.includes(it.kind)) return false;
   if (f.orientations.length) {

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Flag, ImageOff, Play, X } from "../icons";
+import { Heart, ImageOff, Play } from "../icons";
 import { originalUrl, thumbUrl, type Item, type LibInfo } from "../api";
 import { dims, formatDuration } from "../filter";
 import { useStore, type Playback } from "../store";
@@ -8,11 +8,14 @@ import { itemMenu } from "./menus";
 import { StarIcon, labelColor } from "./common";
 import { ZOOM_STEPS } from "./Toolbar";
 import { isZoomWheel } from "../platform";
+import { thumbSrc, warm } from "../thumbCache";
 
 const PAD = 18;
 
-/** Scroll position of the mosaic, kept while the single view is open. */
-const saved = { key: "", top: 0 };
+/** Where each source (folder, tag, All Items…) was scrolled to, so going back lands there. */
+const savedScroll = new Map<string, number>();
+/** How far around the screen thumbnails are fetched ahead, px. */
+const WARM_AHEAD = 3000;
 
 interface Pos {
   x: number;
@@ -21,7 +24,7 @@ interface Pos {
   h: number;
 }
 
-export function Mosaic({ items }: { items: Item[] }) {
+export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [view, setView] = useState({ top: 0, h: 800 });
@@ -36,7 +39,7 @@ export function Mosaic({ items }: { items: Item[] }) {
   const selected = useMemo(() => new Set(selection), [selection]);
   const source = useStore((s) => s.source);
   const scrollKey = JSON.stringify(source);
-  const restored = useRef(false);
+  const restoredKey = useRef<string | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -116,17 +119,38 @@ export function Mosaic({ items }: { items: Item[] }) {
     else if (top + p.h > el.scrollTop + el.clientHeight) el.scrollTo({ top: top + p.h - el.clientHeight + 12 });
   };
 
-  // Coming back from the single view: return to exactly where the mosaic was.
+  // Arriving at a source (or the mosaic opening): go back to where that source was scrolled.
   useLayoutEffect(() => {
     const el = ref.current;
-    if (restored.current || !el || !layout.pos.length) return;
-    restored.current = true;
-    if (saved.key === scrollKey) {
-      el.scrollTop = saved.top;
-      setView({ top: el.scrollTop, h: el.clientHeight });
-    }
+    if (restoredKey.current === scrollKey || !el || !layout.pos.length) return;
+    restoredKey.current = scrollKey;
+    el.scrollTop = savedScroll.get(scrollKey) ?? 0;
+    setView({ top: el.scrollTop, h: el.clientHeight });
     revealFocus();
-  }, [layout]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [layout, scrollKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Fetch thumbnails ahead: around the screen first, then everything listed, nearest first.
+  const warmedAt = useRef<{ top: number; layout: unknown } | null>(null);
+  useEffect(() => {
+    const w = warmedAt.current;
+    if (w && w.layout === layout && Math.abs(w.top - view.top) < 600) return;
+    warmedAt.current = { top: view.top, layout };
+    const mid = view.top + view.h / 2;
+    const order = layout.pos
+      .map((p, i) => ({ i, d: Math.abs(p.y + p.h / 2 - mid) }))
+      .sort((a, b) => a.d - b.d);
+    const soon: string[] = [];
+    const rest: string[] = [];
+    for (const { i, d } of order) {
+      const it = items[i];
+      const near = d < view.h / 2 + WARM_AHEAD;
+      const t = thumbUrl(lib, it, it.media?.phash ?? 0);
+      if (t) (near ? soon : rest).push(t);
+      // Animated GIFs play from the original file: keep the ones nearby in memory too.
+      if (it.kind === "gif" && near) soon.push(originalUrl(lib, it));
+    }
+    warm(soon, rest);
+  }, [layout, view.top, view.h, items, lib]);
 
   // Keep the focused item in view when moving with the keyboard.
   useEffect(revealFocus, [focusId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -135,10 +159,7 @@ export function Mosaic({ items }: { items: Item[] }) {
     const el = ref.current;
     if (!el) return;
     setView({ top: el.scrollTop, h: el.clientHeight });
-    if (restored.current) {
-      saved.key = scrollKey;
-      saved.top = el.scrollTop;
-    }
+    if (restoredKey.current === scrollKey) savedScroll.set(scrollKey, el.scrollTop);
   };
 
   const overscan = 900;
@@ -179,8 +200,9 @@ export function Mosaic({ items }: { items: Item[] }) {
 
   return (
     <div
-      className="mosaic"
+      className={`mosaic ${hidden ? "under" : ""}`}
       ref={ref}
+      aria-hidden={hidden || undefined}
       style={{ "--tile-radius": `${radius}px` } as React.CSSProperties}
       onScroll={onScroll}
       onMouseDown={(e) => {
@@ -196,7 +218,7 @@ export function Mosaic({ items }: { items: Item[] }) {
           const onScreen = p.y + p.h + PAD >= view.top - 80 && p.y + PAD <= view.top + view.h + 80;
           return (
             <Tile
-              onScreen={onScreen}
+              onScreen={onScreen && !hidden}
               key={it.id}
               item={it}
               pos={layout.pos[i]}
@@ -240,11 +262,11 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
 
   let content: React.ReactNode;
   if (animated && item.kind === "video") {
-    content = <TileVideo src={originalUrl(lib, item)} poster={thumb ?? undefined} />;
+    content = <TileVideo src={originalUrl(lib, item)} poster={thumb ? thumbSrc(thumb) : undefined} />;
   } else if (animated && item.kind === "gif") {
-    content = <img src={originalUrl(lib, item)} draggable={false} alt="" />;
+    content = <img src={thumbSrc(originalUrl(lib, item))} draggable={false} alt="" />;
   } else if (thumb && !failed) {
-    content = <img src={thumb} loading="lazy" decoding="async" draggable={false} alt="" onError={() => setFailed(true)} />;
+    content = <img src={thumbSrc(thumb)} decoding="async" draggable={false} alt="" onError={() => setFailed(true)} />;
   } else {
     content = (
       <div className="tile-placeholder">
@@ -256,7 +278,7 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
 
   return (
     <div
-      className={`tile ${selected ? "selected" : ""} ${focused ? "focused" : ""} ${item.flag === -1 ? "rejected" : ""}`}
+      className={`tile ${selected ? "selected" : ""} ${focused ? "focused" : ""}`}
       style={{ transform: `translate(${pos.x + PAD}px, ${pos.y + PAD}px)`, width: pos.w, height: pos.h }}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => {
@@ -297,13 +319,8 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
       </div>
       <div className="tile-marks">
         {item.flag === 1 && (
-          <span className="mark pick" title="Pick">
-            <Flag size={12} fill="currentColor" />
-          </span>
-        )}
-        {item.flag === -1 && (
-          <span className="mark reject" title="Rejected">
-            <X size={12} />
+          <span className="mark fav" title="Favorite">
+            <Heart size={12} fill="currentColor" />
           </span>
         )}
         {label && <span className="mark dot" style={{ background: label }} />}

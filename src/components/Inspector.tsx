@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, ExternalLink, Pencil, FolderOpen, FolderPlus, RotateCcw, Trash2, Upload, X } from "../icons";
-import { thumbUrl, type Folder, type Item } from "../api";
+import { api, thumbUrl, type CatalogStats, type Folder, type Item, type Provider } from "../api";
 import { useStore } from "../store";
 import { aspectLabel, dims, formatBytes, formatDuration, hostOf } from "../filter";
 import { copyImage, copyFiles, exportZip, openSource, restore, reveal, trash } from "../actions";
 import { FOLDER_COLORS, folderColor } from "../folderColor";
-import { FlagPicker, LabelPicker, Popover, Select, Stars } from "./common";
+import { FavoriteToggle, LabelPicker, Popover, Select, StarIcon, Stars } from "./common";
 
 export function Inspector() {
   const selection = useStore((s) => s.selection);
@@ -39,49 +39,229 @@ function Section({ title, children, action }: { title: string; children: React.R
   );
 }
 
+const PROVIDER_NAME: Record<Provider, string> = {
+  drive: "Google Drive",
+  icloud: "iCloud Drive",
+  dropbox: "Dropbox",
+  onedrive: "OneDrive",
+  local: "This computer",
+};
+
+function relTime(ms: number | null | undefined) {
+  if (!ms) return "never";
+  const d = Date.now() - ms;
+  const min = Math.round(d / 60000);
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `${h} h ago`;
+  const days = Math.round(h / 24);
+  if (days < 30) return `${days} day${days > 1 ? "s" : ""} ago`;
+  return new Date(ms).toLocaleDateString();
+}
+
+/** What the right panel shows when nothing is selected: an overview of the open catalog. */
 function LibrarySummary() {
   const items = useStore((s) => s.items);
+  const folders = useStore((s) => s.folders);
   const lib = useStore((s) => s.lib)!;
-  const stats = useMemo(() => {
-    let n = 0,
-      size = 0,
-      img = 0,
-      vid = 0,
-      gif = 0;
+  const offline = useStore((s) => s.offline);
+  const [meta, setMeta] = useState<CatalogStats | null>(null);
+  useEffect(() => {
+    api.catalogStats().then(setMeta).catch(() => setMeta(null));
+  }, [lib.path, items.length]);
+
+  const st = useMemo(() => {
+    const now = Date.now();
+    const out = {
+      n: 0,
+      size: 0,
+      kinds: { image: { n: 0, size: 0 }, gif: { n: 0, size: 0 }, video: { n: 0, size: 0 } },
+      fav: 0,
+      rated: 0,
+      stars: [0, 0, 0, 0, 0, 0],
+      uncategorized: 0,
+      untagged: 0,
+      week: 0,
+      month: 0,
+      trash: 0,
+      trashSize: 0,
+      tags: new Set<string>(),
+      lastAdded: 0,
+    };
     for (const it of items) {
-      if (it.deletedAt !== null) continue;
-      n++;
-      size += it.size;
-      if (it.kind === "video") vid++;
-      else if (it.kind === "gif") gif++;
-      else img++;
+      if (it.deletedAt !== null) {
+        out.trash++;
+        out.trashSize += it.size;
+        continue;
+      }
+      out.n++;
+      out.size += it.size;
+      const k = out.kinds[it.kind as "image" | "gif" | "video"] ?? out.kinds.image;
+      k.n++;
+      k.size += it.size;
+      if (it.flag === 1) out.fav++;
+      out.stars[Math.max(0, Math.min(5, it.rating))]++;
+      if (it.rating > 0) out.rated++;
+      if (!it.folders.length) out.uncategorized++;
+      if (!it.tags.length) out.untagged++;
+      for (const t of it.tags) out.tags.add(t);
+      const age = now - it.importedAt;
+      if (age < 7 * 86400000) out.week++;
+      if (age < 30 * 86400000) out.month++;
+      out.lastAdded = Math.max(out.lastAdded, it.importedAt);
     }
-    return { n, size, img, vid, gif };
+    return out;
   }, [items]);
+
+  const kinds = [
+    { key: "image", label: "Images", cls: "k-image", ...st.kinds.image },
+    { key: "gif", label: "GIFs", cls: "k-gif", ...st.kinds.gif },
+    { key: "video", label: "Videos", cls: "k-video", ...st.kinds.video },
+  ];
+  const maxStars = Math.max(1, ...st.stars.slice(1));
+  const provider = meta?.provider ?? offline?.provider ?? "local";
+  const go = (source: Parameters<ReturnType<typeof useStore.getState>["setSource"]>[0]) => useStore.getState().setSource(source);
+
   return (
-    <>
-      <Section title="Library">
-        <div className="lib-card">
-          <div className="lib-card-name">{lib.name}</div>
-          <div className="muted small break">{lib.path}</div>
+    <div className="cat">
+      <div className="cat-hero">
+        <div className="cat-name" title={lib.name}>
+          {lib.name}
         </div>
-        <dl className="info">
-          <dt>Items</dt>
-          <dd>{stats.n.toLocaleString()}</dd>
-          <dt>Images</dt>
-          <dd>{stats.img.toLocaleString()}</dd>
-          <dt>GIFs</dt>
-          <dd>{stats.gif.toLocaleString()}</dd>
-          <dt>Videos</dt>
-          <dd>{stats.vid.toLocaleString()}</dd>
-          <dt>Size</dt>
-          <dd>{formatBytes(stats.size)}</dd>
-        </dl>
+        <button className="cat-where" title={`${lib.path}\nClick to show it`} onClick={() => api.revealLibrary().catch(() => {})}>
+          <span className={`cat-provider p-${provider}`}>{PROVIDER_NAME[provider]}</span>
+          <span className="cat-path">{lib.path}</span>
+        </button>
+        {provider !== "local" && offline && offline.checked > 0 && (
+          <div className={`cat-offline ${offline.cloudOnly ? "warn" : "ok"}`}>
+            {offline.cloudOnly
+              ? `${offline.cloudOnly.toLocaleString()} of ${offline.checked.toLocaleString()} files are only in the cloud`
+              : "All files are on this computer"}
+          </div>
+        )}
+      </div>
+
+      <div className="cat-tiles">
+        <div className="cat-tile">
+          <b>{st.n.toLocaleString()}</b>
+          <span>Items</span>
+        </div>
+        <div className="cat-tile">
+          <b>{formatBytes(st.size)}</b>
+          <span>On disk</span>
+        </div>
+        <div className="cat-tile">
+          <b>{folders.length.toLocaleString()}</b>
+          <span>Folders</span>
+        </div>
+        <div className="cat-tile">
+          <b>{st.tags.size.toLocaleString()}</b>
+          <span>Tags</span>
+        </div>
+      </div>
+
+      <Section title="Content">
+        <div className="cat-bar">
+          {kinds.map((k) =>
+            k.n ? <i key={k.key} className={k.cls} style={{ flexGrow: k.n }} title={`${k.label}: ${k.n.toLocaleString()}`} /> : null,
+          )}
+          {!st.n && <i className="empty" style={{ flexGrow: 1 }} />}
+        </div>
+        <div className="cat-legend">
+          {kinds.map((k) => (
+            <div key={k.key} className="cat-legend-row">
+              <i className={k.cls} />
+              <span className="lbl">{k.label}</span>
+              <span className="num">{k.n.toLocaleString()}</span>
+              <span className="sub">{formatBytes(k.size)}</span>
+            </div>
+          ))}
+        </div>
       </Section>
+
+      <Section title="Organization">
+        <div className="cat-rows">
+          <button className="cat-row" onClick={() => go({ kind: "favorites" })}>
+            <span>Favorites</span>
+            <b>{st.fav.toLocaleString()}</b>
+          </button>
+          <button className="cat-row" onClick={() => go({ kind: "uncategorized" })}>
+            <span>Not in a folder</span>
+            <b>{st.uncategorized.toLocaleString()}</b>
+          </button>
+          <button className="cat-row" onClick={() => go({ kind: "untagged" })}>
+            <span>Without tags</span>
+            <b>{st.untagged.toLocaleString()}</b>
+          </button>
+          <button className="cat-row" onClick={() => go({ kind: "trash" })}>
+            <span>In Trash</span>
+            <b>
+              {st.trash.toLocaleString()}
+              {st.trash > 0 && <em>{formatBytes(st.trashSize)}</em>}
+            </b>
+          </button>
+        </div>
+      </Section>
+
+      <Section title={`Ratings · ${st.rated.toLocaleString()} rated`}>
+        <div className="cat-stars">
+          {[5, 4, 3, 2, 1].map((r) => (
+            <div key={r} className="cat-star-row">
+              <span className="cat-star-lbl">
+                {r}
+                <StarIcon filled size={10} />
+              </span>
+              <span className="cat-star-track">
+                <i style={{ width: `${(st.stars[r] / maxStars) * 100}%` }} />
+              </span>
+              <span className="cat-star-num">{st.stars[r].toLocaleString()}</span>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Activity">
+        <div className="cat-rows">
+          <button className="cat-row" onClick={() => go({ kind: "recent" })}>
+            <span>Added this week</span>
+            <b>{st.week.toLocaleString()}</b>
+          </button>
+          <div className="cat-row">
+            <span>Added this month</span>
+            <b>{st.month.toLocaleString()}</b>
+          </div>
+          <div className="cat-row">
+            <span>Last added</span>
+            <b>{st.lastAdded ? relTime(st.lastAdded) : "—"}</b>
+          </div>
+          {meta?.createdAt && (
+            <div className="cat-row">
+              <span>Created</span>
+              <b>{new Date(meta.createdAt).toLocaleDateString()}</b>
+            </div>
+          )}
+        </div>
+      </Section>
+
+      {meta && meta.devices.length > 0 && (
+        <Section title={meta.devices.length > 1 ? `Synced on ${meta.devices.length} computers` : "Computers"}>
+          <div className="cat-devices">
+            {meta.devices.map((d) => (
+              <div key={d.id} className={`cat-device ${d.this ? "this" : ""}`}>
+                <span className="dot" />
+                <span className="lbl">{d.this ? "This computer" : `Computer ${d.id.slice(0, 6)}`}</span>
+                <span className="sub">{d.lastChange ? `changed ${relTime(d.lastChange)}` : "no changes yet"}</span>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
+
       <div className="insp-hint">
         Select an item to see its details. Paste anything with <b>{navigator.userAgent.includes("Mac") ? "⌘V" : "Ctrl+V"}</b> or drop files here.
       </div>
-    </>
+    </div>
   );
 }
 
@@ -148,7 +328,7 @@ function TagEditor({ items }: { items: Item[] }) {
     <div className="tag-editor">
       <div className="tag-list">
         {common.map((t) => (
-          <span key={t} className="tag-chip on">
+          <span key={t} className="tag-chip item-tag">
             <span onClick={() => useStore.getState().setSource({ kind: "tag", tag: t })}>{t}</span>
             <button onClick={() => change(ids, `tag:${t}`, false)}>
               <X size={11} />
@@ -254,7 +434,7 @@ function Marks({ items }: { items: Item[] }) {
     <Section title="Marks">
       <div className="marks">
         <Stars value={(same("rating") as number) ?? 0} onChange={(v) => change(ids, "rating", v)} size={19} />
-        <FlagPicker value={(same("flag") as number) ?? 0} onChange={(v) => change(ids, "flag", v)} />
+        <FavoriteToggle value={items.every((i) => i.flag === 1)} onChange={(v) => change(ids, "flag", v ? 1 : 0)} />
         <LabelPicker value={one ? one.label : (same("label") as string | null)} onChange={(v) => change(ids, "label", v)} />
       </div>
     </Section>
@@ -314,7 +494,11 @@ function Single({ item }: { item: Item }) {
                 key={hex}
                 style={{ background: hex, flexGrow: Math.max(share, 0.04) }}
                 title={`${hex} · ${(share * 100).toFixed(0)}% — click to find similar colors`}
-                onClick={() => setFilters({ colorHex: hex })}
+                onClick={() => {
+                  setFilters({ colorHex: hex });
+                  // The results are in the mosaic: leave the single view to show them.
+                  useStore.getState().setView("mosaic");
+                }}
               />
             ))}
           </div>
@@ -749,8 +933,8 @@ function FolderCover({ src, pos, onChange }: { src: string | null; pos: string |
               onChange={(e) => setDraft({ ...frame, z: round1(Number(e.target.value)) })}
               title="Zoom"
             />
-            <button className="ghost-btn small" onClick={() => setDraft({ x: 50, y: 50, z: 1 })} title="Centered, no zoom">
-              Reset
+            <button className="ghost-btn small icon-only" onClick={() => setDraft({ x: 50, y: 50, z: 1 })} title="Reset: centered, no zoom">
+              <RotateCcw size={12} />
             </button>
             <span className="grow" />
             <button className="ghost-btn small" onClick={() => setDraft(null)} disabled={busy}>

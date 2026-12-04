@@ -195,7 +195,7 @@ fn import_one(app: &AppHandle, inc: Incoming, folder: Option<&str>, report: &mut
 
     let root = {
         let guard = state.lib.lock().unwrap_or_else(|e| e.into_inner());
-        let lib = guard.as_ref().ok_or_else(|| anyhow!("No library is open"))?;
+        let lib = guard.as_ref().ok_or_else(|| anyhow!("No catalog is open"))?;
         if let Some((existing_id, in_trash)) = lib.find_by_hash(&hash)? {
             report.duplicates.push(Dup { name: name.clone(), existing_id, in_trash });
         }
@@ -250,7 +250,7 @@ fn import_one(app: &AppHandle, inc: Incoming, folder: Option<&str>, report: &mut
         .or(mtime.map(|t| (t, "file".to_string())));
 
     let mut guard = state.lib.lock().unwrap_or_else(|e| e.into_inner());
-    let lib = guard.as_mut().ok_or_else(|| anyhow!("No library is open"))?;
+    let lib = guard.as_mut().ok_or_else(|| anyhow!("No catalog is open"))?;
     let mut ops = vec![lib.op(
         "add",
         "item",

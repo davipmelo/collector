@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Flag, X } from "../icons";
+import { ChevronDown, Heart } from "../icons";
 import { LABELS } from "../filter";
 
 const STAR = "M12 2.6l2.85 6.07 6.65.8-4.92 4.56 1.3 6.57L12 17.3l-5.88 3.3 1.3-6.57L2.5 9.47l6.65-.8z";
@@ -38,20 +38,17 @@ export function Stars({
   );
 }
 
-export function FlagPicker({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+/** The favorite heart; P marks, U unmarks. */
+export function FavoriteToggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
   return (
-    <div className="seg">
-      <button className={value === 1 ? "on pick" : ""} onClick={() => onChange(value === 1 ? 0 : 1)} title="Pick (P)">
-        <Flag size={14} /> Pick
-      </button>
-      <button
-        className={value === -1 ? "on reject" : ""}
-        onClick={() => onChange(value === -1 ? 0 : -1)}
-        title="Reject (X)"
-      >
-        <X size={14} /> Reject
-      </button>
-    </div>
+    <button
+      className={`fav-toggle ${value ? "on" : ""}`}
+      onClick={() => onChange(!value)}
+      title={value ? "Remove from favorites (U)" : "Add to favorites (P)"}
+    >
+      <Heart size={16} fill={value ? "currentColor" : undefined} />
+      {value ? "Favorite" : "Add to favorites"}
+    </button>
   );
 }
 

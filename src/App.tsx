@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ClipboardPaste, ImagePlus, SearchX } from "./icons";
-import { useStore } from "./store";
+import { LEFT_W, RIGHT_W, useStore } from "./store";
 import type { Folder, Item } from "./api";
 import { activeFilterCount, inSource, matches, sortItems, type Source } from "./filter";
 import { copySmart, importDialog, removeSmart, setVisibleOrder, useUi } from "./actions";
 import { installDrop } from "./drop";
+import { openCatalog } from "./catalog";
+import { redo, undo } from "./history";
 import { backgroundMenu } from "./components/menus";
 import { DuplicateCompare, DuplicateList } from "./components/Duplicates";
 import { startUpdateChecks } from "./updater";
@@ -15,7 +17,7 @@ import { Toolbar } from "./components/Toolbar";
 import { FilterBar } from "./components/FilterBar";
 import { Mosaic } from "./components/Mosaic";
 import { Viewer } from "./components/Viewer";
-import { ContextMenu, DropOverlay, Prompt, Settings, Toasts, UpdatePrompt, Welcome } from "./components/Overlays";
+import { ContextMenu, DropOverlay, OfflineNotice, Prompt, Settings, Toasts, UpdatePrompt, Welcome } from "./components/Overlays";
 import { useTheme } from "./theme";
 
 function sourceTitle(src: Source, folders: { id: string; name: string }[]) {
@@ -24,6 +26,8 @@ function sourceTitle(src: Source, folders: { id: string; name: string }[]) {
       return "All Items";
     case "recent":
       return "Recently Added";
+    case "favorites":
+      return "Favorites";
     case "uncategorized":
       return "Uncategorized";
     case "untagged":
@@ -123,6 +127,7 @@ export default function App() {
       <Prompt />
       <Toasts />
       <UpdatePrompt />
+      <OfflineNotice />
     </>
   );
 }
@@ -142,7 +147,15 @@ function Main() {
   // Keyboard shortcuts (Lightroom-style).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e.target) || useUi.getState().prompt || useStore.getState().settingsOpen) return;
+      // Esc in a text field leaves the field (after the field's own Esc handling).
+      if (e.key === "Escape" && isTyping(e.target)) {
+        const el = e.target as HTMLElement;
+        setTimeout(() => el.blur());
+        return;
+      }
+      if (isTyping(e.target) || useUi.getState().prompt || useUi.getState().menu || useStore.getState().settingsOpen) return;
+      // An open dropdown closes itself on Esc; nothing else should happen then.
+      if (e.key === "Escape" && document.querySelector(".popover")) return;
       const s = useStore.getState();
       const mod = e.ctrlKey || e.metaKey;
       const vis = visibleRef.current;
@@ -164,6 +177,27 @@ function Main() {
       if (mod && k === "a") {
         e.preventDefault();
         s.select(vis.map((i) => i.id), s.focusId ?? vis[0]?.id ?? null);
+        return;
+      }
+      if (mod && k === "z") {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (mod && k === "y") {
+        e.preventDefault();
+        redo();
+        return;
+      }
+      if (mod && k === "o") {
+        e.preventDefault();
+        openCatalog();
+        return;
+      }
+      if (mod && e.key === ",") {
+        e.preventDefault();
+        s.setSettings(true);
         return;
       }
       if (mod && k === "i") {
@@ -189,10 +223,13 @@ function Main() {
         s.setPrefs({ showLeft: hidden, showRight: hidden });
         return;
       }
+      // Esc steps back one layer at a time: single view → focus mode → selection → All Items.
+      // (Menus, dialogs, dropdowns, Settings and the cover editor close themselves first.)
       if (e.key === "Escape") {
-        if (s.focusMode) s.setFocusMode(false);
-        else if (s.view === "single") s.setView("mosaic");
-        else s.select([], null, null);
+        if (s.view === "single") s.setView("mosaic");
+        else if (s.focusMode) s.setFocusMode(false);
+        else if (s.selection.length) s.select([], null, null);
+        else if (s.source.kind !== "all") s.setSource({ kind: "all" });
         return;
       }
       // Space is for panning a zoomed image (held), not for switching views: that is G and E.
@@ -204,10 +241,12 @@ function Main() {
       if (k === "g") return s.setView("mosaic");
       if (k === "e") return s.setView("single");
 
-      if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "ArrowDown" || e.key === "ArrowUp") {
+      // In the single view A and D also go to the previous and next item.
+      const ad = s.view === "single" && !e.shiftKey && (k === "a" || k === "d");
+      if (ad || e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
         if (!vis.length) return;
-        const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
+        const d = e.key === "ArrowRight" || e.key === "ArrowDown" || k === "d" ? 1 : -1;
         const i = vis.findIndex((it) => it.id === s.focusId);
         const next = vis[i < 0 ? 0 : Math.min(vis.length - 1, Math.max(0, i + d))];
         if (e.shiftKey && s.anchor) {
@@ -226,8 +265,8 @@ function Main() {
         return;
       }
       if (/^[0-5]$/.test(e.key)) return s.change(sel, "rating", Number(e.key));
+      // The "flag" field holds the favorite mark: 1 = favorite, 0 = not.
       if (k === "p") return s.change(sel, "flag", 1);
-      if (k === "x") return s.change(sel, "flag", -1);
       if (k === "u") return s.change(sel, "flag", 0);
       const labelKeys: Record<string, string> = { "6": "red", "7": "yellow", "8": "green", "9": "blue" };
       if (labelKeys[e.key]) {
@@ -244,18 +283,51 @@ function Main() {
   const title = sourceTitle(source, folders);
   const showLeft = prefs.showLeft && !focusMode;
   const showRight = prefs.showRight && !focusMode;
-  const cols = `${showLeft ? "248px" : "0px"} 1fr ${showRight ? "300px" : "0px"}`;
+  // While a panel is being dragged its width lives here; it is saved when the drag ends.
+  const [drag, setDrag] = useState<{ left?: number; right?: number }>({});
+  const leftW = drag.left ?? prefs.leftWidth;
+  const rightW = drag.right ?? prefs.rightWidth;
+  const cols = `${showLeft ? `${leftW}px` : "0px"} minmax(0, 1fr) ${showRight ? `${rightW}px` : "0px"}`;
+  const peek = useEdgePeek({ left: !showLeft, right: !showRight, top: focusMode, leftW, rightW });
 
   const galleryBg = useStore((s) => s.prefs.galleryBg);
   const isMac = useStore((s) => s.app?.platform) === "macos";
   return (
-    <div className={`app ${focusMode ? "focus-mode" : ""} ${isMac ? "mac" : ""} ${showLeft ? "" : "no-left"}`} style={{ gridTemplateColumns: cols }}>
-      {showLeft ? <Sidebar /> : <div />}
+    <div
+      className={`app ${focusMode ? "focus-mode" : ""} ${isMac ? "mac" : ""} ${showLeft ? "" : "no-left"} ${drag.left || drag.right ? "resizing" : ""}`}
+      style={{ gridTemplateColumns: cols }}
+    >
+      {/* Panels stay mounted while hidden (Tab, F), so bringing them back is instant. */}
+      <div className={`panel-slot ${showLeft ? "" : "collapsed"}`} aria-hidden={!showLeft || undefined}>
+        <Sidebar />
+      </div>
+      {showLeft && (
+        <ResizeHandle side="left" width={leftW} limits={LEFT_W} onDrag={(w) => setDrag({ left: w })} onEnd={(w) => (useStore.getState().setPrefs({ leftWidth: w }), setDrag({}))} />
+      )}
+      {showRight && (
+        <ResizeHandle side="right" width={rightW} limits={RIGHT_W} onDrag={(w) => setDrag({ right: w })} onEnd={(w) => (useStore.getState().setPrefs({ rightWidth: w }), setDrag({}))} />
+      )}
+      {peek.left && (
+        <div className="peek peek-left" style={{ width: leftW }}>
+          <Sidebar />
+        </div>
+      )}
+      {peek.right && (
+        <div className="peek peek-right" style={{ width: rightW }}>
+          <Inspector />
+        </div>
+      )}
       <main className="center">
         {/* macOS draws its window buttons over the top-left corner: keep that strip free when nothing else does. */}
         {isMac && focusMode && <div className="mac-titlebar" data-tauri-drag-region />}
         {!focusMode && <Toolbar title={title} count={visible.length} />}
         {view === "mosaic" && !focusMode && <FilterBar />}
+        {focusMode && peek.top && (
+          <div className="peek peek-top">
+            <Toolbar title={title} count={visible.length} />
+            {view === "mosaic" && <FilterBar />}
+          </div>
+        )}
         <div
           className="stage"
           data-bg-tone={galleryBg ? (parseInt(galleryBg.slice(1, 3), 16) > 140 ? "light" : "dark") : undefined}
@@ -267,10 +339,12 @@ function Main() {
             backgroundMenu(e.clientX, e.clientY);
           }}
         >
+          {/* The mosaic stays mounted (hidden) under the single view, so going back to it is instant. */}
+          {source.kind !== "similar" && visible.length > 0 && <Mosaic items={visible} hidden={view === "single"} />}
           {view === "single" ? (
             source.kind === "similar" ? <DuplicateCompare items={visible} /> : <Viewer items={visible} />
           ) : visible.length ? (
-            source.kind === "similar" ? <DuplicateList items={visible} /> : <Mosaic items={visible} />
+            source.kind === "similar" ? <DuplicateList items={visible} /> : null
           ) : (
             <Empty
               kind={
@@ -287,10 +361,129 @@ function Main() {
         </div>
         <DropOverlay />
       </main>
-      {showRight ? <Inspector /> : <div />}
+      <div className={`panel-slot ${showRight ? "" : "collapsed"}`} aria-hidden={!showRight || undefined}>
+        <Inspector />
+      </div>
       <Settings />
     </div>
   );
+}
+
+/** The strip on a side panel's inner edge that resizes it. Double-click restores the default width. */
+function ResizeHandle({
+  side,
+  width,
+  limits,
+  onDrag,
+  onEnd,
+}: {
+  side: "left" | "right";
+  width: number;
+  limits: { min: number; max: number; def: number };
+  onDrag: (w: number) => void;
+  onEnd: (w: number) => void;
+}) {
+  return (
+    <div
+      className={`resize-handle ${side}`}
+      style={side === "left" ? { left: width - 3 } : { right: width - 3 }}
+      onDoubleClick={() => onEnd(limits.def)}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const el = e.currentTarget;
+        el.setPointerCapture(e.pointerId);
+        const x0 = e.clientX;
+        let w = width;
+        const move = (ev: PointerEvent) => {
+          const d = side === "left" ? ev.clientX - x0 : x0 - ev.clientX;
+          w = Math.round(Math.max(limits.min, Math.min(limits.max, width + d)));
+          onDrag(w);
+        };
+        const up = () => {
+          el.removeEventListener("pointermove", move);
+          el.removeEventListener("pointerup", up);
+          el.removeEventListener("pointercancel", up);
+          onEnd(w);
+        };
+        el.addEventListener("pointermove", move);
+        el.addEventListener("pointerup", up);
+        el.addEventListener("pointercancel", up);
+      }}
+    />
+  );
+}
+
+/** How close to a window edge (px) the pointer must come to bring out a hidden panel. */
+const EDGE = 6;
+/** How far past a shown panel (px) the pointer must move, toward the middle, to put it away. */
+const LEAVE_MARGIN = 48;
+
+/**
+ * Hidden panels (Tab, focus mode) come out when the pointer touches their window edge and go
+ * away when it moves back toward the middle. The top edge brings out the toolbar in focus mode.
+ */
+function useEdgePeek(o: { left: boolean; right: boolean; top: boolean; leftW: number; rightW: number }) {
+  const [peek, setPeek] = useState({ left: false, right: false, top: false });
+  const opts = useRef(o);
+  opts.current = o;
+  const isMac = navigator.userAgent.includes("Mac");
+
+  useEffect(() => {
+    let timer: number | undefined;
+    let pending: keyof typeof peek | null = null;
+    const show = (side: keyof typeof peek) => {
+      if (pending === side) return;
+      clearTimeout(timer);
+      pending = side;
+      // A short pause, so the pointer passing by an edge does not open anything.
+      timer = window.setTimeout(() => {
+        pending = null;
+        setPeek((p) => (p[side] ? p : { ...p, [side]: true }));
+      }, 90);
+    };
+    const cancel = () => {
+      clearTimeout(timer);
+      pending = null;
+    };
+    const onMove = (e: MouseEvent) => {
+      const c = opts.current;
+      const x = e.clientX,
+        y = e.clientY,
+        w = window.innerWidth;
+      // Something opened from a panel (a menu, a dialog) keeps it out.
+      const ui = useUi.getState();
+      if (ui.menu || ui.prompt) return;
+      const inPeek = (e.target as Element | null)?.closest?.(".peek, .context-menu, .popover");
+
+      setPeek((p) => {
+        const next = { ...p };
+        if (p.left && (!c.left || (x > c.leftW + LEAVE_MARGIN && !inPeek))) next.left = false;
+        if (p.right && (!c.right || (x < w - c.rightW - LEAVE_MARGIN && !inPeek))) next.right = false;
+        if (p.top) {
+          const bar = document.querySelector(".peek-top")?.getBoundingClientRect();
+          if (!c.top || (y > (bar?.bottom ?? 100) + LEAVE_MARGIN && !inPeek)) next.top = false;
+        }
+        return next.left === p.left && next.right === p.right && next.top === p.top ? p : next;
+      });
+
+      // The macOS window buttons sit in the top-left corner: that corner does not open the left panel.
+      if (c.left && x <= EDGE && !(isMac && y < 40)) show("left");
+      else if (c.right && x >= w - 1 - EDGE) show("right");
+      else if (c.top && y <= EDGE) show("top");
+      else cancel();
+    };
+    const onLeave = () => cancel();
+    window.addEventListener("mousemove", onMove);
+    document.documentElement.addEventListener("mouseleave", onLeave);
+    return () => {
+      cancel();
+      window.removeEventListener("mousemove", onMove);
+      document.documentElement.removeEventListener("mouseleave", onLeave);
+    };
+  }, [isMac]);
+
+  return { left: peek.left && o.left, right: peek.right && o.right, top: peek.top && o.top };
 }
 
 function Empty({ kind }: { kind: "library" | "filtered" | "trash" | "loading" }) {

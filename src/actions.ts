@@ -4,6 +4,7 @@ import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { api, errorText, originalPath, thumbPath, thumbUrl, type Item } from "./api";
 import { copyViaCanvas } from "./clientMedia";
 import { useStore } from "./store";
+import { undoGroup } from "./history";
 
 // ----- context menu & prompt ------------------------------------------------
 
@@ -14,16 +15,25 @@ export interface MenuEntry {
   disabled?: boolean;
   divider?: boolean;
   onClick?: () => void;
+  /** Tooltip. */
+  title?: string;
+  /** Indentation level (subfolders in a folder list). */
+  indent?: number;
+  /** Shows a check mark in front. */
+  check?: boolean;
+  /** Entries shown in a flyout when hovering the row. */
+  submenu?: MenuEntry[];
   /** Color swatches shown in a flyout when hovering the row. */
   swatches?: { color: string | null; label: string; on: boolean; onClick: () => void }[];
 }
 
 interface UiState {
   menu: { x: number; y: number; entries: MenuEntry[] } | null;
-  prompt: { title: string; value: string; confirm: string; onSubmit: (v: string) => void } | null;
+  prompt: { title: string; value: string; confirm: string; onSubmit: (v: string) => void; suggest?: () => string[] } | null;
   openMenu(x: number, y: number, entries: MenuEntry[]): void;
   closeMenu(): void;
-  askText(title: string, value: string, confirm: string, onSubmit: (v: string) => void): void;
+  /** `suggest`: names offered while typing (comma-separated entries, each matched on its own). */
+  askText(title: string, value: string, confirm: string, onSubmit: (v: string) => void, suggest?: () => string[]): void;
   closePrompt(): void;
 }
 
@@ -32,7 +42,7 @@ export const useUi = create<UiState>((set) => ({
   prompt: null,
   openMenu: (x, y, entries) => set({ menu: { x, y, entries } }),
   closeMenu: () => set({ menu: null }),
-  askText: (title, value, confirm, onSubmit) => set({ prompt: { title, value, confirm, onSubmit } }),
+  askText: (title, value, confirm, onSubmit, suggest) => set({ prompt: { title, value, confirm, onSubmit, suggest } }),
   closePrompt: () => set({ prompt: null }),
 }));
 
@@ -162,7 +172,7 @@ export async function restore(ids: string[]) {
 
 export async function deleteForever(ids: string[]) {
   const ok = await ask(
-    `Permanently delete ${ids.length} item${ids.length > 1 ? "s" : ""}? The original files will be removed from the library. This cannot be undone in Collector.`,
+    `Permanently delete ${ids.length} item${ids.length > 1 ? "s" : ""}? The original files will be removed from the catalog. This cannot be undone in Collector.`,
     { title: "Delete permanently", kind: "warning", okLabel: "Delete", cancelLabel: "Cancel" },
   );
   if (!ok) return;
@@ -180,7 +190,7 @@ export async function emptyTrash() {
   const n = useStore.getState().items.filter((i) => i.deletedAt !== null).length;
   if (!n) return;
   const ok = await ask(
-    `Permanently delete the ${n} item${n > 1 ? "s" : ""} in Trash? The original files will be removed from the library. This cannot be undone in Collector.`,
+    `Permanently delete the ${n} item${n > 1 ? "s" : ""} in Trash? The original files will be removed from the catalog. This cannot be undone in Collector.`,
     { title: "Empty Trash", kind: "warning", okLabel: "Empty Trash", cancelLabel: "Cancel" },
   );
   if (!ok) return;
@@ -218,9 +228,9 @@ export function draggedIds() {
   return dragIds;
 }
 
-const DRAG_ICON = 140;
+const DRAG_ICON = 96;
 
-/** A thumbnail at most 140 px on its longest side; with several items, a stack and a count badge. */
+/** A thumbnail at most 96 pt on its longest side; with several items, a stack (and on Windows a count badge). */
 async function smallDragIcon(item: Item, count: number): Promise<string | null> {
   const { lib } = useStore.getState();
   const url = lib && thumbUrl(lib, item, item.media?.phash ?? 0);
@@ -232,9 +242,13 @@ async function smallDragIcon(item: Item, count: number): Promise<string | null> 
   const k = DRAG_ICON / Math.max(img.naturalWidth, img.naturalHeight, 1);
   const w = Math.max(1, Math.round(img.naturalWidth * k));
   const h = Math.max(1, Math.round(img.naturalHeight * k));
-  const dpr = window.devicePixelRatio || 1;
-  const stack = count > 1 ? 8 : 0;
-  const badge = count > 1 ? 13 : 0;
+  const mac = navigator.userAgent.includes("Mac");
+  // On macOS the picture is drawn at screen density and marked so (see save_drag_icon); Windows
+  // shows it one pixel per pixel. macOS draws its own count badge for several files.
+  const dpr = mac ? Math.max(1, Math.round(window.devicePixelRatio || 1)) : 1;
+  const showBadge = count > 1 && !mac;
+  const stack = count > 1 ? 6 : 0;
+  const badge = showBadge ? 13 : 0;
   const cw = w + stack + badge,
     ch = h + stack + badge;
   const canvas = document.createElement("canvas");
@@ -266,7 +280,7 @@ async function smallDragIcon(item: Item, count: number): Promise<string | null> 
   card(x0, y0);
   g.strokeStyle = "rgba(255,255,255,0.5)";
   g.stroke();
-  if (count > 1) {
+  if (showBadge) {
     const label = count > 999 ? "999+" : String(count);
     g.font = "600 12px -apple-system, system-ui, sans-serif";
     const bw = Math.max(24, g.measureText(label).width + 14);
@@ -282,7 +296,7 @@ async function smallDragIcon(item: Item, count: number): Promise<string | null> 
     g.fillText(label, bx + bw / 2, by + 12.5);
   }
   const b64 = canvas.toDataURL("image/png").split(",")[1];
-  return api.saveDragIcon(b64);
+  return api.saveDragIcon(b64, dpr);
 }
 
 /** Drag originals out of the app (to Canva, a folder, another app...). */
@@ -293,16 +307,33 @@ export async function dragOut(ids: string[]) {
   if (!items.length) return;
   const first = items[0];
   dragging = true;
+  clearTimeout(endTimer);
   dragIds = items.map((i) => i.id);
   try {
     // macOS shows the drag picture at its real size: a full thumbnail would cover the window.
     const icon = (await smallDragIcon(first, items.length).catch(() => null)) ?? (first.media?.thumb ? thumbPath(lib, first) : originalPath(lib, first));
-    await startDrag({ item: items.map((i) => originalPath(lib, i)), icon });
+    // startDrag returns as soon as the drag begins, not when it ends: the items stay marked as
+    // ours until the drag is really over, or a drop back in the window would import them again.
+    await startDrag({ item: items.map((i) => originalPath(lib, i)), icon }, () => endDragSoon());
+    // Fallback in case the end is never reported: the pointer moving with no button held
+    // only happens once the drag session is over.
+    const onMove = (e: PointerEvent) => {
+      if (e.buttons) return;
+      window.removeEventListener("pointermove", onMove, true);
+      endDragSoon();
+    };
+    window.addEventListener("pointermove", onMove, true);
   } catch (e) {
     console.warn("drag failed", e);
-  } finally {
-    setTimeout(() => (dragging = false), 300);
+    dragging = false;
   }
+}
+
+let endTimer: ReturnType<typeof setTimeout> | undefined;
+/** The drop event in the window can arrive just after the end is reported: wait a moment. */
+function endDragSoon() {
+  clearTimeout(endTimer);
+  endTimer = setTimeout(() => (dragging = false), 400);
 }
 
 export async function importDialog() {
@@ -341,7 +372,7 @@ export function renameFolder(id: string, current: string) {
 }
 
 export async function deleteFolder(id: string, name: string) {
-  const ok = await ask(`Delete the folder "${name}" and its subfolders? The items inside stay in the library.`, {
+  const ok = await ask(`Delete the folder "${name}" and its subfolders? The items inside stay in the catalog.`, {
     title: "Delete folder",
     kind: "warning",
     okLabel: "Delete",
@@ -351,7 +382,9 @@ export async function deleteFolder(id: string, name: string) {
   const { folders, source } = useStore.getState();
   const all = [id];
   for (let i = 0; i < all.length; i++) for (const f of folders) if (f.parent === all[i]) all.push(f.id);
-  for (const fid of all) await useStore.getState().changeFolder(fid, "deleted", true);
+  await undoGroup("delete folder", async () => {
+    for (const fid of all) await useStore.getState().changeFolder(fid, "deleted", true);
+  });
   if (source.kind === "folder" && all.includes(source.id)) useStore.getState().setSource({ kind: "all" });
 }
 
@@ -369,12 +402,14 @@ export function renameTag(tag: string) {
     const next = name.trim();
     if (!next || next === tag) return;
     const ids = useStore.getState().items.filter((i) => i.tags.includes(tag)).map((i) => i.id);
-    await useStore.getState().change(ids, `tag:${next}`, true);
-    await useStore.getState().change(ids, `tag:${tag}`, false);
-    if (useStore.getState().tagList.includes(tag)) {
-      await useStore.getState().setTagLive(next, true);
-      await useStore.getState().setTagLive(tag, false);
-    }
+    await undoGroup("rename tag", async () => {
+      await useStore.getState().change(ids, `tag:${next}`, true);
+      await useStore.getState().change(ids, `tag:${tag}`, false);
+      if (useStore.getState().tagList.includes(tag)) {
+        await useStore.getState().setTagLive(next, true);
+        await useStore.getState().setTagLive(tag, false);
+      }
+    });
     const src = useStore.getState().source;
     if (src.kind === "tag" && src.tag === tag) useStore.getState().setSource({ kind: "tag", tag: next });
   });
@@ -390,9 +425,11 @@ export async function deleteTag(tag: string) {
       cancelLabel: "Cancel",
     });
     if (!ok) return;
-    await useStore.getState().change(ids, `tag:${tag}`, false);
   }
-  if (useStore.getState().tagList.includes(tag)) await useStore.getState().setTagLive(tag, false);
+  await undoGroup("delete tag", async () => {
+    if (ids.length) await useStore.getState().change(ids, `tag:${tag}`, false);
+    if (useStore.getState().tagList.includes(tag)) await useStore.getState().setTagLive(tag, false);
+  });
   const src = useStore.getState().source;
   if (src.kind === "tag" && src.tag === tag) useStore.getState().setSource({ kind: "all" });
 }
