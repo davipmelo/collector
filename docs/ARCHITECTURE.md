@@ -1,0 +1,46 @@
+# Arquitetura (proposta)
+
+## Tecnologia
+
+- **Tauri 2**: app de desktop instalável para Windows e macOS
+  - **Rust** para o trabalho pesado: importação, miniaturas, hash, análise de cor e banco de dados
+  - Interface desenhada com **HTML/CSS/TypeScript** dentro da janela do app. É a mesma técnica usada por VS Code, Discord, Slack, Spotify e Figma. Não usa navegador nem internet.
+- **SQLite** como índice local, para buscas e filtros instantâneos
+- **GitHub Actions** gera os instaladores de Windows e macOS automaticamente
+
+## Biblioteca
+
+A biblioteca é uma **pasta** (`Collector.library`) dentro do Google Drive. No macOS ela pode aparecer como um único arquivo (pacote).
+
+```
+Collector.library/
+├── items/
+│   └── <id>/
+│       ├── original.<ext>     ← arquivo original, intocado e imutável
+│       └── thumb.webp         ← miniatura (regenerável)
+├── meta/
+│   └── <dispositivo>/         ← cada computador grava SÓ na sua pasta
+│       └── log-*.jsonl        ← registro de alterações (tags, estrelas, pastas...)
+├── snapshots/                 ← backups periódicos do estado completo
+└── library.json               ← identificação e versão da biblioteca
+```
+
+O índice SQLite fica **fora do Drive**, na pasta local do app em cada computador. Ele é só um cache e pode ser reconstruído a partir da biblioteca a qualquer momento.
+
+## Por que não um arquivo único
+
+1. **Tamanho**: com originais dentro, o arquivo teria dezenas ou centenas de GB, e o Drive reenviaria tudo a cada alteração.
+2. **Corrupção**: bancos de dados em pastas sincronizadas corrompem quando o Drive copia no meio de uma gravação, ou quando dois computadores gravam o mesmo arquivo. É o motivo de a Adobe proibir o catálogo do Lightroom em nuvem.
+
+## Por que isso é seguro
+
+- **Originais são imutáveis**: escritos uma vez e nunca reescritos.
+- **Nenhum arquivo é escrito por dois computadores**: cada computador só acrescenta registros no seu próprio log. O Drive nunca vê conflito.
+- **Mesclagem determinística**: cada computador lê os logs de todos e chega ao mesmo estado. Se houver edições concorrentes no mesmo campo, vale a mais recente.
+- **Escrita atômica**: grava num arquivo temporário e renomeia, para que um arquivo nunca fique pela metade.
+- **Snapshots** periódicos e lixeira permitem voltar atrás.
+- Os dois computadores abertos ao mesmo tempo funcionam normalmente: as alterações de um aparecem no outro quando o Drive sincroniza.
+
+## Requisito do Google Drive
+
+A pasta da biblioteca deve estar **disponível offline**: modo "Espelhar arquivos", ou a pasta marcada como offline no modo "Streaming".
