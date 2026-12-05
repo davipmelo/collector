@@ -27,7 +27,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub const FORMAT_VERSION: i64 = 1;
-const SCHEMA_VERSION: &str = "4";
+const SCHEMA_VERSION: &str = "6";
 const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 const SNAPSHOTS_KEPT: usize = 30;
 
@@ -60,7 +60,8 @@ pub struct Op {
     pub s: u64,
     /// Kind: "add" | "set" | "purge".
     pub k: String,
-    /// Entity type: "item" | "folder" | "tag" (a tag's id is its name).
+    /// Entity type: "item" | "folder" | "tag" (a tag's id is its name) | "pair" | "bin" (a smart
+    /// bin) | "device" (a computer that syncs the catalog; its id is the device id).
     pub x: String,
     /// Entity id.
     pub e: String,
@@ -117,6 +118,22 @@ pub struct FolderDto {
     pub note: Option<String>,
     pub cover: Option<String>,
     /// Where the cover image is anchored when cropped, as a CSS object-position ("50% 30%").
+    pub cover_pos: Option<String>,
+    pub created_at: Option<i64>,
+}
+
+/// A smart bin: a saved set of rules; its items are whatever matches them.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BinDto {
+    pub id: String,
+    pub name: String,
+    /// The rules as the app stores them (JSON).
+    pub rules: Value,
+    /// Shown like a folder's: color key, note, cover item and its framing.
+    pub color: Option<String>,
+    pub note: Option<String>,
+    pub cover: Option<String>,
     pub cover_pos: Option<String>,
     pub created_at: Option<i64>,
 }
@@ -220,6 +237,9 @@ impl Library {
              CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY, name TEXT, parent TEXT,
                 deleted INTEGER NOT NULL DEFAULT 0, color TEXT, note TEXT, cover TEXT, cover_pos TEXT, created_at INTEGER);
              CREATE TABLE IF NOT EXISTS tags(name TEXT PRIMARY KEY, live INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE IF NOT EXISTS bins(id TEXT PRIMARY KEY, name TEXT, rules TEXT,
+                deleted INTEGER NOT NULL DEFAULT 0, color TEXT, note TEXT, cover TEXT, cover_pos TEXT, created_at INTEGER);
+             CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, name TEXT);
              CREATE TABLE IF NOT EXISTS not_dup(pair TEXT PRIMARY KEY, on_ INTEGER NOT NULL DEFAULT 0);
              CREATE TABLE IF NOT EXISTS clocks(x TEXT, e TEXT, f TEXT, t INTEGER, d TEXT, s INTEGER,
                 PRIMARY KEY(x, e, f));
@@ -570,6 +590,34 @@ impl Library {
         Ok(out)
     }
 
+    pub fn bins(&self) -> Result<Vec<BinDto>> {
+        let mut st = self.db.prepare(
+            "SELECT id, name, rules, created_at, color, note, cover, cover_pos FROM bins
+             WHERE deleted = 0 AND name IS NOT NULL ORDER BY name COLLATE NOCASE",
+        )?;
+        let rows = st.query_map([], |r| {
+            let rules: Option<String> = r.get(2)?;
+            Ok(BinDto {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                rules: rules.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null),
+                created_at: r.get(3)?,
+                color: r.get(4)?,
+                note: r.get(5)?,
+                cover: r.get(6)?,
+                cover_pos: r.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Names given to the computers that sync this catalog, by device id.
+    pub fn device_names(&self) -> Result<HashMap<String, String>> {
+        let mut st = self.db.prepare("SELECT id, name FROM devices WHERE name IS NOT NULL AND name != ''")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<HashMap<_, _>>>()?)
+    }
+
     /// Tags created on their own (they exist even with no items).
     pub fn tags(&self) -> Result<Vec<String>> {
         let mut st = self
@@ -602,11 +650,14 @@ impl Library {
         let mut st = self
             .db
             // Also redo still images whose webview preview predates transparent previews
-            // (made before 0.1.0 on a solid background; those lack "pv").
+            // (made before 0.1.0 on a solid background; those lack "pv"), and videos whose
+            // preview is the first frame (before 0.1.4; often black), which lack "vf".
             .prepare(
                 "SELECT id, ext FROM items WHERE ext IS NOT NULL AND (has_media = 0 OR (
                     ext IN ('svg', 'avif', 'heic', 'heif') AND deleted_at IS NULL
-                    AND json_extract(media, '$.thumb') = 'jpg' AND json_extract(media, '$.pv') IS NULL))",
+                    AND json_extract(media, '$.thumb') = 'jpg' AND json_extract(media, '$.pv') IS NULL)
+                  OR (kind = 'video' AND deleted_at IS NULL AND json_extract(media, '$.thumb') IS NOT NULL
+                    AND json_extract(media, '$.vf') IS NULL))",
             )?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -804,6 +855,42 @@ fn apply(tx: &Transaction, op: &Op) -> Result<()> {
                 _ => 0,
             };
         }
+        ("set", "bin") => {
+            let Some(f) = op.f.as_deref() else { return Ok(()) };
+            tx.execute(
+                "INSERT OR IGNORE INTO bins(id, created_at) VALUES(?1, ?2)",
+                params![op.e, op.t],
+            )?;
+            if !lww(tx, "bin", &op.e, f, op)? {
+                return Ok(());
+            }
+            let v = &op.v;
+            match f {
+                "name" => tx.execute("UPDATE bins SET name=?2 WHERE id=?1", params![op.e, v.as_str()])?,
+                "rules" => tx.execute(
+                    "UPDATE bins SET rules=?2 WHERE id=?1",
+                    params![op.e, if v.is_null() { None } else { Some(v.to_string()) }],
+                )?,
+                "deleted" => tx.execute(
+                    "UPDATE bins SET deleted=?2 WHERE id=?1",
+                    params![op.e, v.as_bool().unwrap_or(false) as i64],
+                )?,
+                "color" => tx.execute("UPDATE bins SET color=?2 WHERE id=?1", params![op.e, v.as_str()])?,
+                "note" => tx.execute("UPDATE bins SET note=?2 WHERE id=?1", params![op.e, v.as_str()])?,
+                "cover" => tx.execute("UPDATE bins SET cover=?2 WHERE id=?1", params![op.e, v.as_str()])?,
+                "coverPos" => tx.execute("UPDATE bins SET cover_pos=?2 WHERE id=?1", params![op.e, v.as_str()])?,
+                _ => 0,
+            };
+        }
+        ("set", "device") => {
+            if op.f.as_deref() != Some("name") || !lww(tx, "device", &op.e, "name", op)? {
+                return Ok(());
+            }
+            tx.execute(
+                "INSERT INTO devices(id, name) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET name=?2",
+                params![op.e, op.v.as_str()],
+            )?;
+        }
         // Two items the user said are not duplicates; e is "idA|idB" with idA < idB.
         ("set", "pair") => {
             if op.f.as_deref() != Some("notDup") || !lww(tx, "pair", &op.e, "notDup", op)? {
@@ -834,6 +921,8 @@ pub const ITEM_FIELDS: &[&str] = &[
 ];
 
 pub const FOLDER_FIELDS: &[&str] = &["name", "parent", "color", "note", "cover", "coverPos", "deleted"];
+
+pub const BIN_FIELDS: &[&str] = &["name", "rules", "deleted", "color", "note", "cover", "coverPos"];
 
 fn set_item_field(tx: &Transaction, id: &str, f: &str, v: &Value) -> Result<()> {
     if let Some(tag) = f.strip_prefix("tag:") {

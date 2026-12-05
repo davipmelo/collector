@@ -15,12 +15,15 @@ import { Sidebar } from "./components/Sidebar";
 import { Inspector } from "./components/Inspector";
 import { Toolbar } from "./components/Toolbar";
 import { FilterBar } from "./components/FilterBar";
-import { Mosaic } from "./components/Mosaic";
+import { galleryNav, Mosaic } from "./components/Mosaic";
 import { Viewer } from "./components/Viewer";
-import { ContextMenu, DropOverlay, OfflineNotice, Prompt, Settings, Toasts, UpdatePrompt, Welcome } from "./components/Overlays";
-import { useTheme } from "./theme";
+import { ContextMenu, DropOverlay, OfflineNotice, Prompt, Settings, TagDialog, Toasts, UpdatePrompt, Welcome } from "./components/Overlays";
+import { useTheme, useWindowTitle } from "./theme";
+import { BinEditor } from "./components/BinEditor";
+import { autoHide, useLayout } from "./layout";
+import { binMatcher, folderTree, parseRules } from "./bins";
 
-function sourceTitle(src: Source, folders: { id: string; name: string }[]) {
+function sourceTitle(src: Source, folders: { id: string; name: string }[], bins: { id: string; name: string }[]) {
   switch (src.kind) {
     case "all":
       return "All Items";
@@ -40,6 +43,8 @@ function sourceTitle(src: Source, folders: { id: string; name: string }[]) {
       return folders.find((f) => f.id === src.id)?.name ?? "Folder";
     case "tag":
       return `#${src.tag}`;
+    case "bin":
+      return bins.find((b) => b.id === src.id)?.name ?? "Smart Bin";
   }
 }
 
@@ -67,6 +72,7 @@ function useVisible(): Item[] {
   const groups = useStore((s) => s.similarGroups);
   const withSubfolders = useStore((s) => s.prefs.includeSubfolders);
   const folders = useStore((s) => s.folders);
+  const bins = useStore((s) => s.bins);
   return useMemo(() => {
     const now = Date.now();
     if (source.kind === "similar") {
@@ -81,13 +87,22 @@ function useVisible(): Item[] {
       }
       return out;
     }
+    if (source.kind === "bin") {
+      const bin = bins.find((b) => b.id === source.id);
+      const test = bin ? binMatcher(parseRules(bin.rules), folderTree(folders)) : () => false;
+      return sortItems(
+        items.filter((it) => test(it) && matches(it, filters)),
+        sort,
+        seed,
+      );
+    }
     // A folder can also show everything in its subfolders (any depth); each item still appears once.
     const tree = source.kind === "folder" && withSubfolders ? subtree(source.id, folders) : null;
     const list = items.filter(
       (it) => (tree ? it.deletedAt === null && it.folders.some((f) => tree.has(f)) : inSource(it, source, null, now)) && matches(it, filters),
     );
     return sortItems(list, sort, seed);
-  }, [items, source, filters, sort, seed, groups, withSubfolders, folders]);
+  }, [items, source, filters, sort, seed, groups, withSubfolders, folders, bins]);
 }
 
 function isTyping(t: EventTarget | null) {
@@ -100,6 +115,7 @@ export default function App() {
   const app = useStore((s) => s.app);
   const lib = useStore((s) => s.lib);
   useTheme();
+  useWindowTitle();
 
   useEffect(() => {
     useStore.getState().init();
@@ -125,6 +141,8 @@ export default function App() {
       {lib ? <Main /> : <Welcome />}
       <ContextMenu />
       <Prompt />
+      <TagDialog />
+      <BinEditor />
       <Toasts />
       <UpdatePrompt />
       <OfflineNotice />
@@ -153,7 +171,7 @@ function Main() {
         setTimeout(() => el.blur());
         return;
       }
-      if (isTyping(e.target) || useUi.getState().prompt || useUi.getState().menu || useStore.getState().settingsOpen) return;
+      if (isTyping(e.target) || useUi.getState().prompt || useUi.getState().tagDialog || useUi.getState().binEditor || useUi.getState().menu || useStore.getState().settingsOpen) return;
       // An open dropdown closes itself on Esc; nothing else should happen then.
       if (e.key === "Escape" && document.querySelector(".popover")) return;
       const s = useStore.getState();
@@ -219,6 +237,7 @@ function Main() {
 
       if (e.key === "Tab") {
         e.preventDefault();
+        useLayout.getState().unpinAll();
         const hidden = !s.prefs.showLeft && !s.prefs.showRight;
         s.setPrefs({ showLeft: hidden, showRight: hidden });
         return;
@@ -226,6 +245,8 @@ function Main() {
       // Esc steps back one layer at a time: single view → focus mode → selection → All Items.
       // (Menus, dialogs, dropdowns, Settings and the cover editor close themselves first.)
       if (e.key === "Escape") {
+        const lay = useLayout.getState();
+        if (lay.pinned.left || lay.pinned.right) return lay.unpinAll();
         if (s.view === "single") s.setView("mosaic");
         else if (s.focusMode) s.setFocusMode(false);
         else if (s.selection.length) s.select([], null, null);
@@ -238,17 +259,38 @@ function Main() {
         return;
       }
       if (k === "f") return s.setFocusMode(!s.focusMode);
-      if (k === "g") return s.setView("mosaic");
+      // G is the mosaic (the grid has no key of its own for now).
+      if (k === "g") {
+        if (s.prefs.gallery !== "mosaic") s.setPrefs({ gallery: "mosaic" });
+        return s.setView("mosaic");
+      }
+      // J: in the grid, pictures only ↔ pictures with their information.
+      if (k === "j") {
+        if (s.view !== "mosaic" || s.prefs.gallery !== "grid") return;
+        const next = s.prefs.gridInfo ? 0 : 1;
+        s.setPrefs({ gridInfo: next });
+        s.toast(next ? "Grid: with information" : "Grid: pictures only", "info");
+        return;
+      }
       if (k === "e") return s.setView("single");
 
-      // In the single view A and D also go to the previous and next item.
-      const ad = s.view === "single" && !e.shiftKey && (k === "a" || k === "d");
-      if (ad || e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "ArrowDown" || e.key === "ArrowUp") {
+      // Moving between items: the arrows, or W A S D. Left/right go to the previous and next
+      // item; in the grid and the mosaic up/down go to the item above and below (in the single
+      // view, to the previous and next item too).
+      const wasd: Record<string, string> = { w: "ArrowUp", a: "ArrowLeft", s: "ArrowDown", d: "ArrowRight" };
+      const dirKey = e.key.startsWith("Arrow") ? e.key : wasd[k];
+      if (dirKey === "ArrowRight" || dirKey === "ArrowLeft" || dirKey === "ArrowDown" || dirKey === "ArrowUp") {
         e.preventDefault();
         if (!vis.length) return;
-        const d = e.key === "ArrowRight" || e.key === "ArrowDown" || k === "d" ? 1 : -1;
+        const d = dirKey === "ArrowRight" || dirKey === "ArrowDown" ? 1 : -1;
         const i = vis.findIndex((it) => it.id === s.focusId);
-        const next = vis[i < 0 ? 0 : Math.min(vis.length - 1, Math.max(0, i + d))];
+        const vertical = dirKey === "ArrowUp" || dirKey === "ArrowDown";
+        let next = vis[i < 0 ? 0 : Math.min(vis.length - 1, Math.max(0, i + d))];
+        if (vertical && i >= 0 && s.view !== "single" && galleryNav.vertical) {
+          const id = galleryNav.vertical(vis[i].id, d as 1 | -1);
+          if (!id) return;
+          next = vis.find((it) => it.id === id) ?? next;
+        }
         if (e.shiftKey && s.anchor) {
           const order = vis.map((x) => x.id);
           const a = order.indexOf(s.anchor),
@@ -280,13 +322,30 @@ function Main() {
   }, []);
 
   const focusMode = useStore((s) => s.focusMode);
-  const title = sourceTitle(source, folders);
-  const showLeft = prefs.showLeft && !focusMode;
-  const showRight = prefs.showRight && !focusMode;
+  const bins = useStore((s) => s.bins);
+  const title = sourceTitle(source, folders, bins);
   // While a panel is being dragged its width lives here; it is saved when the drag ends.
   const [drag, setDrag] = useState<{ left?: number; right?: number }>({});
   const leftW = drag.left ?? prefs.leftWidth;
   const rightW = drag.right ?? prefs.rightWidth;
+  // A narrow window hides the panels that leave too little room for the gallery.
+  const winW = useWindowWidth();
+  const auto = autoHide(winW, { left: prefs.showLeft, right: prefs.showRight, leftW, rightW });
+  useEffect(() => useLayout.getState().setAuto(auto), [auto.left, auto.right]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pinned = useLayout((s) => s.pinned);
+  const showLeft = prefs.showLeft && !focusMode && !auto.left;
+  const showRight = prefs.showRight && !focusMode && !auto.right;
+  // A panel opened with its button while the window is narrow closes on a click elsewhere.
+  useEffect(() => {
+    if (!pinned.left && !pinned.right) return;
+    const down = (e: MouseEvent) => {
+      const t = e.target as Element | null;
+      if (t?.closest?.(".peek, [data-panel-toggle], .context-menu, .popover, .modal-back, .new-pop, .token-pop")) return;
+      useLayout.getState().unpinAll();
+    };
+    window.addEventListener("mousedown", down);
+    return () => window.removeEventListener("mousedown", down);
+  }, [pinned.left, pinned.right]);
   const cols = `${showLeft ? `${leftW}px` : "0px"} minmax(0, 1fr) ${showRight ? `${rightW}px` : "0px"}`;
   const peek = useEdgePeek({ left: !showLeft, right: !showRight, top: focusMode, leftW, rightW });
 
@@ -307,12 +366,12 @@ function Main() {
       {showRight && (
         <ResizeHandle side="right" width={rightW} limits={RIGHT_W} onDrag={(w) => setDrag({ right: w })} onEnd={(w) => (useStore.getState().setPrefs({ rightWidth: w }), setDrag({}))} />
       )}
-      {peek.left && (
+      {(peek.left || (pinned.left && !showLeft)) && (
         <div className="peek peek-left" style={{ width: leftW }}>
           <Sidebar />
         </div>
       )}
-      {peek.right && (
+      {(peek.right || (pinned.right && !showRight)) && (
         <div className="peek peek-right" style={{ width: rightW }}>
           <Inspector />
         </div>
@@ -367,6 +426,16 @@ function Main() {
       <Settings />
     </div>
   );
+}
+
+function useWindowWidth() {
+  const [w, setW] = useState(window.innerWidth);
+  useEffect(() => {
+    const on = () => setW(window.innerWidth);
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  return w;
 }
 
 /** The strip on a side panel's inner edge that resizes it. Double-click restores the default width. */
@@ -453,7 +522,7 @@ function useEdgePeek(o: { left: boolean; right: boolean; top: boolean; leftW: nu
         w = window.innerWidth;
       // Something opened from a panel (a menu, a dialog) keeps it out.
       const ui = useUi.getState();
-      if (ui.menu || ui.prompt) return;
+      if (ui.menu || ui.prompt || ui.tagDialog || ui.binEditor) return;
       const inPeek = (e.target as Element | null)?.closest?.(".peek, .context-menu, .popover");
 
       setPeek((p) => {

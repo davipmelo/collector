@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Copy, ExternalLink, Pencil, FolderOpen, FolderPlus, RotateCcw, Trash2, Upload, X } from "../icons";
+import { Copy, ExternalLink, Pencil, SlidersHorizontal, FolderOpen, FolderPlus, RotateCcw, Trash2, Upload, X } from "../icons";
 import { api, thumbUrl, type CatalogStats, type Folder, type Item, type Provider } from "../api";
 import { useStore } from "../store";
 import { aspectLabel, dims, formatBytes, formatDuration, hostOf } from "../filter";
 import { copyImage, copyFiles, exportZip, openSource, restore, reveal, trash } from "../actions";
 import { FOLDER_COLORS, folderColor } from "../folderColor";
+import { binMatcher, changeBin, describeRules, folderTree, parseRules } from "../bins";
+import { useUi } from "../actions";
+import { TagEditor } from "./TagEditor";
 import { FavoriteToggle, LabelPicker, Popover, Select, StarIcon, Stars } from "./common";
 
 export function Inspector() {
@@ -19,7 +22,14 @@ export function Inspector() {
   return (
     <aside className="sidebar right">
       <div className="side-scroll">
-        {selected.length === 0 && (source.kind === "folder" ? <FolderPanel id={source.id} /> : <LibrarySummary />)}
+        {selected.length === 0 &&
+          (source.kind === "folder" ? (
+            <FolderPanel id={source.id} />
+          ) : source.kind === "bin" ? (
+            <BinPanel id={source.id} />
+          ) : (
+            <LibrarySummary />
+          ))}
         {selected.length === 1 && <Single item={selected[0]} />}
         {selected.length > 1 && <Multi items={selected} />}
       </div>
@@ -67,9 +77,10 @@ function LibrarySummary() {
   const lib = useStore((s) => s.lib)!;
   const offline = useStore((s) => s.offline);
   const [meta, setMeta] = useState<CatalogStats | null>(null);
+  const [metaRev, setMetaRev] = useState(0);
   useEffect(() => {
     api.catalogStats().then(setMeta).catch(() => setMeta(null));
-  }, [lib.path, items.length]);
+  }, [lib.path, items.length, metaRev]);
 
   const st = useMemo(() => {
     const now = Date.now();
@@ -248,11 +259,7 @@ function LibrarySummary() {
         <Section title={meta.devices.length > 1 ? `Synced on ${meta.devices.length} computers` : "Computers"}>
           <div className="cat-devices">
             {meta.devices.map((d) => (
-              <div key={d.id} className={`cat-device ${d.this ? "this" : ""}`}>
-                <span className="dot" />
-                <span className="lbl">{d.this ? "This computer" : `Computer ${d.id.slice(0, 6)}`}</span>
-                <span className="sub">{d.lastChange ? `changed ${relTime(d.lastChange)}` : "no changes yet"}</span>
-              </div>
+              <DeviceRow key={d.id} device={d} onRenamed={() => setMetaRev((n) => n + 1)} />
             ))}
           </div>
         </Section>
@@ -261,6 +268,59 @@ function LibrarySummary() {
       <div className="insp-hint">
         Select an item to see its details. Paste anything with <b>{navigator.userAgent.includes("Mac") ? "⌘V" : "Ctrl+V"}</b> or drop files here.
       </div>
+    </div>
+  );
+}
+
+/** A computer that syncs the catalog. Its name can be changed (double-click or the pencil);
+ *  the name is saved in the catalog, so every computer shows the same one. */
+function DeviceRow({ device: d, onRenamed }: { device: CatalogStats["devices"][number]; onRenamed: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [v, setV] = useState("");
+  const fallback = d.this ? "This computer" : `Computer ${d.id.slice(0, 6)}`;
+  const name = d.name?.trim() || fallback;
+  const start = () => {
+    setV(d.name ?? "");
+    setEditing(true);
+  };
+  const commit = async () => {
+    setEditing(false);
+    const next = v.trim();
+    if (next === (d.name ?? "")) return;
+    try {
+      await api.applyChanges([{ x: "device", e: d.id, f: "name", v: next || null }]);
+      onRenamed();
+    } catch (e) {
+      useStore.getState().toast(String(e), "error");
+    }
+  };
+  return (
+    <div className={`cat-device ${d.this ? "this" : ""}`} title={`ID ${d.id}`}>
+      <span className="dot" />
+      {editing ? (
+        <input
+          className="field small"
+          autoFocus
+          value={v}
+          placeholder={fallback}
+          onChange={(e) => setV(e.target.value)}
+          onBlur={commit}
+          onFocus={(e) => e.target.select()}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") (e.target as HTMLElement).blur();
+            if (e.key === "Escape") (e.stopPropagation(), setEditing(false));
+          }}
+        />
+      ) : (
+        <span className="lbl" onDoubleClick={start}>
+          {name}
+          {d.this && d.name && <span className="this-tag">this computer</span>}
+          <button className="cat-device-edit" title="Rename this computer" onClick={start}>
+            <Pencil size={11} />
+          </button>
+        </span>
+      )}
+      <span className="sub">{d.lastChange ? `changed ${relTime(d.lastChange)}` : "no changes yet"}</span>
     </div>
   );
 }
@@ -293,77 +353,6 @@ function TextField({
     },
   };
   return multiline ? <textarea className="field" rows={3} {...props} /> : <input className="field" {...props} />;
-}
-
-function TagEditor({ items }: { items: Item[] }) {
-  const all = useStore((s) => s.items);
-  const change = useStore((s) => s.change);
-  const [q, setQ] = useState("");
-  const [focus, setFocus] = useState(false);
-  const ids = items.map((i) => i.id);
-  const common = useMemo(() => {
-    if (!items.length) return [];
-    return items[0].tags.filter((t) => items.every((i) => i.tags.includes(t)));
-  }, [items]);
-  const suggestions = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const t of useStore.getState().tagList) m.set(t, 0);
-    for (const it of all) for (const t of it.tags) m.set(t, (m.get(t) ?? 0) + 1);
-    const query = q.trim().toLowerCase();
-    return [...m.entries()]
-      .filter(([t]) => !common.includes(t) && (!query || t.toLowerCase().includes(query)))
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 8)
-      .map(([t]) => t);
-  }, [all, q, common]);
-
-  const add = (t: string) => {
-    const tag = t.trim();
-    if (!tag) return;
-    change(ids, `tag:${tag}`, true);
-    setQ("");
-  };
-
-  return (
-    <div className="tag-editor">
-      <div className="tag-list">
-        {common.map((t) => (
-          <span key={t} className="tag-chip item-tag">
-            <span onClick={() => useStore.getState().setSource({ kind: "tag", tag: t })}>{t}</span>
-            <button onClick={() => change(ids, `tag:${t}`, false)}>
-              <X size={11} />
-            </button>
-          </span>
-        ))}
-      </div>
-      <div className="tag-input-wrap">
-        <input
-          className="field"
-          placeholder="Add tag…"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onFocus={() => setFocus(true)}
-          onBlur={() => setTimeout(() => setFocus(false), 150)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === ",") {
-              e.preventDefault();
-              add(q);
-            }
-            if (e.key === "Escape") (e.target as HTMLElement).blur();
-          }}
-        />
-        {focus && suggestions.length > 0 && (
-          <div className="suggest">
-            {suggestions.map((t) => (
-              <button key={t} onMouseDown={(e) => (e.preventDefault(), add(t))}>
-                {t}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
 }
 
 function FolderEditor({ items }: { items: Item[] }) {
@@ -793,6 +782,130 @@ function FolderPanel({ id }: { id: string }) {
           onClick={() => exportZip(items.filter((i) => i.deletedAt === null && i.folders.includes(id)).map((i) => i.id))}
         >
           <Upload size={13} /> Export folder as ZIP
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** A smart bin selected in the sidebar: shown like a folder, with its rules instead of a location. */
+function BinPanel({ id }: { id: string }) {
+  const bins = useStore((s) => s.bins);
+  const folders = useStore((s) => s.folders);
+  const items = useStore((s) => s.items);
+  const lib = useStore((s) => s.lib)!;
+  const thumbVersion = useStore((s) => s.thumbVersion);
+  const bin = bins.find((b) => b.id === id);
+
+  const rules = useMemo(() => parseRules(bin?.rules), [bin?.rules]);
+  const matching = useMemo(() => {
+    if (!bin) return [];
+    const match = binMatcher(rules, folderTree(folders));
+    return items.filter((it) => it.deletedAt === null && match(it));
+  }, [bin, rules, folders, items]);
+  const lines = useMemo(() => {
+    const names = new Map(folders.map((f) => [f.id, f.name]));
+    return describeRules(rules, (fid) => names.get(fid) ?? "a deleted folder");
+  }, [rules, folders]);
+
+  if (!bin) return null;
+  const size = matching.reduce((n, it) => n + it.size, 0);
+  const coverItem = (bin.cover && items.find((i) => i.id === bin.cover && i.deletedAt === null)) || matching.find((i) => i.media?.thumb);
+  const cover = coverItem ? thumbUrl(lib, coverItem, thumbVersion) : null;
+  const editRules = () => useUi.getState().openBinEditor({ id: bin.id });
+
+  return (
+    <>
+      <FolderCover src={cover} pos={bin.coverPos} onChange={(p) => changeBin(bin, "coverPos", p)} />
+      <div className="insp-title">
+        <TextField value={bin.name} placeholder="Smart bin name" onCommit={(v) => v.trim() && changeBin(bin, "name", v.trim())} />
+        <div className="muted small">
+          {matching.length.toLocaleString()} item{matching.length === 1 ? "" : "s"} · {formatBytes(size)}
+        </div>
+      </div>
+
+      <Section title="Color">
+        <div className="folder-colors">
+          <button className={`fc none ${!bin.color ? "on" : ""}`} title="No color" onClick={() => changeBin(bin, "color", null)}>
+            <X size={11} />
+          </button>
+          {FOLDER_COLORS.map((c) => (
+            <button
+              key={c.key}
+              className={`fc ${bin.color === c.key ? "on" : ""}`}
+              style={{ background: c.hex }}
+              title={c.name}
+              onClick={() => changeBin(bin, "color", c.key)}
+            />
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Notes">
+        <TextField value={bin.note ?? ""} placeholder="Write a note about this smart bin…" multiline onCommit={(v) => changeBin(bin, "note", v || null)} />
+      </Section>
+
+      <Section
+        title="Rules"
+        action={
+          <button className="icon-btn tiny" title="Edit rules" onClick={editRules}>
+            <Pencil size={12} />
+          </button>
+        }
+      >
+        {lines.length ? (
+          <ul className="bin-rules-text">
+            {lines.map((l, i) => (
+              <li key={i}>
+                {i > 0 && <span className="muted">{rules.match === "all" ? "and " : "or "}</span>}
+                {l}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div className="muted small">No rules yet, so it shows nothing.</div>
+        )}
+        <button className="ghost-btn small" onClick={editRules}>
+          <SlidersHorizontal size={13} /> Edit rules…
+        </button>
+      </Section>
+
+      <Section
+        title="Cover"
+        action={
+          bin.cover ? (
+            <button
+              className="icon-btn tiny"
+              title="Use the first item again"
+              onClick={() => changeBin(bin, "cover", null).then(() => changeBin(bin, "coverPos", null))}
+            >
+              <X size={12} />
+            </button>
+          ) : null
+        }
+      >
+        <div className="muted small">
+          {bin.cover ? "Chosen by you." : "The first item is used."} Right-click an item in this smart bin and choose “Set as Smart Bin Cover” to change it. Hover the cover and click Edit to move and zoom it.
+        </div>
+      </Section>
+
+      <Section title="Information">
+        <dl className="info">
+          <dt>Items</dt>
+          <dd>{matching.length.toLocaleString()}</dd>
+          <dt>Total size</dt>
+          <dd>{formatBytes(size)}</dd>
+          {bin.createdAt && (
+            <>
+              <dt>Created</dt>
+              <dd>{new Date(bin.createdAt).toLocaleString()}</dd>
+            </>
+          )}
+        </dl>
+      </Section>
+      <div className="insp-actions">
+        <button className="ghost-btn small" disabled={!matching.length} onClick={() => exportZip(matching.map((i) => i.id))}>
+          <Upload size={13} /> Export smart bin as ZIP
         </button>
       </div>
     </>

@@ -1,12 +1,14 @@
 import { create } from "zustand";
-import { api, errorText, type OfflineCheck, type AppInfo, type Change, type Folder, type ImportReport, type Item, type LibInfo } from "./api";
+import { api, errorText, type Bin, type OfflineCheck, type AppInfo, type Change, type Folder, type ImportReport, type Item, type LibInfo } from "./api";
 import { emptyFilters, type Filters, type Sort, type Source } from "./filter";
 import { processPending } from "./clientMedia";
 import { clearThumbCache } from "./thumbCache";
 import { changeLabel, clearHistory, record, withoutHistory } from "./history";
 
 export type Playback = "hover" | "always";
-export type Theme = "dark" | "light" | "system";
+export type Theme = "dark" | "light" | "system" | SpecialTheme;
+/** Dark themes with their own colors, picked apart from the usual three. */
+export type SpecialTheme = "hacker" | "amber" | "darkroom" | "synthwave";
 
 export interface Prefs {
   theme: Theme;
@@ -28,6 +30,10 @@ export interface Prefs {
   rightWidth: number;
   /** Videos in the single view start with sound (false: muted). */
   videoSound: boolean;
+  /** How the gallery lays out items: by their own proportions, or all square. */
+  gallery: "mosaic" | "grid";
+  /** Information under each square of the grid (J cycles): 0 none, 1 some, 2 more. */
+  gridInfo: 0 | 1 | 2;
 }
 
 export const LEFT_W = { min: 200, max: 440, def: 248 };
@@ -48,6 +54,8 @@ const defaultPrefs: Prefs = {
   leftWidth: LEFT_W.def,
   rightWidth: RIGHT_W.def,
   videoSound: true,
+  gallery: "mosaic",
+  gridInfo: 0,
 };
 
 function loadPrefs(): Prefs {
@@ -75,6 +83,8 @@ interface State {
   folders: Folder[];
   /** Tags created on their own (may have no items yet). */
   tagList: string[];
+  /** Smart bins (see bins.ts). */
+  bins: Bin[];
   source: Source;
   filters: Filters;
   similarGroups: string[][] | null;
@@ -184,6 +194,7 @@ export const useStore = create<State>((set, get) => ({
   items: [],
   folders: [],
   tagList: [],
+  bins: [],
   source: { kind: "all" },
   filters: emptyFilters,
   similarGroups: null,
@@ -213,7 +224,7 @@ export const useStore = create<State>((set, get) => ({
       clearThumbCache();
       clearHistory();
     }
-    set({ lib, items: [], folders: [], selection: [], focusId: null, source: { kind: "all" }, similarGroups: null, offline: null });
+    set({ lib, items: [], folders: [], bins: [], selection: [], focusId: null, source: { kind: "all" }, similarGroups: null, offline: null });
     if (lib) {
       await get().reload();
       processPending();
@@ -228,12 +239,13 @@ export const useStore = create<State>((set, get) => ({
   async reload() {
     if (!get().lib) return;
     try {
-      const [items, folders, tagList] = await Promise.all([api.getItems(), api.getFolders(), api.getTags()]);
+      const [items, folders, tagList, bins] = await Promise.all([api.getItems(), api.getFolders(), api.getTags(), api.getBins()]);
       const ids = new Set(items.map((i) => i.id));
       set((s) => ({
         items,
         folders,
         tagList,
+        bins,
         thumbVersion: s.thumbVersion + 1,
         selection: s.selection.filter((id) => ids.has(id)),
         focusId: s.focusId && ids.has(s.focusId) ? s.focusId : null,

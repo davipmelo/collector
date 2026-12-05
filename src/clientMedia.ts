@@ -48,6 +48,40 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
 }
 
+/** Where in a video to look for its picture, as fractions of its length. */
+const FRAME_AT = [0.1, 0.3, 0.5, 0.7, 0.9];
+/** A frame darker or flatter than this (0–1) is a fade, a title card or a black start. */
+const DARK = 0.1;
+const FLAT = 0.035;
+
+function seek(v: HTMLVideoElement, t: number) {
+  return new Promise<void>((res, rej) => {
+    v.onseeked = () => res();
+    v.onerror = () => rej(new Error("seek failed"));
+    v.currentTime = t;
+  });
+}
+
+/** Mean brightness and contrast (standard deviation) of a small canvas, 0–1. */
+function frameStats(c: HTMLCanvasElement) {
+  const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+  let sum = 0,
+    sq = 0;
+  const n = d.length / 4;
+  for (let i = 0; i < d.length; i += 4) {
+    const l = (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
+    sum += l;
+    sq += l * l;
+  }
+  const mean = sum / n;
+  return { mean, sd: Math.sqrt(Math.max(0, sq / n - mean * mean)) };
+}
+
+/**
+ * A video's preview: the first of several frames across it that isn't black or flat (the
+ * one with the most contrast if all are). Its colors come from all the frames that show
+ * something, side by side, so a dark opening doesn't make the palette all black.
+ */
 async function videoPreview(url: string): Promise<Preview> {
   const v = document.createElement("video");
   v.crossOrigin = "anonymous";
@@ -59,23 +93,50 @@ async function videoPreview(url: string): Promise<Preview> {
     v.onerror = () => rej(new Error("cannot play this video"));
   });
   const dur = isFinite(v.duration) ? v.duration : 0;
-  v.currentTime = Math.min(1, dur * 0.1);
-  await new Promise<void>((res, rej) => {
-    v.onseeked = () => res();
-    v.onerror = () => rej(new Error("seek failed"));
-  });
   const w = v.videoWidth,
     h = v.videoHeight;
+  const times = dur > 0 ? FRAME_AT.map((f) => f * dur) : [0];
+
+  const SW = 64,
+    SH = Math.max(1, Math.round((64 * h) / Math.max(1, w)));
+  const frames: { t: number; mean: number; sd: number; small: HTMLCanvasElement }[] = [];
+  for (const t of times) {
+    try {
+      await withTimeout(seek(v, t), 8000);
+    } catch {
+      continue;
+    }
+    const small = document.createElement("canvas");
+    small.width = SW;
+    small.height = SH;
+    small.getContext("2d")!.drawImage(v, 0, 0, SW, SH);
+    frames.push({ t, ...frameStats(small), small });
+  }
+  if (!frames.length) throw new Error("no frames");
+  const good = frames.filter((f) => f.mean > DARK && f.sd > FLAT);
+  const pick = good[0] ?? frames.reduce((a, b) => (b.sd + b.mean * 0.5 > a.sd + a.mean * 0.5 ? b : a));
+
+  if (v.currentTime !== pick.t) await withTimeout(seek(v, pick.t), 8000);
   const c = canvasFor(w, h);
   c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
   const thumb = await canvasJpeg(c);
+
+  const use = good.length ? good : [pick];
+  const strip = document.createElement("canvas");
+  strip.width = SW * use.length;
+  strip.height = SH;
+  use.forEach((f, i) => strip.getContext("2d")!.drawImage(f.small, i * SW, 0));
+  const colors = await canvasPng(strip);
+
   v.removeAttribute("src");
   v.load();
-  return { thumb, w, h, dur };
+  return { thumb, colors, w, h, dur };
 }
 
 interface Preview {
   thumb: string;
+  /** For a video: frames from across it, for its colors. */
+  colors?: string;
   w: number;
   h: number;
   dur: number | null;
@@ -103,11 +164,16 @@ async function processOne(lib: LibInfo, id: string, ext: string) {
   const isVideo = ["mp4", "m4v", "mov", "webm", "mkv", "avi"].includes(ext);
   try {
     const r = await withTimeout(isVideo ? videoPreview(url) : imagePreview(url, ext), 30000);
-    await api.setClientMedia(id, r.thumb, r.w, r.h, r.dur);
+    await api.setClientMedia(id, r.thumb, r.w, r.h, r.dur, r.colors ?? null);
   } catch {
-    await api.setClientMedia(id, null, 0, 0, null);
+    // Redoing a preview that exists (an older video preview): keep it rather than lose it.
+    const had = useStore.getState().items.find((i) => i.id === id)?.media?.thumb;
+    if (had) failed.add(id);
+    else await api.setClientMedia(id, null, 0, 0, null);
   }
 }
+/** Previews that could not be redone this session: not tried again until the next start. */
+const failed = new Set<string>();
 
 /** Make previews for every item that still lacks one. */
 export async function processPending() {
@@ -117,7 +183,7 @@ export async function processPending() {
     for (let round = 0; round < 3; round++) {
       const lib = useStore.getState().lib;
       if (!lib) return;
-      const pending = await api.pendingMedia();
+      const pending = (await api.pendingMedia()).filter(([id]) => !failed.has(id));
       if (!pending.length) return;
       for (const [id, ext] of pending) {
         if (useStore.getState().lib?.id !== lib.id) return;

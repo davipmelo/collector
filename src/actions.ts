@@ -35,6 +35,12 @@ interface UiState {
   /** `suggest`: names offered while typing (comma-separated entries, each matched on its own). */
   askText(title: string, value: string, confirm: string, onSubmit: (v: string) => void, suggest?: () => string[]): void;
   closePrompt(): void;
+  /** Items the Add Tag… dialog is for. */
+  tagDialog: string[] | null;
+  openTagDialog(ids: string[] | null): void;
+  /** The smart bin being edited (id null: a new one). */
+  binEditor: { id: string | null } | null;
+  openBinEditor(v: { id: string | null } | null): void;
 }
 
 export const useUi = create<UiState>((set) => ({
@@ -44,6 +50,10 @@ export const useUi = create<UiState>((set) => ({
   closeMenu: () => set({ menu: null }),
   askText: (title, value, confirm, onSubmit, suggest) => set({ prompt: { title, value, confirm, onSubmit, suggest } }),
   closePrompt: () => set({ prompt: null }),
+  tagDialog: null,
+  openTagDialog: (tagDialog) => set({ tagDialog }),
+  binEditor: null,
+  openBinEditor: (binEditor) => set({ binEditor }),
 }));
 
 // ----- item actions ----------------------------------------------------------
@@ -314,7 +324,9 @@ export async function dragOut(ids: string[]) {
     const icon = (await smallDragIcon(first, items.length).catch(() => null)) ?? (first.media?.thumb ? thumbPath(lib, first) : originalPath(lib, first));
     // startDrag returns as soon as the drag begins, not when it ends: the items stay marked as
     // ours until the drag is really over, or a drop back in the window would import them again.
-    await startDrag({ item: items.map((i) => originalPath(lib, i)), icon }, () => endDragSoon());
+    // The files go out under their own names ("Sunset.jpg"), not as stored ("original.jpg").
+    const paths = await api.dragPaths(items.map((i) => i.id)).catch(() => items.map((i) => originalPath(lib, i)));
+    await startDrag({ item: paths, icon }, () => endDragSoon());
     // Fallback in case the end is never reported: the pointer moving with no button held
     // only happens once the drag session is over.
     const onMove = (e: PointerEvent) => {

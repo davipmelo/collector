@@ -1,6 +1,49 @@
 # Changelog
 
-Versions follow `MAJOR.MINOR.PATCH`. While the app is in early development it stays on `0.0.x`.
+Versions follow `MAJOR.MINOR.PATCH`.
+
+## 0.2.0 — 2026-12-05
+
+A big one: Smart Bins, a square grid view, special themes, a new filter bar and a lot of polish.
+
+### New
+- **Smart Bins**: folders that fill themselves. Click **+** next to Folders and choose **Smart Bin**, then add rules: tags, folder, favorite, rating, color label, colors in the image, type (image, GIF, video), file extension, orientation, width, height, file size, date added, date created and name. Show items that match **all** the rules or **any** of them. The editor shows how many items match, with a preview, while you change the rules (⌘Enter / Ctrl+Enter saves). Smart Bins sit in a **Smart Bins** folder at the top of Folders, which shows up as soon as there is one. Double-click a Smart Bin (or right-click → Edit Rules…) to change it; right-click also has Rename…, Duplicate and Delete. They sync to your other computers like folders.
+- **Smart Bins in the right panel work like folders**: cover (with **Set as Smart Bin Cover** in the right-click menu, and Edit to move and zoom it), color, notes, the rules written out with an **Edit rules…** button, item count, total size, creation date and **Export smart bin as ZIP**.
+- **Grid view**: a third view next to the mosaic and the single item, with every item in a square, cropped to fill it. **J** shows or hides information under each square. With information on, what it shows depends on the thumbnail size:
+  - small: name, dimensions, stars and how many tags;
+  - medium: name, file type, dimensions, file size, stars and how many tags;
+  - large: name, file type, dimensions, aspect ratio, file size, stars, date added and the tags themselves.
+- **Move between items with the keyboard everywhere**: in the grid and the mosaic, **↑/↓** (or **W/S**) go to the item right above or below, and **←/→** (or **A/D**) to the previous and next. Shift extends the selection.
+- **Special themes**: Settings → General → **Special themes**: **Hacker** (black, phosphor green, monospaced), **Amber** (an old amber terminal, monospaced), **Darkroom** (almost black, with a single red safelight accent so only the pictures show) and **Synthwave** (night purple with neon pink). Pick Dark, Light or Match system to go back.
+- **Computer names**: each computer that syncs a catalog now has a name, starting with the one the system gives it. Rename it in the right panel's catalog overview (the pencil, or double-click). Names sync, so every computer shows the same ones. Computers still on an older version show as "Computer" plus an id until they update.
+- **Drag items onto a tag or onto Favorites** in the left sidebar to tag them or mark them as favorites, like dropping them on a folder. Files dragged in from outside the app and dropped on a tag or on Favorites are imported with that tag or as favorites.
+- **Single view zoom from the mouse**: **double-click** switches between Fit and 100%. **Hold Space and drag** to move around. **Hold Alt (⌘ on macOS) and drag** to zoom: up or right zooms in, down or left zooms out, around the point you clicked. A plain click or drag does nothing.
+- **Narrow windows**: the full layout is kept down to a narrower width; below that, the side panels hide by themselves (like focus mode) and the top bar and the filter bar get compact step by step. The panel buttons still open a panel over the gallery; it closes again when you click outside it or press Esc.
+- **The window title** shows the version and the open catalog, for example "Collector 0.2.0 — Default 1.0" (Windows shows it in the title bar).
+- **Explanations on hover** for All Items, Recently Added (items added in the last 7 days), Favorites, Uncategorized, Untagged and Possible Duplicates.
+- **A safety net for updates**: if an update is downloaded but Collector opens again still on the older version (an antivirus or Windows stopped the installer, for example), a card says so and offers to download the installer from GitHub or to try again.
+
+### Changed
+- **New filter bar**: the search box takes all the free space, the filter buttons never change size (an active filter only turns its button yellow; hover it to see what it filters by) and **Clear** is always at the end: greyed out when there is nothing to clear, red when there is. Nothing moves when you filter. When the window is narrow the buttons show only their icons instead of wrapping onto a second line.
+- **Tags filter menu**: when tags are checked, a **Filtering by** section at the top lists them (with an × on each and **Clear tags**) and says whether items need any or all of them. Checked options stand out in the Label and Type menus too.
+- **Add Tag… works like the tag box in the right panel**: it is the same control, with live search, suggestions ranked by how well they match and how much they are used, ↑/↓, Enter, Tab and commas.
+- **Aspect ratios read better**: in whole numbers when they are simple (4:5, 16:9, 3:2), the common ratio when a picture is within 1% of it, "≈" when it is close (≈ 1:1), and film formats by their usual name (2.35:1, 1.85:1, 2.39:1). A tall picture never reads as 0.75:1 any more.
+- **Video thumbnails no longer come out black**: Collector looks at several moments of the video and uses the first that isn't black or faded. The colors in the right panel and the color search come from all those moments, not from a single frame. Videos already in your catalogs are redone once, by themselves.
+- **View buttons**: Mosaic, Grid and Single item, in that order. The mosaic has a new icon; the old one is now the grid's. **G** opens the mosaic; the grid has no shortcut for now.
+- Smart Bin icons are grey folders, like the others.
+- The rule editor's menus are drawn in the app's theme (the system's list ignored it on Windows), with group titles in yellow.
+- The Collector name and icon at the top left sit halfway between the top of the window and All Items.
+- **Empty Trash** is red, so it's easy to spot.
+- The app icon at the top left follows the theme's accent color.
+- Yellow is now kept for what really needs attention (fewer yellow backgrounds).
+
+### Fixed
+- **Dragging items out of Collector gave them the name original.jpg.** They now come out with their real names, as copies, so editing a dragged file can never change the original in the catalog.
+- **Add Tag… showed no suggestions on Windows**: a style shared with another dialog hid the list.
+
+### Compatibility
+- The first time a catalog is opened in 0.2.0 its local index is rebuilt from the catalog (quick, nothing is lost).
+- Older versions ignore Smart Bins and computer names: they keep working with everything else in the catalog.
 
 ## 0.1.3 — 2026-12-04
 

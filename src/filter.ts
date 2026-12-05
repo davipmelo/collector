@@ -38,7 +38,8 @@ export type Source =
   | { kind: "similar" }
   | { kind: "trash" }
   | { kind: "folder"; id: string }
-  | { kind: "tag"; tag: string };
+  | { kind: "tag"; tag: string }
+  | { kind: "bin"; id: string };
 
 export interface Filters {
   text: string;
@@ -201,6 +202,8 @@ export function inSource(it: Item, src: Source, similar: Set<string> | null, now
       return it.folders.includes(src.id);
     case "tag":
       return it.tags.includes(src.tag);
+    case "bin":
+      return false; // matched with the bin's rules (see bins.ts)
   }
 }
 
@@ -305,12 +308,41 @@ export function formatDuration(s: number | null | undefined) {
   return `${m}:${sec.toString().padStart(2, "0")}`;
 }
 
+/** Film and video formats that are known by their decimal ratio (2.35:1, not 47:20). */
+const CINEMA = [1.33, 1.37, 1.43, 1.66, 1.85, 1.9, 2.0, 2.2, 2.35, 2.39, 2.4, 2.55, 2.76];
+/** The ratios people know by name, wide side first. */
+const COMMON: [number, number][] = [[1, 1], [5, 4], [4, 3], [3, 2], [16, 10], [16, 9], [2, 1], [21, 9], [3, 1]];
+
+/**
+ * The aspect ratio in whole numbers: exact when two small ones describe it (4:5, 16:9),
+ * the common ratio it is within 1% of (a 1080×1349 crop is 4:5), or "≈" the common ratio
+ * within 3% (2000×2044 is ≈ 1:1). Wide film formats keep their usual decimal name
+ * (2.35:1, 1.85:1). Anything else is a decimal with 1 on the short side (1:2.17, never 0.46:1).
+ */
 export function aspectLabel(w: number, h: number) {
   if (!w || !h) return "—";
+  const r = w / h;
+  const portrait = r < 1;
+  const wide = portrait ? 1 / r : r;
+  const show = (a: number, b: number, approx = false) => (approx ? "≈ " : "") + (portrait ? `${b}:${a}` : `${a}:${b}`);
+  const off = (x: number) => Math.abs(x - wide) / wide;
+  // Exact, small whole numbers.
   const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
   const g = gcd(w, h);
-  const a = w / g,
-    b = h / g;
-  if (a <= 32 && b <= 32) return `${a}:${b}`;
-  return `${(w / h).toFixed(2)}:1`;
+  if (w / g <= 16 && h / g <= 16) return `${w / g}:${h / g}`;
+  // A film format.
+  const film = CINEMA.find((c) => off(c) <= 0.006);
+  if (film && wide > 1.8) return portrait ? `1:${film.toFixed(2)}` : `${film.toFixed(2)}:1`;
+  // A common ratio, near enough to say it plainly, or close with "≈".
+  const near = COMMON.map(([a, b]) => ({ a, b, d: off(a / b) })).sort((x, y) => x.d - y.d)[0];
+  if (near.d <= 0.01) return show(near.a, near.b);
+  // The simplest whole numbers within 1%.
+  for (let sum = 2; sum <= 24; sum++)
+    for (let b = 1; b < sum; b++) {
+      const a = sum - b;
+      if (a >= b && gcd(a, b) === 1 && off(a / b) <= 0.01) return show(a, b);
+    }
+  if (near.d <= 0.03) return show(near.a, near.b, true);
+  if (film) return portrait ? `1:${film.toFixed(2)}` : `${film.toFixed(2)}:1`;
+  return portrait ? `1:${wide.toFixed(2)}` : `${wide.toFixed(2)}:1`;
 }

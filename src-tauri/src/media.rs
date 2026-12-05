@@ -193,19 +193,26 @@ pub fn analyze(img: &DynamicImage, dir: &Path, exif: Value) -> Result<Value> {
 }
 
 /// Media record from a preview made by the webview (videos, AVIF, HEIC, SVG).
-/// The preview is a PNG when the image has transparency, otherwise a JPEG.
-pub fn analyze_client_thumb(bytes: &[u8], w: u32, h: u32, dur: Option<f64>, dir: &Path) -> Result<Value> {
+/// The preview is a PNG when the image has transparency, otherwise a JPEG. For a video,
+/// `colors` is a strip of frames from across it, so the palette isn't one frame's (often a
+/// black or faded first one).
+pub fn analyze_client_thumb(bytes: &[u8], colors: Option<&[u8]>, w: u32, h: u32, dur: Option<f64>, dir: &Path) -> Result<Value> {
     let img = image::load_from_memory(bytes).context("reading preview")?;
+    let strip = colors.and_then(|c| image::load_from_memory(c).ok());
     let (ext, other) = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { ("png", "jpg") } else { ("jpg", "png") };
     write_atomic(&dir.join(format!("thumb.{ext}")), bytes)?;
     let _ = fs::remove_file(dir.join(format!("thumb.{other}")));
-    let small = img.thumbnail(96, 96).to_rgba8();
+    let small = strip.as_ref().unwrap_or(&img).thumbnail(192, 96).to_rgba8();
     let (palette, fam, lum) = color::analyze(&small);
-    Ok(json!({
+    let mut v = json!({
         "w": w, "h": h, "dur": dur,
         "thumb": ext,
         "pv": 2, // preview version: 2 = keeps transparency
         "palette": palette, "fam": fam, "lum": lum,
         "phash": dhash(&img),
-    }))
+    });
+    if strip.is_some() {
+        v["vf"] = json!(1); // video frames: picked from several, not the first one
+    }
+    Ok(v)
 }

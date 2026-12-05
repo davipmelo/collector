@@ -53,6 +53,18 @@ export interface Folder {
   createdAt: number | null;
 }
 
+/** A smart bin: items matching its rules (see bins.ts). */
+export interface Bin {
+  id: string;
+  name: string;
+  rules: unknown;
+  color: string | null;
+  note: string | null;
+  cover: string | null;
+  coverPos: string | null;
+  createdAt: number | null;
+}
+
 export interface LibInfo {
   path: string;
   id: string;
@@ -78,7 +90,7 @@ export interface ImportReport {
 }
 
 export interface Change {
-  x: "item" | "folder" | "tag" | "pair";
+  x: "item" | "folder" | "tag" | "pair" | "bin" | "device";
   e: string;
   f: string;
   v: unknown;
@@ -104,7 +116,7 @@ export type Provider = "drive" | "icloud" | "dropbox" | "onedrive" | "local";
 export interface CatalogStats {
   createdAt: number | null;
   provider: Provider;
-  devices: { id: string; lastChange: number | null; this: boolean }[];
+  devices: { id: string; name: string | null; lastChange: number | null; this: boolean }[];
 }
 
 export interface OfflineCheck {
@@ -140,11 +152,14 @@ export const api = {
     invoke<ImportReport>("upload_finish", { files, folderId }),
   exportZip: (ids: string[], dest: string) => invoke<number>("export_zip", { ids, dest }),
   pendingMedia: () => invoke<[string, string][]>("pending_media"),
-  setClientMedia: (id: string, thumb: string | null, width: number, height: number, duration: number | null) =>
-    invoke<void>("set_client_media", { id, thumb, width, height, duration }),
+  setClientMedia: (id: string, thumb: string | null, width: number, height: number, duration: number | null, colors: string | null = null) =>
+    invoke<void>("set_client_media", { id, thumb, colors, width, height, duration }),
   copyImage: (id: string) => invoke<void>("copy_image", { id }),
   copyPng: (pngB64: string) => invoke<void>("copy_png", { pngB64 }),
   saveDragIcon: (pngB64: string, scale = 1) => invoke<string>("save_drag_icon", { pngB64, scale }),
+  /** Copies of the items' files under their own names, to drag out of the app. */
+  dragPaths: (ids: string[]) => invoke<string[]>("drag_paths", { ids }),
+  getBins: () => invoke<Bin[]>("get_bins"),
   copyFiles: (ids: string[]) => invoke<void>("copy_files", { ids }),
   revealItem: (id: string) => invoke<void>("reveal_item", { id }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),

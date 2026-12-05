@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Heart, Palette, Search, Shapes, Star, Tag, Tags, X, Film, SlidersHorizontal } from "../icons";
 import { useStore } from "../store";
 import { FAMILIES, LABELS, activeFilterCount, type Filters, type Orientation, type Tone } from "../filter";
@@ -8,6 +8,8 @@ import { ColorPicker } from "./ColorPicker";
 /** How much of the image the exact color must cover; 0 = any amount. */
 const AMOUNT_STEPS = [0, 0.1, 0.25, 0.5, 0.75];
 const AMOUNT_LABELS: Record<number, string> = { 0: "Any", 0.1: "A little", 0.25: "Some", 0.5: "Half", 0.75: "Most" };
+/** Narrowest the search box gets before the buttons drop their names. */
+const SEARCH_MIN = 200;
 
 function toggle<T>(arr: T[], v: T): T[] {
   return arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
@@ -24,17 +26,21 @@ function Chip({
   icon: ReactNode;
   label: string;
   active: boolean;
-  summary?: ReactNode;
+  /** What is being filtered, shown on hover (the chip itself never changes size). */
+  summary?: string;
   children: ReactNode;
   wide?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="pop-anchor">
-      <button className={`chip ${active ? "active" : ""} ${open ? "open" : ""}`} onClick={() => setOpen((o) => !o)}>
+      <button
+        className={`chip ${active ? "active" : ""} ${open ? "open" : ""}`}
+        onClick={() => setOpen((o) => !o)}
+        title={active && summary ? `${label}: ${summary}` : label}
+      >
         {icon}
-        <span>{label}</span>
-        {active && summary && <span className="chip-sum">{summary}</span>}
+        <span className="chip-label">{label}</span>
       </button>
       <Popover open={open} onClose={() => setOpen(false)} className={`filter-pop ${wide ? "wide" : ""}`}>
         {children}
@@ -75,8 +81,48 @@ export function FilterBar() {
 
   const up = (p: Partial<Filters>) => set(p);
 
+  // The search box takes the room the buttons leave, so the buttons and Clear never move.
+  // The bar stays on one line: when the search box would get narrower than SEARCH_MIN, the
+  // buttons show only their icons, and get their names back as soon as there is room again.
+  const bar = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
+  const fullWidth = useRef(0);
+  const check = () => {
+    const el = bar.current;
+    if (!el) return;
+    if (compact) {
+      if (el.clientWidth >= fullWidth.current) setCompact(false);
+      return;
+    }
+    const kids = ([...el.children] as HTMLElement[]).filter((k) => k.offsetParent !== null);
+    if (!kids.length) return;
+    const cs = getComputedStyle(el);
+    const gap = parseFloat(cs.columnGap) || 0;
+    const need =
+      kids.reduce((w, k) => {
+        const m = getComputedStyle(k);
+        const kw = k.classList.contains("search") ? SEARCH_MIN : k.offsetWidth;
+        return w + kw + parseFloat(m.marginLeft) + parseFloat(m.marginRight);
+      }, 0) +
+      gap * (kids.length - 1) +
+      parseFloat(cs.paddingLeft) +
+      parseFloat(cs.paddingRight) +
+      8;
+    fullWidth.current = need;
+    const wraps = kids.some((k) => k.offsetTop > kids[0].offsetTop + 4);
+    if (wraps || el.clientWidth < need) setCompact(true);
+  };
+  useLayoutEffect(check);
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => check());
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
   return (
-    <div className="filterbar">
+    <div ref={bar} className={`filterbar ${compact ? "compact" : ""}`}>
       <div className="search">
         <Search size={14} />
         <input
@@ -97,7 +143,7 @@ export function FilterBar() {
         icon={<Star size={13} />}
         label="Rating"
         active={f.rating !== null}
-        summary={f.rating !== null ? `${f.ratingOp === ">=" ? "≥" : f.ratingOp === "<=" ? "≤" : "="} ${f.rating}` : null}
+        summary={f.rating !== null ? `${f.ratingOp === ">=" ? "≥" : f.ratingOp === "<=" ? "≤" : "="} ${f.rating}` : undefined}
       >
         <div className="pop-title">Rating</div>
         <div className="seg small">
@@ -130,24 +176,18 @@ export function FilterBar() {
         title="Show only favorites"
       >
         <Heart size={13} fill={f.favorites ? "currentColor" : undefined} />
-        <span>Favorites</span>
+        <span className="chip-label">Favorites</span>
       </button>
 
       <Chip
         icon={<Tag size={13} />}
         label="Label"
         active={f.labels.length > 0}
-        summary={
-          <span className="sum-dots">
-            {f.labels.map((l) => (
-              <i key={l} style={{ background: LABELS.find((x) => x.key === l)?.color ?? "#555" }} />
-            ))}
-          </span>
-        }
+        summary={f.labels.map((l) => (l === "none" ? "No label" : (LABELS.find((x) => x.key === l)?.label ?? l))).join(", ")}
       >
         <div className="pop-title">Color label</div>
         {[...LABELS, { key: "none", label: "No label", color: "transparent" }].map((l) => (
-          <label key={l.key} className="check-row">
+          <label key={l.key} className={`check-row ${f.labels.includes(l.key) ? "on" : ""}`}>
             <input type="checkbox" checked={f.labels.includes(l.key)} onChange={() => up({ labels: toggle(f.labels, l.key) })} />
             <i className="dot" style={{ background: l.color, borderColor: l.key === "none" ? "#666" : l.color }} />
             {l.label}
@@ -155,10 +195,15 @@ export function FilterBar() {
         ))}
       </Chip>
 
-      <Chip icon={<Film size={13} />} label="Type" active={f.kinds.length > 0} summary={f.kinds.join(", ")}>
+      <Chip
+        icon={<Film size={13} />}
+        label="Type"
+        active={f.kinds.length > 0}
+        summary={f.kinds.map((k) => (k === "image" ? "Images" : k === "gif" ? "GIFs" : "Videos")).join(", ")}
+      >
         <div className="pop-title">Type</div>
         {(["image", "gif", "video"] as const).map((k) => (
-          <label key={k} className="check-row">
+          <label key={k} className={`check-row ${f.kinds.includes(k) ? "on" : ""}`}>
             <input type="checkbox" checked={f.kinds.includes(k)} onChange={() => up({ kinds: toggle(f.kinds, k) })} />
             {k === "image" ? "Images" : k === "gif" ? "GIFs" : "Videos"}
           </label>
@@ -191,15 +236,11 @@ export function FilterBar() {
         label="Color"
         wide
         active={f.colors.length > 0 || !!f.colorHex || f.tones.length > 0}
-        summary={
-          <span className="sum-dots">
-            {f.colors.map((c) => (
-              <i key={c} style={{ background: FAMILIES.find((x) => x.key === c)?.color }} />
-            ))}
-            {f.colorHex && <i style={{ background: f.colorHex }} />}
-            {f.tones.length > 0 && <span>{f.tones.length} tone{f.tones.length > 1 ? "s" : ""}</span>}
-          </span>
-        }
+        summary={[
+          ...f.colors.map((c) => FAMILIES.find((x) => x.key === c)?.label ?? c),
+          ...(f.colorHex ? [f.colorHex] : []),
+          ...f.tones.map((t) => TONES.find((x) => x.key === t)?.label ?? t),
+        ].join(", ")}
       >
         <div className="pop-title">Dominant color</div>
         <div className="swatches">
@@ -267,8 +308,35 @@ export function FilterBar() {
         icon={<Tags size={13} />}
         label="Tags"
         active={f.tags.length > 0}
-        summary={f.tags.length === 1 ? f.tags[0] : `${f.tags.length}`}
+        summary={f.tags.join(", ")}
       >
+        {f.tags.length > 0 && (
+          <div className="tag-filtering">
+            <div className="pop-title">
+              Filtering by
+              <button className="link-btn ml-auto" onClick={() => up({ tags: [] })}>
+                Clear tags
+              </button>
+            </div>
+            <div className="tag-filtering-list">
+              {f.tags.map((t) => (
+                <span key={t} className="tag-chip">
+                  {t}
+                  <button title={`Stop filtering by ${t}`} onClick={() => up({ tags: f.tags.filter((x) => x !== t) })}>
+                    <X size={11} />
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="muted small">
+              {f.tags.length === 1
+                ? "Showing items with this tag."
+                : f.tagMode === "any"
+                  ? "Showing items with any of these tags."
+                  : "Showing items with all of these tags."}
+            </div>
+          </div>
+        )}
         <div className="pop-title">
           Tags
           <div className="seg small inline">
@@ -285,7 +353,7 @@ export function FilterBar() {
           {allTags
             .filter(([t]) => t.toLowerCase().includes(tagQuery.toLowerCase()))
             .map(([t, c]) => (
-              <label key={t} className="check-row">
+              <label key={t} className={`check-row ${f.tags.includes(t) ? "on" : ""}`}>
                 <input type="checkbox" checked={f.tags.includes(t)} onChange={() => up({ tags: toggle(f.tags, t) })} />
                 {t}
                 <span className="muted ml-auto">{c}</span>
@@ -313,11 +381,15 @@ export function FilterBar() {
         <input className="pop-input" placeholder="e.g. pinterest" value={f.site} onChange={(e) => up({ site: e.target.value })} />
       </Chip>
 
-      {n > 0 && (
-        <button className="clear-btn" onClick={() => useStore.getState().resetFilters()}>
-          <X size={13} /> Clear
-        </button>
-      )}
+      <button
+        className={`chip clear-btn ${n > 0 ? "armed" : ""}`}
+        disabled={n === 0}
+        title={n > 0 ? `Clear all filters (${n})` : "No filters to clear"}
+        onClick={() => useStore.getState().resetFilters()}
+      >
+        <X size={13} />
+        <span className="chip-label">Clear</span>
+      </button>
     </div>
   );
 }

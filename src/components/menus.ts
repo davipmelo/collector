@@ -23,6 +23,8 @@ import {
 import { useStore } from "../store";
 import { LABELS } from "../filter";
 import { undoGroup } from "../history";
+import { changeBin, deleteBin, duplicateBin, parseRules, updateBin } from "../bins";
+import type { Bin } from "../api";
 
 const mod = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl+";
 
@@ -120,6 +122,18 @@ export function itemMenu(x: number, y: number, clickedId: string) {
         })),
       ],
     });
+    if (src.kind === "bin" && !many) {
+      const bin = s.bins.find((b) => b.id === src.id);
+      if (bin)
+        entries.push({
+          label: "Set as Smart Bin Cover",
+          onClick: () =>
+            undoGroup("smart bin cover", async () => {
+              await changeBin(bin, "cover", first.id);
+              await changeBin({ ...bin, cover: first.id }, "coverPos", null);
+            }),
+        });
+    }
     if (src.kind === "folder" && !many) {
       entries.push({
         label: "Set as Folder Cover",
@@ -166,32 +180,9 @@ function newFolderWith(ids: string[]) {
   });
 }
 
-/** Ask for one or more tags (comma separated) and add them to the items. */
-/** Every tag in the catalog: the declared ones and those on items. */
-function allTags(): string[] {
-  const s = useStore.getState();
-  const set = new Set(s.tagList);
-  for (const it of s.items) if (it.deletedAt === null) for (const t of it.tags) set.add(t);
-  return [...set].sort((a, b) => a.localeCompare(b));
-}
-
+/** The Add Tag… dialog: same tag box as the right panel. */
 function addTagTo(ids: string[]) {
-  useUi.getState().askText(
-    ids.length > 1 ? `Add tag to ${ids.length} items` : "Add tag",
-    "",
-    "Add",
-    async (text) => {
-      // A name typed in another case is the existing tag, not a new one.
-      const known = new Map(allTags().map((t) => [t.toLowerCase(), t]));
-      const tags = [...new Set(text.split(",").map((t) => t.trim()).filter(Boolean).map((t) => known.get(t.toLowerCase()) ?? t))];
-      if (!tags.length) return;
-      const s = useStore.getState();
-      await undoGroup("add tag", async () => {
-        for (const t of tags) await s.change(ids, `tag:${t}`, true);
-      });
-    },
-    allTags,
-  );
+  useUi.getState().openTagDialog(ids);
 }
 
 export function folderMenu(x: number, y: number, id: string, name: string) {
@@ -223,6 +214,20 @@ export function tagMenu(x: number, y: number, tag: string) {
     { label: "Rename Tag…", onClick: () => renameTag(tag) },
     { divider: true },
     { label: "Delete Tag…", danger: true, onClick: () => deleteTag(tag) },
+  ]);
+}
+
+export function binMenu(x: number, y: number, bin: Bin) {
+  useUi.getState().openMenu(x, y, [
+    { label: "Edit Rules…", onClick: () => useUi.getState().openBinEditor({ id: bin.id }) },
+    {
+      label: "Rename…",
+      onClick: () =>
+        useUi.getState().askText("Rename smart bin", bin.name, "Rename", (name) => updateBin(bin, name.trim() || bin.name, parseRules(bin.rules))),
+    },
+    { label: "Duplicate", onClick: () => duplicateBin(bin) },
+    { divider: true },
+    { label: "Delete Smart Bin", danger: true, onClick: () => deleteBin(bin) },
   ]);
 }
 

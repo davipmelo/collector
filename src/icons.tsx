@@ -68,3 +68,31 @@ export const Upload = wrap(P.UploadSimple);
 export const X = wrap(P.X);
 export const ZoomIn = wrap(P.MagnifyingGlassPlus);
 export const ZoomOut = wrap(P.MagnifyingGlassMinus);
+
+// Smart bins: the group in the sidebar and each bin.
+export const SmartFolder = wrap(P.Folder);
+/** A smart bin: a folder with three filter lines inside, drawn like Phosphor's regular weight. */
+export function SmartBin({ size = 16, ...rest }: { size?: number; className?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 256 256" fill="none" stroke="currentColor" strokeWidth={16} strokeLinecap="round" strokeLinejoin="round" {...rest}>
+      <path d="M216,72H130.67L102.93,51.2a16.12,16.12,0,0,0-9.6-3.2H40A16,16,0,0,0,24,64V200a16,16,0,0,0,16,16H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72Z" />
+      <line x1="84" y1="116" x2="172" y2="116" />
+      <line x1="100" y1="146" x2="156" y2="146" />
+      <line x1="116" y1="176" x2="140" y2="176" />
+    </svg>
+  );
+}
+export const Sparkle = wrap(P.Sparkle);
+export const DotsThree = wrap(P.DotsThree);
+
+/** Mosaic: columns of pictures of different heights (the grid is LayoutGrid's even squares). */
+export function Mosaic({ size = 16, ...rest }: { size?: number; className?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 256 256" fill="none" stroke="currentColor" strokeWidth={16} strokeLinejoin="round" {...rest}>
+      <rect x="40" y="40" width="72" height="104" rx="8" />
+      <rect x="40" y="160" width="72" height="56" rx="8" />
+      <rect x="144" y="40" width="72" height="56" rx="8" />
+      <rect x="144" y="112" width="72" height="104" rx="8" />
+    </svg>
+  );
+}

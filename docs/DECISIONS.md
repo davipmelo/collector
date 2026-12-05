@@ -32,3 +32,9 @@
 | 2026-12-04 | Duplicatas: lista de grupos no mosaico, comparação grande na imagem única | Pedido do usuário: as duas formas |
 | 2026-12-04 | Cor de fundo da galeria vale para o app todo (não por pasta) | Confirmado pelo usuário |
 | 2026-12-04 | Dropdowns desenhados pelo app (componente Select), não o `<select>` do sistema | A lista do sistema ignora o tema no Windows |
+| 2026-12-05 | Smart Bins como entidade no log (`x: "bin"`: name, rules, color, note, cover, coverPos, deleted); ficam dentro de "Smart Bins", no topo de Folders | Sincronizam como pastas; pedido do usuário (estilo Eagle) |
+| 2026-12-05 | Nome de cada computador no log (`x: "device"`, campo `name`); começa com o nome do sistema | Renomeável e igual em todos os computadores |
+| 2026-12-05 | Arrastar para fora gera cópias com o nome real (não hard links) | Editar o arquivo arrastado nunca altera o original do catálogo |
+| 2026-12-05 | Amarelo só para o que precisa de destaque; evitar fundos amarelos | Pedido do usuário: regra geral daqui para frente |
+| 2026-12-05 | Barra de filtros: busca ocupa o espaço livre, botões com tamanho fixo e Clear sempre visível | Nada muda de lugar ao filtrar |
+| 2026-12-05 | 0.1.4 lançada como 0.2.0 | Pedido do usuário: atualização grande |

@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Heart, ImageOff, Play } from "../icons";
+import { Heart, ImageOff, Play, Tag } from "../icons";
 import { originalUrl, thumbUrl, type Item, type LibInfo } from "../api";
-import { dims, formatDuration } from "../filter";
+import { aspectLabel, dims, formatBytes, formatDuration } from "../filter";
 import { useStore, type Playback } from "../store";
 import { dragOut, targetIds } from "../actions";
 import { itemMenu } from "./menus";
@@ -11,6 +11,14 @@ import { isZoomWheel } from "../platform";
 import { thumbSrc, warm } from "../thumbCache";
 
 const PAD = 18;
+/**
+ * Height of the caption under a grid square. With information on, how much it shows depends
+ * on how wide the squares are: 1 small, 2 medium, 3 large (see Caption).
+ */
+const CAPTION_H = [0, 62, 62, 86];
+function captionLevel(info: boolean, colW: number) {
+  return !info ? 0 : colW < 150 ? 1 : colW < 235 ? 2 : 3;
+}
 
 /** Where each source (folder, tag, All Items…) was scrolled to, so going back lands there. */
 const savedScroll = new Map<string, number>();
@@ -24,6 +32,13 @@ interface Pos {
   h: number;
 }
 
+/**
+ * Moving up and down with the keyboard: the item right above or below one, as laid out on
+ * screen (in the grid, the same column one row away; in the mosaic, the neighbour in the same
+ * column). The gallery fills this in; null when there is none that way.
+ */
+export const galleryNav: { vertical: ((id: string, dir: 1 | -1) => string | null) | null } = { vertical: null };
+
 export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -31,6 +46,8 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
   const zoom = useStore((s) => s.prefs.zoom);
   const GAP = useStore((s) => s.prefs.tileGap);
   const radius = useStore((s) => s.prefs.tileRadius);
+  const square = useStore((s) => s.prefs.gallery === "grid");
+  const infoOn = useStore((s) => s.prefs.gallery === "grid" && s.prefs.gridInfo > 0);
   const lib = useStore((s) => s.lib)!;
   const playback = useStore((s) => s.prefs.playback);
   const selection = useStore((s) => s.selection);
@@ -80,10 +97,19 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
     return () => el.removeEventListener("wheel", wheel);
   }, []);
 
+  const cols = Math.max(1, Math.floor((width + GAP) / (zoom + GAP)));
+  const colW = (width - GAP * (cols - 1)) / cols;
+  const info = captionLevel(infoOn, colW);
   const layout = useMemo(() => {
     if (width <= 0) return { pos: [] as Pos[], total: 0 };
-    const cols = Math.max(1, Math.floor((width + GAP) / (zoom + GAP)));
-    const colW = (width - GAP * (cols - 1)) / cols;
+    if (square) {
+      // Grid: every item in a square (cropped to fill it), plus its caption, row by row.
+      const rowH = colW + CAPTION_H[info];
+      const rowGap = GAP + (info ? 4 : 0);
+      const pos = items.map((_, i) => ({ x: (i % cols) * (colW + GAP), y: Math.floor(i / cols) * (rowH + rowGap), w: colW, h: rowH }));
+      const rows = Math.ceil(items.length / cols);
+      return { pos, total: Math.max(0, rows * (rowH + rowGap) - rowGap) };
+    }
     const heights = new Array(cols).fill(0);
     const pos = items.map((it) => {
       const [w, h] = dims(it);
@@ -96,9 +122,33 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
       return p;
     });
     return { pos, total: Math.max(0, ...heights) };
-  }, [items, width, zoom, GAP]);
+  }, [items, width, zoom, GAP, square, info]);
 
   zoomRef.current = { zoom, total: layout.total + PAD * 2 };
+
+  useEffect(() => {
+    if (hidden) return;
+    galleryNav.vertical = (id, dir) => {
+      const i = items.findIndex((it) => it.id === id);
+      const p = layout.pos[i];
+      if (!p) return null;
+      const cx = p.x + p.w / 2;
+      let best = -1;
+      let bestD = Infinity;
+      layout.pos.forEach((q, j) => {
+        if (j === i || cx < q.x - 1 || cx > q.x + q.w + 1) return;
+        const d = dir === 1 ? q.y - (p.y + p.h) : p.y - (q.y + q.h);
+        if (d > -2 && d < bestD) {
+          bestD = d;
+          best = j;
+        }
+      });
+      return best >= 0 ? items[best].id : null;
+    };
+    return () => {
+      galleryNav.vertical = null;
+    };
+  }, [items, layout, hidden]);
   useLayoutEffect(() => {
     const el = ref.current;
     const a = anchor.current;
@@ -200,7 +250,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
 
   return (
     <div
-      className={`mosaic ${hidden ? "under" : ""}`}
+      className={`mosaic ${hidden ? "under" : ""} ${square ? "grid" : ""}`}
       ref={ref}
       aria-hidden={hidden || undefined}
       style={{ "--tile-radius": `${radius}px` } as React.CSSProperties}
@@ -229,6 +279,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
               thumbVersion={thumbVersion}
               onClick={onTileClick}
               onOpen={onOpen}
+              info={info}
             />
           );
         })}
@@ -248,9 +299,11 @@ interface TileProps {
   thumbVersion: number;
   onClick: (e: React.MouseEvent, id: string) => void;
   onOpen: (id: string) => void;
+  /** Grid caption: 0 none, 1 name, 2 name and details. */
+  info: number;
 }
 
-const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, focused, thumbVersion, onClick, onOpen }: TileProps) {
+const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, focused, thumbVersion, onClick, onOpen, info }: TileProps) {
   const [hover, setHover] = useState(false);
   const [failed, setFailed] = useState(false);
   const down = useRef<{ x: number; y: number } | null>(null);
@@ -278,7 +331,7 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
 
   return (
     <div
-      className={`tile ${selected ? "selected" : ""} ${focused ? "focused" : ""}`}
+      className={`tile ${selected ? "selected" : ""} ${focused ? "focused" : ""} ${info ? "with-info" : ""}`}
       style={{ transform: `translate(${pos.x + PAD}px, ${pos.y + PAD}px)`, width: pos.w, height: pos.h }}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => {
@@ -308,6 +361,7 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
         itemMenu(e.clientX, e.clientY, item.id);
       }}
     >
+      <div className="tile-media" style={info ? { height: pos.w } : undefined}>
       {content}
       <div className="tile-badges">
         {item.kind === "video" && (
@@ -325,17 +379,85 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
         )}
         {label && <span className="mark dot" style={{ background: label }} />}
       </div>
-      {item.rating > 0 && (
+      {item.rating > 0 && !info && (
         <div className="tile-stars">
           {Array.from({ length: item.rating }, (_, i) => (
             <StarIcon key={i} filled size={11} />
           ))}
         </div>
       )}
-      <div className="tile-name">{item.name}</div>
+      {!info && <div className="tile-name">{item.name}</div>}
+      </div>
+      {info > 0 && <Caption item={item} level={info} />}
     </div>
   );
 });
+
+/** "12 Mar", or "12 Mar 2024" in another year. */
+function shortDate(ms: number) {
+  const d = new Date(ms);
+  const opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" };
+  if (d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
+  return d.toLocaleDateString(undefined, opts);
+}
+
+/**
+ * What the grid shows under a square, more as the squares get wider:
+ * 1 (small): name · dimensions · stars and tag count
+ * 2 (medium): name · type, dimensions, file size · stars and tag count
+ * 3 (large): name · type, dimensions, aspect ratio, file size · stars and date added · the tags
+ */
+function Caption({ item, level }: { item: Item; level: number }) {
+  const [w, h] = dims(item);
+  const size = w > 0 && h > 0 ? `${w}×${h}` : null;
+  const stars = (
+    <span className="cap-stars">
+      {Array.from({ length: 5 }, (_, i) => (
+        <StarIcon key={i} filled={i < item.rating} size={10} />
+      ))}
+    </span>
+  );
+  return (
+    <div className="tile-caption">
+      <div className="cap-name" title={`${item.name}.${item.ext}`}>
+        {item.name}
+      </div>
+      <div className="cap-meta">
+        {level > 1 && <span className="cap-ext">{item.ext.toUpperCase()}</span>}
+        {size && <span>{size}</span>}
+        {level > 2 && size && <span className="cap-dim">{aspectLabel(w, h)}</span>}
+        {level > 1 && <span className="cap-size">{formatBytes(item.size)}</span>}
+      </div>
+      <div className="cap-meta">
+        {stars}
+        {level > 2 ? (
+          <span className="cap-right" title="Date added">
+            {shortDate(item.importedAt)}
+          </span>
+        ) : (
+          item.tags.length > 0 && (
+            <span className="cap-right" title={item.tags.join(", ")}>
+              <Tag size={10} /> {item.tags.length}
+            </span>
+          )
+        )}
+      </div>
+      {level > 2 && (
+        <div className="cap-tags" title={item.tags.join(", ")}>
+          {item.tags.length ? (
+            item.tags.map((t) => (
+              <span key={t} className="cap-tag">
+                {t}
+              </span>
+            ))
+          ) : (
+            <span className="cap-none">No tags</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /**
  * A muted looping video in the mosaic. WebKit sometimes stalls a looping video (above all

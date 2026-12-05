@@ -9,7 +9,7 @@ mod storage;
 
 use base64::Engine;
 use importer::{ImportReport, Incoming};
-use library::{FolderDto, ItemDto, LibInfo, Library};
+use library::{BinDto, FolderDto, ItemDto, LibInfo, Library};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -69,7 +69,13 @@ impl AppState {
 fn open_at(app: &AppHandle, state: &AppState, path: &Path) -> Res<LibInfo> {
     let root = library::resolve_root(path).map_err(anyerr)?;
     let device = state.config.lock().unwrap_or_else(|e| e.into_inner()).device_id.clone();
-    let lib = Library::open(&root, &state.index_dir, &device).map_err(anyerr)?;
+    let mut lib = Library::open(&root, &state.index_dir, &device).map_err(anyerr)?;
+    // Give this computer a readable name in the catalog the first time it opens it.
+    if !lib.device_names().map(|n| n.contains_key(&device)).unwrap_or(true) {
+        if let Some(name) = computer_name() {
+            let _ = lib.set_many(vec![("device".into(), device.clone(), "name".into(), json!(name))]);
+        }
+    }
     let info = lib.info();
     app.asset_protocol_scope()
         .allow_directory(&root, true)
@@ -85,6 +91,24 @@ fn open_at(app: &AppHandle, state: &AppState, path: &Path) -> Res<LibInfo> {
     }
     state.save_config();
     Ok(info)
+}
+
+/// The name the system gives this computer ("MacBook Pro de Davi", "DAVI-PC").
+fn computer_name() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("scutil").args(["--get", "ComputerName"]).output() {
+            let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if out.status.success() && !name.is_empty() {
+                return Some(name);
+            }
+        }
+    }
+    ["COMPUTERNAME", "HOSTNAME"]
+        .iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .map(|n| n.trim().to_string())
+        .find(|n| !n.is_empty())
 }
 
 #[derive(Serialize)]
@@ -179,6 +203,8 @@ fn rename_library(app: AppHandle, state: State<AppState>, name: String) -> Res<L
 #[serde(rename_all = "camelCase")]
 struct DeviceInfo {
     id: String,
+    /// The name given to the computer, if any.
+    name: Option<String>,
     /// Last change this computer wrote, ms since epoch.
     last_change: Option<i64>,
     this: bool,
@@ -204,6 +230,7 @@ fn mtime_ms(m: &std::fs::Metadata) -> Option<i64> {
 fn catalog_stats(state: State<AppState>) -> Res<CatalogStats> {
     let root = current_root(&state)?;
     let me = state.config.lock().unwrap_or_else(|e| e.into_inner()).device_id.clone();
+    let names = state.with_lib(|l| l.device_names()).unwrap_or_default();
     let created_at = std::fs::read(root.join("library.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
@@ -222,7 +249,7 @@ fn catalog_stats(state: State<AppState>) -> Res<CatalogStats> {
                 .flatten()
                 .filter_map(|f| f.metadata().ok().and_then(|m| mtime_ms(&m)))
                 .max();
-            devices.push(DeviceInfo { this: id == me, id, last_change });
+            devices.push(DeviceInfo { this: id == me, name: names.get(&id).cloned(), id, last_change });
         }
     }
     devices.sort_by(|a, b| b.this.cmp(&a.this).then(b.last_change.cmp(&a.last_change)));
@@ -281,6 +308,11 @@ fn get_folders(state: State<AppState>) -> Res<Vec<FolderDto>> {
 }
 
 #[tauri::command]
+fn get_bins(state: State<AppState>) -> Res<Vec<BinDto>> {
+    state.with_lib(|l| l.bins())
+}
+
+#[tauri::command]
 fn get_tags(state: State<AppState>) -> Res<Vec<String>> {
     state.with_lib(|l| l.tags())
 }
@@ -305,6 +337,8 @@ fn apply_changes(state: State<AppState>, changes: Vec<Change>) -> Res<()> {
             "folder" => library::FOLDER_FIELDS.contains(&c.f.as_str()),
             "tag" => c.f == "live" && !c.e.trim().is_empty(),
             "pair" => c.f == "notDup" && c.e.split('|').filter(|s| !s.is_empty()).count() == 2,
+            "bin" => library::BIN_FIELDS.contains(&c.f.as_str()) && !c.e.trim().is_empty(),
+            "device" => c.f == "name" && !c.e.trim().is_empty(),
             _ => false,
         };
         if !ok {
@@ -529,6 +563,7 @@ async fn set_client_media(
     app: AppHandle,
     id: String,
     thumb: Option<String>,
+    colors: Option<String>,
     width: u32,
     height: u32,
     duration: Option<f64>,
@@ -538,8 +573,10 @@ async fn set_client_media(
         let dir = state.with_lib(|l| Ok(l.item_dir(&id)))?;
         let media = match thumb {
             Some(b64) => {
-                let bytes = base64::engine::general_purpose::STANDARD.decode(b64).map_err(err)?;
-                media::analyze_client_thumb(&bytes, width, height, duration, &dir).map_err(anyerr)?
+                let b64d = base64::engine::general_purpose::STANDARD;
+                let bytes = b64d.decode(b64).map_err(err)?;
+                let strip = colors.and_then(|c| b64d.decode(c).ok());
+                media::analyze_client_thumb(&bytes, strip.as_deref(), width, height, duration, &dir).map_err(anyerr)?
             }
             None => json!({ "w": width, "h": height, "dur": duration, "thumb": null, "error": true }),
         };
@@ -625,13 +662,49 @@ fn save_drag_icon(state: State<AppState>, png_b64: String, scale: Option<u32>) -
     Ok(path.to_string_lossy().to_string())
 }
 
+/// Copies of the items' files under their own names ("Sunset.jpg", not "original.jpg"), for
+/// dragging them out of the app or copying them to the clipboard. Each copy is in a folder of its
+/// own, so two items with the same name don't overwrite each other. They are real copies (not
+/// links), so editing a dragged-out file can never change the original in the catalog; on macOS
+/// the copy is a clone, which takes no time or space.
+fn named_copies(state: &AppState, ids: &[String]) -> Res<Vec<String>> {
+    let list = state.with_lib(|l| l.export_list(ids))?;
+    let base = state.uploads_dir.with_file_name("named-files");
+    // Copies from earlier drags: keep the last hour's (a drop may still be copying from them).
+    if let Ok(old) = std::fs::read_dir(&base) {
+        let hour = Duration::from_secs(3600);
+        for d in old.flatten() {
+            let stale = d.metadata().and_then(|m| m.modified()).map(|t| t.elapsed().unwrap_or_default() > hour).unwrap_or(true);
+            if stale {
+                let _ = std::fs::remove_dir_all(d.path());
+            }
+        }
+    }
+    let batch = base.join(uuid::Uuid::new_v4().simple().to_string());
+    let mut out = Vec::new();
+    for (i, (src, name)) in list.into_iter().enumerate() {
+        let clean: String = name
+            .chars()
+            .map(|c| if ['<', '>', ':', '"', '/', '\\', '|', '?', '*'].contains(&c) || c.is_control() { '_' } else { c })
+            .collect();
+        let clean = clean.trim().trim_end_matches('.').to_string();
+        let dir = batch.join(i.to_string());
+        std::fs::create_dir_all(&dir).map_err(err)?;
+        let dest = dir.join(if clean.is_empty() { format!("item-{i}") } else { clean });
+        std::fs::copy(&src, &dest).map_err(|e| format!("Could not prepare {}: {e}", src.display()))?;
+        out.push(dest.to_string_lossy().to_string());
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn drag_paths(state: State<AppState>, ids: Vec<String>) -> Res<Vec<String>> {
+    named_copies(&state, &ids)
+}
+
 #[tauri::command]
 fn copy_files(state: State<AppState>, ids: Vec<String>) -> Res<()> {
-    let paths = state.with_lib(|l| {
-        ids.iter()
-            .map(|id| l.original_path(id).map(|p| p.to_string_lossy().to_string()))
-            .collect::<anyhow::Result<Vec<_>>>()
-    })?;
+    let paths = named_copies(&state, &ids)?;
     clip::copy_files(paths).map_err(anyerr)
 }
 
@@ -793,6 +866,8 @@ pub fn run() {
             get_items,
             get_folders,
             get_tags,
+            get_bins,
+            drag_paths,
             apply_changes,
             create_folder,
             import_paths,

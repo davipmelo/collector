@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BrandMark } from "./common";
 import {
   ChevronDown,
@@ -13,22 +13,26 @@ import {
   Images,
   Plus,
   Settings,
+  SmartBin,
+  SmartFolder,
   Tag,
   Trash2,
 } from "../icons";
-import type { Folder } from "../api";
+import type { Bin, Folder } from "../api";
+import { binMatcher, folderTree, parseRules } from "../bins";
 import type { Source } from "../filter";
 import { useStore } from "../store";
-import { newFolder, newTag } from "../actions";
+import { newFolder, newTag, useUi } from "../actions";
 import { catalogMenu } from "../catalog";
-import { folderMenu, tagMenu, trashMenu } from "./menus";
-import { folderColor } from "../folderColor";
+import { binMenu, folderMenu, tagMenu, trashMenu } from "./menus";
+import { FOLDER_COLORS, folderColor } from "../folderColor";
 import { useDrop } from "./dropState";
 
 function same(a: Source, b: Source) {
   if (a.kind !== b.kind) return false;
   if (a.kind === "folder" && b.kind === "folder") return a.id === b.id;
   if (a.kind === "tag" && b.kind === "tag") return a.tag === b.tag;
+  if (a.kind === "bin" && b.kind === "bin") return a.id === b.id;
   return true;
 }
 
@@ -38,17 +42,29 @@ function NavItem({
   count,
   source,
   extra,
+  drop,
+  hint,
 }: {
   icon: React.ReactNode;
   label: string;
   count?: number;
   source: Source;
   extra?: React.ReactNode;
+  /** Items can be dropped here: "tag:<name>" or "favorites". */
+  drop?: string;
+  /** What this list holds, shown on hover. */
+  hint?: string;
 }) {
   const current = useStore((s) => s.source);
+  const dropOn = useDrop((s) => (drop ? s.target === drop : false));
   const active = same(current, source);
   return (
-    <div className={`nav-item ${active ? "active" : ""}`} onClick={() => useStore.getState().setSource(source)}>
+    <div
+      className={`nav-item ${active ? "active" : ""} ${dropOn ? "drop" : ""}`}
+      data-drop={drop}
+      title={hint}
+      onClick={() => useStore.getState().setSource(source)}
+    >
       <span className="nav-icon">{icon}</span>
       <span className="nav-label">{label}</span>
       {extra}
@@ -64,6 +80,21 @@ export function Sidebar() {
   const lib = useStore((s) => s.lib)!;
   const platform = useStore((s) => s.app?.platform);
   const [tagQuery, setTagQuery] = useState("");
+  const [newAt, setNewAt] = useState<{ x: number; y: number } | null>(null);
+  const bins = useStore((s) => s.bins);
+  const binsOpen = useStore((s) => s.expanded["smart-bins"] !== false);
+  // How many items each smart bin has right now.
+  const binCounts = useMemo(() => {
+    const tree = folderTree(folders);
+    const m = new Map<string, number>();
+    for (const b of bins) {
+      const test = binMatcher(parseRules(b.rules), tree);
+      let n = 0;
+      for (const it of items) if (test(it)) n++;
+      m.set(b.id, n);
+    }
+    return m;
+  }, [bins, items, folders]);
   // Number of groups of look-alike items (searched in the background).
   const dupGroups = useStore((s) => s.similarGroups?.length ?? null);
 
@@ -134,12 +165,12 @@ export function Sidebar() {
 
       <div className="side-scroll">
         <div className="side-section">
-          <NavItem icon={<Images size={15} />} label="All Items" count={counts.all} source={{ kind: "all" }} />
-          <NavItem icon={<Clock size={15} />} label="Recently Added" count={counts.recent} source={{ kind: "recent" }} />
-          <NavItem icon={<Heart size={15} />} label="Favorites" count={counts.favorites} source={{ kind: "favorites" }} />
-          <NavItem icon={<FolderX size={15} />} label="Uncategorized" count={counts.uncategorized} source={{ kind: "uncategorized" }} />
-          <NavItem icon={<Hash size={15} />} label="Untagged" count={counts.untagged} source={{ kind: "untagged" }} />
-          <NavItem icon={<Copy size={15} />} label="Possible Duplicates" count={dupGroups ?? undefined} source={{ kind: "similar" }} />
+          <NavItem icon={<Images size={15} />} label="All Items" count={counts.all} source={{ kind: "all" }} hint="Everything in this catalog, except what is in Trash" />
+          <NavItem icon={<Clock size={15} />} label="Recently Added" count={counts.recent} source={{ kind: "recent" }} hint="Items added to the catalog in the last 7 days" />
+          <NavItem icon={<Heart size={15} />} label="Favorites" count={counts.favorites} source={{ kind: "favorites" }} drop="favorites" hint="Items marked as favorite (P adds, U removes). Drop items here to add them" />
+          <NavItem icon={<FolderX size={15} />} label="Uncategorized" count={counts.uncategorized} source={{ kind: "uncategorized" }} hint="Items that are not in any folder" />
+          <NavItem icon={<Hash size={15} />} label="Untagged" count={counts.untagged} source={{ kind: "untagged" }} hint="Items that have no tags yet" />
+          <NavItem icon={<Copy size={15} />} label="Possible Duplicates" count={dupGroups ?? undefined} source={{ kind: "similar" }} hint="Groups of items that look the same or nearly the same, to review and clean up" />
           <div
             onContextMenu={(e) => {
               e.preventDefault();
@@ -153,14 +184,68 @@ export function Sidebar() {
         <div className="side-section">
           <div className="side-head">
             <span>Folders</span>
-            <button className="icon-btn" title="New folder" onClick={() => newFolder(null)}>
+            <button
+              className="icon-btn"
+              title="New folder or smart bin"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setNewAt(newAt ? null : { x: r.left, y: r.bottom + 6 });
+              }}
+            >
               <Plus size={14} />
             </button>
+            {newAt && (
+              <NewChooser at={newAt} onClose={() => setNewAt(null)}>
+                <button className="new-pop-row" onClick={() => (setNewAt(null), newFolder(null))}>
+                  <span className="new-pop-icon">
+                    <FolderIcon size={18} />
+                  </span>
+                  <span className="new-pop-text">
+                    <b>Folder</b>
+                    <span>Put items in it yourself.</span>
+                  </span>
+                </button>
+                <button className="new-pop-row" onClick={() => (setNewAt(null), useUi.getState().openBinEditor({ id: null }))}>
+                  <span className="new-pop-icon">
+                    <SmartBin size={18} />
+                  </span>
+                  <span className="new-pop-text">
+                    <b>Smart Bin</b>
+                    <span>Fills itself with the items that match your rules.</span>
+                  </span>
+                </button>
+              </NewChooser>
+            )}
           </div>
+          {bins.length > 0 && (
+            <>
+              <div
+                className="nav-item folder smart-group"
+                style={{ paddingLeft: 10 }}
+                onClick={() => useStore.getState().toggleExpanded("smart-bins", !binsOpen)}
+              >
+                <span className={`twisty ${binsOpen ? "open" : ""}`}>
+                  <ChevronRight size={12} />
+                </span>
+                <span className="nav-icon">
+                  {binsOpen ? <FolderOpen size={15} /> : <SmartFolder size={15} />}
+                </span>
+                <span className="nav-label">Smart Bins</span>
+                <span className="nav-count">{bins.length}</span>
+              </div>
+              {binsOpen && (
+                <div className="folder-children" style={{ "--guide-x": "17px" } as React.CSSProperties}>
+                  {bins.map((b) => (
+                    <BinRow key={b.id} bin={b} count={binCounts.get(b.id) ?? 0} />
+                  ))}
+                </div>
+              )}
+            </>
+          )}
           {(children.tree.get(null) ?? []).map((f) => (
             <FolderRow key={f.id} folder={f} depth={0} tree={children.tree} byId={children.byId} counts={counts.folder} />
           ))}
-          {!folders.length && (
+          {!folders.length && !bins.length && (
             <button className="side-empty" onClick={() => newFolder(null)}>
               <Plus size={13} /> Create your first folder
             </button>
@@ -192,7 +277,7 @@ export function Sidebar() {
                 tagMenu(e.clientX, e.clientY, t);
               }}
             >
-              <NavItem icon={<Tag size={14} />} label={t} count={n} source={{ kind: "tag", tag: t }} />
+              <NavItem icon={<Tag size={14} />} label={t} count={n} source={{ kind: "tag", tag: t }} drop={`tag:${t}`} />
             </div>
           ))}
           {!tagTotal && <div className="side-note">Tags you add to items show up here. Use + to create one now.</div>}
@@ -212,6 +297,59 @@ export function Sidebar() {
   );
 }
 
+/** The "+" next to Folders: a new folder or a new smart bin. */
+function NewChooser({ at, onClose, children }: { at: { x: number; y: number }; onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const down = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") (e.stopPropagation(), onClose());
+    };
+    // After the click that opened it.
+    const t = setTimeout(() => window.addEventListener("mousedown", down));
+    window.addEventListener("keydown", key, true);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("mousedown", down);
+      window.removeEventListener("keydown", key, true);
+    };
+  }, [onClose]);
+  return (
+    <div ref={ref} className="new-pop" style={{ left: Math.max(8, at.x - 12), top: at.y }}>
+      {children}
+    </div>
+  );
+}
+
+function BinRow({ bin, count }: { bin: Bin; count: number }) {
+  const active = useStore((s) => s.source.kind === "bin" && s.source.id === bin.id);
+  const binHex = FOLDER_COLORS.find((c) => c.key === bin.color)?.hex;
+  return (
+    <div
+      className={`nav-item folder ${active ? "active" : ""}`}
+      style={{ paddingLeft: 24 }}
+      title="Smart bin: double-click to edit its rules"
+      onClick={() => useStore.getState().setSource({ kind: "bin", id: bin.id })}
+      onDoubleClick={() => useUi.getState().openBinEditor({ id: bin.id })}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        binMenu(e.clientX, e.clientY, bin);
+      }}
+    >
+      <span className="twisty hidden">
+        <ChevronRight size={12} />
+      </span>
+      <span className="nav-icon" style={binHex ? { color: binHex } : undefined}>
+        <SmartBin size={15} />
+      </span>
+      <span className="nav-label">{bin.name}</span>
+      <span className="nav-count">{count}</span>
+    </div>
+  );
+}
+
 function FolderRow({
   folder,
   depth,
@@ -228,15 +366,15 @@ function FolderRow({
   const color = folderColor(folder, byId);
   const expanded = useStore((s) => s.expanded[folder.id]);
   const current = useStore((s) => s.source);
-  const dropFolder = useDrop((s) => s.folderId);
+  const dropOn = useDrop((s) => s.target === `folder:${folder.id}`);
   const kids = tree.get(folder.id) ?? [];
   const active = current.kind === "folder" && current.id === folder.id;
   return (
     <>
       <div
-        className={`nav-item folder ${active ? "active" : ""} ${dropFolder === folder.id ? "drop" : ""}`}
+        className={`nav-item folder ${active ? "active" : ""} ${dropOn ? "drop" : ""}`}
         style={{ paddingLeft: 10 + depth * 14 }}
-        data-folder-id={folder.id}
+        data-drop={`folder:${folder.id}`}
         onClick={() => useStore.getState().setSource({ kind: "folder", id: folder.id })}
         onContextMenu={(e) => {
           e.preventDefault();

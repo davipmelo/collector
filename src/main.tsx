@@ -8,7 +8,8 @@ import App from "./App";
 try {
   const theme = JSON.parse(localStorage.getItem("collector.prefs") ?? "{}").theme ?? "dark";
   const light = theme === "light" || (theme === "system" && window.matchMedia("(prefers-color-scheme: light)").matches);
-  document.documentElement.dataset.theme = light ? "light" : "dark";
+  const special = ["hacker", "amber", "darkroom", "synthwave"].includes(theme);
+  document.documentElement.dataset.theme = special ? theme : light ? "light" : "dark";
 } catch {
   document.documentElement.dataset.theme = "dark";
 }

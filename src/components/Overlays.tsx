@@ -23,7 +23,8 @@ const GAP_STEPS = [
 function nearestLabel(steps: { v: number; label: string }[], value: number) {
   return steps.reduce((a, b) => (Math.abs(b.v - value) < Math.abs(a.v - value) ? b : a)).label;
 }
-import { useUpdate } from "../updater";
+import { RELEASES_URL, useUpdate } from "../updater";
+import { TagEditor } from "./TagEditor";
 
 export function ContextMenu() {
   const menu = useUi((s) => s.menu);
@@ -132,6 +133,38 @@ export function ContextMenu() {
 function splitLast(v: string) {
   const i = v.lastIndexOf(",");
   return { before: i < 0 ? [] : v.slice(0, i).split(",").map((t) => t.trim()).filter(Boolean), last: v.slice(i + 1).trim() };
+}
+
+/** Add Tag…: the right panel's tag box, for the items the menu was opened on. */
+export function TagDialog() {
+  const ids = useUi((s) => s.tagDialog);
+  const close = () => useUi.getState().openTagDialog(null);
+  const all = useStore((s) => s.items);
+  const items = useMemo(() => {
+    if (!ids) return [];
+    const set = new Set(ids);
+    return all.filter((i) => set.has(i.id));
+  }, [ids, all]);
+  if (!ids) return null;
+  return (
+    <div className="modal-back" onMouseDown={close}>
+      <div className="modal small tag-dialog" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h2>{ids.length > 1 ? `Add tags to ${ids.length} items` : "Add tags"}</h2>
+          <button className="icon-btn" onClick={close} title="Close (Esc)">
+            <X size={15} />
+          </button>
+        </div>
+        <TagEditor items={items} inline autoFocus limit={30} onEscape={close} />
+        <div className="modal-actions">
+          <span className="muted small tag-dialog-hint">↑↓ to pick · Enter to add · Esc to close</span>
+          <button className="primary-btn" onClick={close}>
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function Prompt() {
@@ -246,15 +279,22 @@ export function Toasts() {
 
 export function DropOverlay() {
   const external = useDrop((s) => s.external);
-  const folderId = useDrop((s) => s.folderId);
+  const target = useDrop((s) => s.target);
   const folders = useStore((s) => s.folders);
   if (!external) return null;
-  const folder = folders.find((f) => f.id === folderId);
+  const folder = target?.startsWith("folder:") ? folders.find((f) => f.id === target.slice(7)) : null;
+  const text = folder
+    ? `Add to “${folder.name}”`
+    : target?.startsWith("tag:")
+      ? `Add with the tag “${target.slice(4)}”`
+      : target === "favorites"
+        ? "Add to Favorites"
+        : "Drop to add to Collector";
   return (
     <div className="drop-overlay">
       <div className="drop-card">
         <Plus size={26} />
-        <div>{folder ? `Add to “${folder.name}”` : "Drop to add to Collector"}</div>
+        <div>{text}</div>
       </div>
     </div>
   );
@@ -346,6 +386,18 @@ export function Settings() {
                     { v: "dark", label: "Dark" },
                     { v: "light", label: "Light" },
                     { v: "system", label: "Match system" },
+                  ]}
+                  onChange={(theme) => setPrefs({ theme })}
+                />
+              </Row>
+              <Row label="Special themes" hint="Picking one replaces the theme above; pick Dark, Light or Match system to go back.">
+                <Seg<Theme>
+                  value={prefs.theme}
+                  options={[
+                    { v: "hacker", label: "Hacker" },
+                    { v: "amber", label: "Amber" },
+                    { v: "darkroom", label: "Darkroom" },
+                    { v: "synthwave", label: "Synthwave" },
                   ]}
                   onChange={(theme) => setPrefs({ theme })}
                 />
@@ -577,9 +629,43 @@ export function OfflineNotice() {
   );
 }
 
-/** Shown when a new version is available. */
+/** Shown when a new version is available, or when the last update didn't install. */
 export function UpdatePrompt() {
   const u = useUpdate();
+  if (u.stuck && u.phase === "idle") {
+    return (
+      <div className="update-card">
+        <div className="update-head">
+          <Download size={16} />
+          <b>Collector {u.stuck} didn't finish installing</b>
+        </div>
+        <div className="muted small">
+          You still have {useStore.getState().app?.version ?? "an older version"}. Something stopped the installer (it
+          can be an antivirus or Windows asking for permission). Download the installer and run it yourself; your
+          catalogs are not touched.
+        </div>
+        <div className="row-gap">
+          <button
+            className="primary-btn"
+            onClick={() => {
+              api.openUrl(RELEASES_URL).catch(() => {});
+              u.dismissStuck();
+            }}
+          >
+            Download installer
+          </button>
+          {u.update && (
+            <button className="ghost-btn" onClick={() => (u.dismissStuck(), u.install())}>
+              Try again
+            </button>
+          )}
+          <button className="ghost-btn" onClick={() => u.dismissStuck()}>
+            Dismiss
+          </button>
+        </div>
+      </div>
+    );
+  }
   if (!u.update || u.dismissed === u.update.version) return null;
   const busy = u.phase === "downloading" || u.phase === "installing";
   const pct = u.total ? Math.round((u.downloaded / u.total) * 100) : null;

@@ -311,7 +311,14 @@ function ZoomImage({ item }: { item: Item }) {
   const [loaded, setLoaded] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [space, setSpace] = useState(isSpaceDown());
-  const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  // Alt (⌘ on macOS) held: dragging zooms.
+  const [zoomKey, setZoomKey] = useState(false);
+  /** Space + drag moves the image; Alt/⌘ + drag zooms around the point clicked. */
+  const drag = useRef<
+    | { mode: "pan"; x: number; y: number; px: number; py: number }
+    | { mode: "zoom"; x: number; y: number; s0: number; ux: number; uy: number; ox: number; oy: number }
+    | null
+  >(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -321,6 +328,22 @@ function ZoomImage({ item }: { item: Item }) {
     return () => ro.disconnect();
   }, []);
   useEffect(() => onSpace(setSpace), []);
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      setZoomKey(isZoomWheel(e));
+      // Alt alone would otherwise move the focus to the window menu on Windows.
+      if (e.type === "keydown" && e.key === "Alt") e.preventDefault();
+    };
+    const off = () => setZoomKey(false);
+    window.addEventListener("keydown", on);
+    window.addEventListener("keyup", on);
+    window.addEventListener("blur", off);
+    return () => {
+      window.removeEventListener("keydown", on);
+      window.removeEventListener("keyup", on);
+      window.removeEventListener("blur", off);
+    };
+  }, []);
 
   const [nw, nh] = nat[0] && nat[1] ? nat : [1600, 1200];
   const fit = Math.min((box.w - 48) / nw, (box.h - 48) / nh, 1);
@@ -401,17 +424,40 @@ function ZoomImage({ item }: { item: Item }) {
   return (
     <div
       ref={ref}
-      className={`zoom-stage ${pannable ? "pannable" : ""} ${space && pannable ? "space" : ""}`}
-      onDoubleClick={() => (zoom === null ? zoomAt(1 > fit ? 1 : fit * 2) : setZoom(null))}
+      className={`zoom-stage ${space && pannable ? "space" : ""} ${zoomKey && !space ? "scrub" : ""}`}
+      onDoubleClick={(e) => {
+        if (isZoomWheel(e) || isSpaceDown()) return;
+        if (zoom === null) zoomAt(1 > fit ? 1 : fit * 2);
+        else setZoom(null);
+      }}
       onPointerDown={(e) => {
-        // Drag (or hold Space and drag) to look around an image larger than the window.
-        if (!pannable || e.button !== 0) return;
-        drag.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
+        if (e.button !== 0) return;
+        if (isSpaceDown()) {
+          // Hold Space and drag to look around an image larger than the window.
+          if (!pannable) return;
+          drag.current = { mode: "pan", x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
+        } else if (isZoomWheel(e)) {
+          // Alt (⌘ on macOS) and drag: right or up zooms in, left or down zooms out, around the
+          // point clicked (u: that point on the image, at scale 1; o: its place from the center).
+          const r = e.currentTarget.getBoundingClientRect();
+          const ox = e.clientX - r.left - r.width / 2;
+          const oy = e.clientY - r.top - r.height / 2;
+          drag.current = { mode: "zoom", x: e.clientX, y: e.clientY, s0: scale, ux: (ox - pan.x) / scale, uy: (oy - pan.y) / scale, ox, oy };
+          e.preventDefault();
+        } else return;
         (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
       }}
       onPointerMove={(e) => {
         const d = drag.current;
-        if (d) setPan(clamp({ x: d.px + e.clientX - d.x, y: d.py + e.clientY - d.y }));
+        if (!d) return;
+        if (d.mode === "pan") {
+          setPan(clamp({ x: d.px + e.clientX - d.x, y: d.py + e.clientY - d.y }));
+          return;
+        }
+        const delta = e.clientX - d.x - (e.clientY - d.y);
+        const next = Math.min(8, Math.max(Math.min(fit, 0.05), d.s0 * Math.exp(delta * 0.006)));
+        setPan(clamp({ x: d.ox - d.ux * next, y: d.oy - d.uy * next }, next));
+        setZoom(Math.abs(next - fit) < 1e-3 ? null : next);
       }}
       onPointerUp={() => (drag.current = null)}
       onPointerCancel={() => (drag.current = null)}

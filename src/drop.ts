@@ -13,9 +13,29 @@ import { useStore } from "./store";
 
 const CHUNK = 8 * 1024 * 1024;
 
-function folderAt(target: EventTarget | null): string | null {
+/** The sidebar drop target under the pointer: "folder:<id>", "tag:<name>" or "favorites". */
+function targetAt(target: EventTarget | null): string | null {
   const el = target as HTMLElement | null;
-  return el?.closest?.<HTMLElement>("[data-folder-id]")?.dataset.folderId ?? null;
+  return el?.closest?.<HTMLElement>("[data-drop]")?.dataset.drop ?? null;
+}
+
+/** File items in a sidebar target: a folder, a tag or Favorites. */
+async function fileInto(ids: string[], target: string) {
+  const st = useStore.getState();
+  const n = ids.length > 1 ? `${ids.length} items` : "item";
+  if (target === "favorites") {
+    await st.change(ids, "flag", 1);
+    st.toast(`Added ${n} to Favorites`, "ok");
+  } else if (target.startsWith("tag:")) {
+    const tag = target.slice(4);
+    await st.change(ids, `tag:${tag}`, true);
+    st.toast(`Tagged ${n} “${tag}”`, "ok");
+  } else if (target.startsWith("folder:")) {
+    const id = target.slice(7);
+    const folder = st.folders.find((f) => f.id === id);
+    await st.change(ids, `folder:${id}`, true);
+    st.toast(`Added ${n} to “${folder?.name}”`, "ok");
+  }
 }
 
 function hasPayload(dt: DataTransfer | null) {
@@ -125,9 +145,15 @@ export async function uploadFiles(
   return api.uploadFinish(metas, folderId);
 }
 
-async function importDrop(dt: DataTransfer, folderId: string | null) {
+async function importDrop(dt: DataTransfer, target: string | null) {
   const st = useStore.getState();
+  const folderId = target?.startsWith("folder:") ? target.slice(7) : null;
   const folder = folderId ?? st.currentFolder();
+  // Dropped on a tag or Favorites: the new items get that tag or become favorites.
+  const handle = (r: ImportReport) => {
+    st.handleReport(r);
+    if (target && !folderId && r.imported.length) fileInto(r.imported, target);
+  };
   const { urls, page } = linksFrom(dt);
   const files = await filesFrom(dt);
   st.setFocusMode(false);
@@ -138,7 +164,7 @@ async function importDrop(dt: DataTransfer, folderId: string | null) {
     if (urls.length) {
       try {
         const r = await api.importUrls(urls, page, folder);
-        if (r.imported.length) return st.handleReport(r);
+        if (r.imported.length) return handle(r);
       } catch (e) {
         if (!files.length) throw e;
       }
@@ -148,7 +174,7 @@ async function importDrop(dt: DataTransfer, folderId: string | null) {
         files.map((f) => ({ blob: f, name: f.name, modified: f.lastModified || null, sourceUrl: urls[0] && /^https?:/.test(urls[0]) ? urls[0] : null })),
         folder,
       );
-      return st.handleReport(r);
+      return handle(r);
     }
     st.toast("Nothing to add from that drop", "info");
   } catch (e) {
@@ -167,35 +193,31 @@ export function installDrop(): () => void {
     if (!hasPayload(e.dataTransfer) && !isDraggingOut()) return;
     e.preventDefault();
     depth++;
-    drop.set({ external: !isDraggingOut(), folderId: folderAt(e.target) });
+    drop.set({ external: !isDraggingOut(), target: targetAt(e.target) });
   };
   const onOver = (e: DragEvent) => {
     if (!hasPayload(e.dataTransfer) && !isDraggingOut()) return;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
-    const f = folderAt(e.target);
-    if (useDrop.getState().folderId !== f) drop.set({ folderId: f });
+    const t = targetAt(e.target);
+    if (useDrop.getState().target !== t) drop.set({ target: t });
   };
   const onLeave = () => {
     depth = Math.max(0, depth - 1);
-    if (depth === 0) drop.set({ external: false, folderId: null });
+    if (depth === 0) drop.set({ external: false, target: null });
   };
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     depth = 0;
-    drop.set({ external: false, folderId: null });
-    const folderId = folderAt(e.target);
+    drop.set({ external: false, target: null });
+    const target = targetAt(e.target);
     if (isDraggingOut()) {
-      // Our own items dropped back on a folder: file them there.
+      // Our own items dropped back on a folder, a tag or Favorites: file them there.
       const ids = draggedIds();
-      if (!folderId || !ids.length) return;
-      const st = useStore.getState();
-      const folder = st.folders.find((f) => f.id === folderId);
-      st.change(ids, `folder:${folderId}`, true);
-      st.toast(`Added ${ids.length > 1 ? `${ids.length} items` : "item"} to “${folder?.name}”`, "ok");
+      if (target && ids.length) fileInto(ids, target);
       return;
     }
-    if (e.dataTransfer) importDrop(e.dataTransfer, folderId);
+    if (e.dataTransfer) importDrop(e.dataTransfer, target);
   };
 
   window.addEventListener("dragenter", onEnter);

@@ -114,8 +114,8 @@ export function BrandMark({ big }: { big?: boolean }) {
   return (
     <svg className={`brand-mark ${big ? "big" : ""}`} viewBox="64 64 896 896" aria-hidden="true">
       <rect x="64" y="64" width="896" height="896" rx="210" fill="#18181b" />
-      <rect x="236" y="262" width="552" height="120" rx="40" fill="#ffbb00" />
-      <rect x="272" y="410" width="480" height="380" rx="40" fill="#ffbb00" />
+      <rect x="236" y="262" width="552" height="120" rx="40" style={{ fill: "var(--accent, #ffbb00)" }} />
+      <rect x="272" y="410" width="480" height="380" rx="40" style={{ fill: "var(--accent, #ffbb00)" }} />
       <rect x="422" y="500" width="180" height="64" rx="32" fill="#18181b" />
     </svg>
   );

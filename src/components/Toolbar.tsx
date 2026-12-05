@@ -1,10 +1,12 @@
 import { useState } from "react";
 import {
+  ChevronDown,
   ClipboardPaste,
   Download,
   FolderInput,
   ImagePlus,
   LayoutGrid,
+  Mosaic,
   PanelLeft,
   PanelRight,
   SortAsc,
@@ -17,6 +19,7 @@ import { useStore } from "../store";
 import { emptyTrash, exportZip, importDialog, importFolderDialog } from "../actions";
 import { type SortKey } from "../filter";
 import { Popover, StepSlider } from "./common";
+import { useLayout } from "../layout";
 
 /** Thumbnail sizes (px) the mosaic zoom slider snaps to. */
 export const ZOOM_STEPS = [100, 140, 190, 250, 330, 440, 560];
@@ -43,26 +46,48 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
   const [sortOpen, setSortOpen] = useState(false);
   const mod = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl+";
   const sortInfo = SORTS.find((s) => s.key === prefs.sort.key);
+  const auto = useLayout((s) => s.auto);
+  const pinned = useLayout((s) => s.pinned);
+  /** In a narrow window a panel button opens the panel over the gallery instead. */
+  const togglePanel = (side: "left" | "right") => {
+    const lay = useLayout.getState();
+    if (lay.auto[side]) lay.pin(side, !lay.pinned[side]);
+    else setPrefs(side === "left" ? { showLeft: !prefs.showLeft } : { showRight: !prefs.showRight });
+  };
+  const leftOn = auto.left ? pinned.left : prefs.showLeft;
+  const rightOn = auto.right ? pinned.right : prefs.showRight;
 
   return (
     <div className="toolbar" data-tauri-drag-region>
       <div className="tb-left" data-tauri-drag-region>
         <button
-          className={`icon-btn ${prefs.showLeft ? "" : "dim"}`}
+          className={`icon-btn ${leftOn ? "" : "dim"}`}
           title="Toggle left panel"
-          onClick={() => setPrefs({ showLeft: !prefs.showLeft })}
+          data-panel-toggle
+          onClick={() => togglePanel("left")}
         >
           <PanelLeft size={16} />
         </button>
         <div className="tb-title" data-tauri-drag-region>
           <h1 data-tauri-drag-region>{title}</h1>
-          <span className="tb-count">{count.toLocaleString()} items</span>
+          <span className="tb-count">{count.toLocaleString()} {count === 1 ? "item" : "items"}</span>
         </div>
       </div>
 
       <div className="tb-right">
         <div className="seg view-seg">
-          <button className={view === "mosaic" ? "on" : ""} onClick={() => useStore.getState().setView("mosaic")} title="Mosaic (G)">
+          <button
+            className={view === "mosaic" && prefs.gallery === "mosaic" ? "on" : ""}
+            onClick={() => (setPrefs({ gallery: "mosaic" }), useStore.getState().setView("mosaic"))}
+            title="Mosaic (G)"
+          >
+            <Mosaic size={15} />
+          </button>
+          <button
+            className={view === "mosaic" && prefs.gallery === "grid" ? "on" : ""}
+            onClick={() => (setPrefs({ gallery: "grid" }), useStore.getState().setView("mosaic"))}
+            title="Grid (J shows or hides the information)"
+          >
             <LayoutGrid size={15} />
           </button>
           <button
@@ -97,7 +122,8 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
               {prefs.sort.desc ? <SortDesc size={15} /> : <SortAsc size={15} />}
             </button>
             <button className="ghost-btn sort-key" onClick={() => setSortOpen((o) => !o)} title="Sort by">
-              {sortInfo?.label}
+              <span className="sort-label">{sortInfo?.label}</span>
+              <ChevronDown size={12} className="sort-caret" />
             </button>
           </div>
           <Popover open={sortOpen} onClose={() => setSortOpen(false)} align="right" className="menu-pop">
@@ -133,13 +159,15 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
 
         {inTrash && (
           <button className="ghost-btn danger" disabled={!trashCount} onClick={() => emptyTrash()} title="Permanently delete everything in Trash">
-            <Trash2 size={15} /> Empty Trash
+            <Trash2 size={15} />
+            <span className="btn-label">Empty Trash</span>
           </button>
         )}
 
         <div className="pop-anchor">
           <button className="primary-btn" onClick={() => setImportOpen((o) => !o)} title={`Import (${mod}I opens the file picker)`}>
-            <Download size={15} /> Import
+            <Download size={15} />
+            <span className="btn-label">Import</span>
           </button>
           <Popover open={importOpen} onClose={() => setImportOpen(false)} align="right" className="menu-pop">
             <button className="pop-row" onClick={() => (setImportOpen(false), importDialog())}>
@@ -155,18 +183,20 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
         </div>
 
         <button
-          className="ghost-btn"
+          className="ghost-btn tb-export"
           disabled={!nSelected}
           onClick={() => exportZip(useStore.getState().selection)}
           title={nSelected ? `Export the ${nSelected} selected item${nSelected > 1 ? "s" : ""} as a ZIP` : "Select items to export them as a ZIP"}
         >
-          <Upload size={15} /> Export
+          <Upload size={15} />
+          <span className="btn-label">Export</span>
         </button>
 
         <button
-          className={`icon-btn ${prefs.showRight ? "" : "dim"}`}
+          className={`icon-btn ${rightOn ? "" : "dim"}`}
           title="Toggle right panel"
-          onClick={() => setPrefs({ showRight: !prefs.showRight })}
+          data-panel-toggle
+          onClick={() => togglePanel("right")}
         >
           <PanelRight size={16} />
         </button>
@@ -174,3 +204,4 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
     </div>
   );
 }
+
