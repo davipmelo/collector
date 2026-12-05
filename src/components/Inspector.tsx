@@ -177,7 +177,7 @@ function LibrarySummary() {
           {kinds.map((k) =>
             k.n ? <i key={k.key} className={k.cls} style={{ flexGrow: k.n }} title={`${k.label}: ${k.n.toLocaleString()}`} /> : null,
           )}
-          {!st.n && <i className="empty" style={{ flexGrow: 1 }} />}
+          {!st.n && <i className="cat-bar-empty" style={{ flexGrow: 1 }} />}
         </div>
         <div className="cat-legend">
           {kinds.map((k) => (

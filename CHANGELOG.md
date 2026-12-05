@@ -2,6 +2,14 @@
 
 Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.2.1 — 2026-12-05
+
+### Fixed
+- **A new (empty) catalog left the window blank**, with only a yellow dot, and it stayed that way every time Collector opened. The empty bar in the catalog overview on the right covered the whole window. Catalogs with items were not affected, and nothing in any catalog was lost.
+
+### Changed
+- If drawing the window ever fails, Collector now shows what went wrong with **Try again** and **Close catalog** buttons instead of an empty window.
+
 ## 0.2.0 — 2026-12-05
 
 A big one: Smart Bins, a square grid view, special themes, a new filter bar and a lot of polish.

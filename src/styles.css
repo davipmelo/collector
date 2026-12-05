@@ -2949,7 +2949,7 @@ input[type="range"]::-webkit-slider-thumb {
 .cat-bar i {
   min-width: 3px;
 }
-.cat-bar .empty {
+.cat-bar-empty {
   background: var(--bg-4);
 }
 .k-image {
@@ -3932,4 +3932,26 @@ button.cat-row:hover {
   list-style: none;
   font-size: 12.5px;
   color: var(--text-2);
+}
+
+/* ----- shown when drawing the app fails ----- */
+.crash {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 48px 32px 32px;
+  background: var(--bg-1);
+  color: var(--text-1, #ddd);
+  overflow: auto;
+}
+.crash pre {
+  font-size: 11px;
+  white-space: pre-wrap;
+  user-select: text;
+  opacity: 0.8;
+}
+.crash-actions {
+  display: flex;
+  gap: 8px;
 }
