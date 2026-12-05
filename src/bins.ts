@@ -8,6 +8,7 @@ import { api, errorText, type Bin, type Item } from "./api";
 import { dims, FAMILIES, LABELS, orientationOf } from "./filter";
 import { record } from "./history";
 import { useStore } from "./store";
+import { t, tn } from "./i18n";
 
 export type FieldKey =
   | "tags"
@@ -59,134 +60,134 @@ export interface FieldDef {
 }
 
 const NUM_OPS: OpDef[] = [
-  { key: ">=", label: "is at least", value: "number" },
-  { key: "<=", label: "is at most", value: "number" },
-  { key: "=", label: "is exactly", value: "number" },
+  { key: ">=", get label() { return t("is at least"); }, value: "number" },
+  { key: "<=", get label() { return t("is at most"); }, value: "number" },
+  { key: "=", get label() { return t("is exactly"); }, value: "number" },
 ];
 const DATE_OPS: OpDef[] = [
-  { key: "last", label: "is in the last", value: "days" },
-  { key: "notlast", label: "is not in the last", value: "days" },
-  { key: "after", label: "is after", value: "date" },
-  { key: "before", label: "is before", value: "date" },
+  { key: "last", get label() { return t("is in the last"); }, value: "days" },
+  { key: "notlast", get label() { return t("is not in the last"); }, value: "days" },
+  { key: "after", get label() { return t("is after"); }, value: "date" },
+  { key: "before", get label() { return t("is before"); }, value: "date" },
 ];
 
 export const FIELDS: FieldDef[] = [
   {
     key: "tags",
-    label: "Tags",
-    group: "Organization",
+    get label() { return t("Tags"); },
+    get group() { return t("Organization"); },
     ops: [
-      { key: "any", label: "include any of", value: "tags" },
-      { key: "all", label: "include all of", value: "tags" },
-      { key: "none", label: "include none of", value: "tags" },
-      { key: "empty", label: "are empty", value: "none" },
-      { key: "some", label: "are not empty", value: "none" },
+      { key: "any", get label() { return t("include any of"); }, value: "tags" },
+      { key: "all", get label() { return t("include all of"); }, value: "tags" },
+      { key: "none", get label() { return t("include none of"); }, value: "tags" },
+      { key: "empty", get label() { return t("are empty"); }, value: "none" },
+      { key: "some", get label() { return t("are not empty"); }, value: "none" },
     ],
   },
   {
     key: "folder",
-    label: "Folder",
-    group: "Organization",
+    get label() { return t("Folder"); },
+    get group() { return t("Organization"); },
     ops: [
-      { key: "in", label: "is any of", value: "folders" },
-      { key: "notin", label: "is none of", value: "folders" },
-      { key: "empty", label: "is not set (no folder)", value: "none" },
-      { key: "some", label: "is set (in a folder)", value: "none" },
+      { key: "in", get label() { return t("is any of"); }, value: "folders" },
+      { key: "notin", get label() { return t("is none of"); }, value: "folders" },
+      { key: "empty", get label() { return t("is not set (no folder)"); }, value: "none" },
+      { key: "some", get label() { return t("is set (in a folder)"); }, value: "none" },
     ],
   },
   {
     key: "favorite",
-    label: "Favorite",
-    group: "Organization",
+    get label() { return t("Favorite"); },
+    get group() { return t("Organization"); },
     ops: [
-      { key: "yes", label: "is a favorite", value: "none" },
-      { key: "no", label: "is not a favorite", value: "none" },
+      { key: "yes", get label() { return t("is a favorite"); }, value: "none" },
+      { key: "no", get label() { return t("is not a favorite"); }, value: "none" },
     ],
   },
-  { key: "rating", label: "Rating", group: "Organization", ops: NUM_OPS, unit: "★" },
+  { key: "rating", get label() { return t("Rating"); }, get group() { return t("Organization"); }, ops: NUM_OPS, unit: "★" },
   {
     key: "label",
-    label: "Color label",
-    group: "Organization",
+    get label() { return t("Color label"); },
+    get group() { return t("Organization"); },
     ops: [
-      { key: "in", label: "is any of", value: "choices" },
-      { key: "notin", label: "is none of", value: "choices" },
-      { key: "empty", label: "is not set", value: "none" },
+      { key: "in", get label() { return t("is any of"); }, value: "choices" },
+      { key: "notin", get label() { return t("is none of"); }, value: "choices" },
+      { key: "empty", get label() { return t("is not set"); }, value: "none" },
     ],
-    choices: LABELS.map((l) => ({ key: l.key, label: l.label, color: l.color })),
+    choices: LABELS.map((l) => ({ key: l.key, get label() { return l.label; }, color: l.color })),
   },
   {
     key: "color",
-    label: "Colors in the image",
-    group: "Picture",
+    get label() { return t("Colors in the image"); },
+    get group() { return t("Picture"); },
     ops: [
-      { key: "any", label: "include any of", value: "choices" },
-      { key: "all", label: "include all of", value: "choices" },
-      { key: "none", label: "include none of", value: "choices" },
+      { key: "any", get label() { return t("include any of"); }, value: "choices" },
+      { key: "all", get label() { return t("include all of"); }, value: "choices" },
+      { key: "none", get label() { return t("include none of"); }, value: "choices" },
     ],
-    choices: FAMILIES.map((f) => ({ key: f.key, label: f.label, color: f.color })),
+    choices: FAMILIES.map((f) => ({ key: f.key, get label() { return f.label; }, color: f.color })),
   },
   {
     key: "orientation",
-    label: "Orientation",
-    group: "Picture",
+    get label() { return t("Orientation"); },
+    get group() { return t("Picture"); },
     ops: [
-      { key: "in", label: "is any of", value: "choices" },
-      { key: "notin", label: "is none of", value: "choices" },
+      { key: "in", get label() { return t("is any of"); }, value: "choices" },
+      { key: "notin", get label() { return t("is none of"); }, value: "choices" },
     ],
     choices: [
-      { key: "portrait", label: "Portrait" },
-      { key: "landscape", label: "Landscape" },
-      { key: "square", label: "Square" },
-      { key: "panorama", label: "Panorama" },
+      { key: "portrait", get label() { return t("Portrait"); } },
+      { key: "landscape", get label() { return t("Landscape"); } },
+      { key: "square", get label() { return t("Square"); } },
+      { key: "panorama", get label() { return t("Panorama"); } },
     ],
   },
-  { key: "width", label: "Width", group: "Picture", ops: NUM_OPS, unit: "px" },
-  { key: "height", label: "Height", group: "Picture", ops: NUM_OPS, unit: "px" },
+  { key: "width", get label() { return t("Width"); }, get group() { return t("Picture"); }, ops: NUM_OPS, unit: "px" },
+  { key: "height", get label() { return t("Height"); }, get group() { return t("Picture"); }, ops: NUM_OPS, unit: "px" },
   {
     key: "kind",
-    label: "Type",
-    group: "File",
+    get label() { return t("Type"); },
+    get group() { return t("File"); },
     ops: [
-      { key: "in", label: "is any of", value: "choices" },
-      { key: "notin", label: "is none of", value: "choices" },
+      { key: "in", get label() { return t("is any of"); }, value: "choices" },
+      { key: "notin", get label() { return t("is none of"); }, value: "choices" },
     ],
     choices: [
-      { key: "image", label: "Image" },
-      { key: "gif", label: "GIF" },
-      { key: "video", label: "Video" },
+      { key: "image", get label() { return t("Image"); } },
+      { key: "gif", get label() { return t("GIF"); } },
+      { key: "video", get label() { return t("Video"); } },
     ],
   },
   {
     key: "ext",
-    label: "Extension",
-    group: "File",
+    get label() { return t("Extension"); },
+    get group() { return t("File"); },
     ops: [
-      { key: "in", label: "is any of", value: "text" },
-      { key: "notin", label: "is none of", value: "text" },
+      { key: "in", get label() { return t("is any of"); }, value: "text" },
+      { key: "notin", get label() { return t("is none of"); }, value: "text" },
     ],
   },
   {
     key: "size",
-    label: "File size",
-    group: "File",
+    get label() { return t("File size"); },
+    get group() { return t("File"); },
     ops: NUM_OPS.filter((o) => o.key !== "="),
     unit: "MB",
   },
   {
     key: "name",
-    label: "Name",
-    group: "File",
+    get label() { return t("Name"); },
+    get group() { return t("File"); },
     ops: [
-      { key: "contains", label: "contains", value: "text" },
-      { key: "notcontains", label: "does not contain", value: "text" },
-      { key: "starts", label: "starts with", value: "text" },
-      { key: "ends", label: "ends with", value: "text" },
-      { key: "is", label: "is", value: "text" },
+      { key: "contains", get label() { return t("contains"); }, value: "text" },
+      { key: "notcontains", get label() { return t("does not contain"); }, value: "text" },
+      { key: "starts", get label() { return t("starts with"); }, value: "text" },
+      { key: "ends", get label() { return t("ends with"); }, value: "text" },
+      { key: "is", get label() { return t("is"); }, value: "text" },
     ],
   },
-  { key: "imported", label: "Date added", group: "Dates", ops: DATE_OPS },
-  { key: "created", label: "Date created", group: "Dates", ops: DATE_OPS },
+  { key: "imported", get label() { return t("Date added"); }, get group() { return t("Dates"); }, ops: DATE_OPS },
+  { key: "created", get label() { return t("Date created"); }, get group() { return t("Dates"); }, ops: DATE_OPS },
 ];
 
 export const fieldDef = (k: FieldKey) => FIELDS.find((f) => f.key === k) ?? FIELDS[0];
@@ -429,7 +430,7 @@ export function describeRules(rules: Rules, folderName: (id: string) => string):
         op.value === "folders" ? folderName(x) : (f.choices?.find((c) => c.key === x)?.label ?? x),
       );
       v = names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3}` : names.join(", ");
-    } else if (op.value === "days") v = `${r.value} days`;
+    } else if (op.value === "days") v = tn(Number(r.value), "{n} day", "{n} days");
     else if (op.value === "number") v = `${r.value}${f.unit ? ` ${f.unit}` : ""}`;
     else if (op.value !== "none") v = String(r.value);
     return `${f.label} ${op.label.toLowerCase()}${v ? ` ${v}` : ""}`;
@@ -443,5 +444,5 @@ export async function deleteBin(bin: Bin) {
 }
 
 export async function duplicateBin(bin: Bin) {
-  await createBin(`${bin.name} copy`, parseRules(bin.rules));
+  await createBin(t("{name} copy", { name: bin.name }), parseRules(bin.rules));
 }

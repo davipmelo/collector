@@ -9,6 +9,7 @@ import { binMatcher, changeBin, describeRules, folderTree, parseRules } from "..
 import { useUi } from "../actions";
 import { TagEditor } from "./TagEditor";
 import { FavoriteToggle, LabelPicker, Popover, Select, StarIcon, Stars } from "./common";
+import { locale, t, tn } from "../i18n";
 
 export function Inspector() {
   const selection = useStore((s) => s.selection);
@@ -54,19 +55,21 @@ const PROVIDER_NAME: Record<Provider, string> = {
   icloud: "iCloud Drive",
   dropbox: "Dropbox",
   onedrive: "OneDrive",
-  local: "This computer",
+  get local() {
+    return t("This computer");
+  },
 };
 
 function relTime(ms: number | null | undefined) {
-  if (!ms) return "never";
+  if (!ms) return t("never");
   const d = Date.now() - ms;
   const min = Math.round(d / 60000);
-  if (min < 1) return "just now";
-  if (min < 60) return `${min} min ago`;
+  if (min < 1) return t("just now");
+  if (min < 60) return t("{n} min ago", { n: min });
   const h = Math.round(min / 60);
-  if (h < 24) return `${h} h ago`;
+  if (h < 24) return t("{n} h ago", { n: h });
   const days = Math.round(h / 24);
-  if (days < 30) return `${days} day${days > 1 ? "s" : ""} ago`;
+  if (days < 30) return tn(days, "{n} day ago", "{n} days ago");
   return new Date(ms).toLocaleDateString();
 }
 
@@ -81,6 +84,7 @@ function LibrarySummary() {
   useEffect(() => {
     api.catalogStats().then(setMeta).catch(() => setMeta(null));
   }, [lib.path, items.length, metaRev]);
+  const computers = useMemo(() => groupComputers(meta?.devices ?? []), [meta]);
 
   const st = useMemo(() => {
     const now = Date.now();
@@ -126,9 +130,9 @@ function LibrarySummary() {
   }, [items]);
 
   const kinds = [
-    { key: "image", label: "Images", cls: "k-image", ...st.kinds.image },
-    { key: "gif", label: "GIFs", cls: "k-gif", ...st.kinds.gif },
-    { key: "video", label: "Videos", cls: "k-video", ...st.kinds.video },
+    { key: "image", label: t("Images"), cls: "k-image", ...st.kinds.image },
+    { key: "gif", label: t("GIFs"), cls: "k-gif", ...st.kinds.gif },
+    { key: "video", label: t("Videos"), cls: "k-video", ...st.kinds.video },
   ];
   const maxStars = Math.max(1, ...st.stars.slice(1));
   const provider = meta?.provider ?? offline?.provider ?? "local";
@@ -140,15 +144,15 @@ function LibrarySummary() {
         <div className="cat-name" title={lib.name}>
           {lib.name}
         </div>
-        <button className="cat-where" title={`${lib.path}\nClick to show it`} onClick={() => api.revealLibrary().catch(() => {})}>
+        <button className="cat-where" title={`${lib.path}\n${t("Click to show it")}`} onClick={() => api.revealLibrary().catch(() => {})}>
           <span className={`cat-provider p-${provider}`}>{PROVIDER_NAME[provider]}</span>
           <span className="cat-path">{lib.path}</span>
         </button>
         {provider !== "local" && offline && offline.checked > 0 && (
           <div className={`cat-offline ${offline.cloudOnly ? "warn" : "ok"}`}>
             {offline.cloudOnly
-              ? `${offline.cloudOnly.toLocaleString()} of ${offline.checked.toLocaleString()} files are only in the cloud`
-              : "All files are on this computer"}
+              ? t("{n} of {total} files are only in the cloud", { n: offline.cloudOnly, total: offline.checked })
+              : t("All files are on this computer")}
           </div>
         )}
       </div>
@@ -156,23 +160,23 @@ function LibrarySummary() {
       <div className="cat-tiles">
         <div className="cat-tile">
           <b>{st.n.toLocaleString()}</b>
-          <span>Items</span>
+          <span>{t("Items")}</span>
         </div>
         <div className="cat-tile">
           <b>{formatBytes(st.size)}</b>
-          <span>On disk</span>
+          <span>{t("On disk")}</span>
         </div>
         <div className="cat-tile">
           <b>{folders.length.toLocaleString()}</b>
-          <span>Folders</span>
+          <span>{t("Folders")}</span>
         </div>
         <div className="cat-tile">
           <b>{st.tags.size.toLocaleString()}</b>
-          <span>Tags</span>
+          <span>{t("Tags")}</span>
         </div>
       </div>
 
-      <Section title="Content">
+      <Section title={t("Content")}>
         <div className="cat-bar">
           {kinds.map((k) =>
             k.n ? <i key={k.key} className={k.cls} style={{ flexGrow: k.n }} title={`${k.label}: ${k.n.toLocaleString()}`} /> : null,
@@ -191,22 +195,22 @@ function LibrarySummary() {
         </div>
       </Section>
 
-      <Section title="Organization">
+      <Section title={t("Organization")}>
         <div className="cat-rows">
           <button className="cat-row" onClick={() => go({ kind: "favorites" })}>
-            <span>Favorites</span>
+            <span>{t("Favorites")}</span>
             <b>{st.fav.toLocaleString()}</b>
           </button>
           <button className="cat-row" onClick={() => go({ kind: "uncategorized" })}>
-            <span>Not in a folder</span>
+            <span>{t("Not in a folder")}</span>
             <b>{st.uncategorized.toLocaleString()}</b>
           </button>
           <button className="cat-row" onClick={() => go({ kind: "untagged" })}>
-            <span>Without tags</span>
+            <span>{t("Without tags")}</span>
             <b>{st.untagged.toLocaleString()}</b>
           </button>
           <button className="cat-row" onClick={() => go({ kind: "trash" })}>
-            <span>In Trash</span>
+            <span>{t("In Trash")}</span>
             <b>
               {st.trash.toLocaleString()}
               {st.trash > 0 && <em>{formatBytes(st.trashSize)}</em>}
@@ -215,7 +219,7 @@ function LibrarySummary() {
         </div>
       </Section>
 
-      <Section title={`Ratings · ${st.rated.toLocaleString()} rated`}>
+      <Section title={t("Ratings · {n} rated", { n: st.rated })}>
         <div className="cat-stars">
           {[5, 4, 3, 2, 1].map((r) => (
             <div key={r} className="cat-star-row">
@@ -232,33 +236,33 @@ function LibrarySummary() {
         </div>
       </Section>
 
-      <Section title="Activity">
+      <Section title={t("Activity")}>
         <div className="cat-rows">
           <button className="cat-row" onClick={() => go({ kind: "recent" })}>
-            <span>Added this week</span>
+            <span>{t("Added this week")}</span>
             <b>{st.week.toLocaleString()}</b>
           </button>
           <div className="cat-row">
-            <span>Added this month</span>
+            <span>{t("Added this month")}</span>
             <b>{st.month.toLocaleString()}</b>
           </div>
           <div className="cat-row">
-            <span>Last added</span>
+            <span>{t("Last added")}</span>
             <b>{st.lastAdded ? relTime(st.lastAdded) : "—"}</b>
           </div>
           {meta?.createdAt && (
             <div className="cat-row">
-              <span>Created</span>
+              <span>{t("Created")}</span>
               <b>{new Date(meta.createdAt).toLocaleDateString()}</b>
             </div>
           )}
         </div>
       </Section>
 
-      {meta && meta.devices.length > 0 && (
-        <Section title={meta.devices.length > 1 ? `Synced on ${meta.devices.length} computers` : "Computers"}>
+      {computers.length > 0 && (
+        <Section title={computers.length > 1 ? t("Synced on {n} computers", { n: computers.length }) : t("Computers")}>
           <div className="cat-devices">
-            {meta.devices.map((d) => (
+            {computers.map((d) => (
               <DeviceRow key={d.id} device={d} onRenamed={() => setMetaRev((n) => n + 1)} />
             ))}
           </div>
@@ -266,18 +270,41 @@ function LibrarySummary() {
       )}
 
       <div className="insp-hint">
-        Select an item to see its details. Paste anything with <b>{navigator.userAgent.includes("Mac") ? "⌘V" : "Ctrl+V"}</b> or drop files here.
+        {t("Select an item to see its details. Paste anything with")} <b>{navigator.userAgent.includes("Mac") ? "⌘V" : "Ctrl+V"}</b> {t("or drop files here.")}
       </div>
     </div>
   );
 }
 
+type Device = CatalogStats["devices"][number];
+type Computer = Device & { ids: string[] };
+
+/**
+ * The computers to list: ids with the same name are one computer. A computer gets a new id when
+ * Collector starts over without its settings (reinstalled, settings deleted), and the old id stays
+ * in the catalog; showing both made the same computer appear twice. The row takes the most recent
+ * change of the group, and is "this computer" if any of its ids is. Unnamed ids stay apart.
+ */
+function groupComputers(devices: Device[]): Computer[] {
+  const groups = new Map<string, Device[]>();
+  for (const d of devices) {
+    const key = d.name?.trim() ? `n:${d.name.trim().toLowerCase()}` : `i:${d.id}`;
+    groups.set(key, [...(groups.get(key) ?? []), d]);
+  }
+  const out = [...groups.values()].map((g): Computer => {
+    const main = g.find((d) => d.this) ?? g.reduce((a, b) => ((b.lastChange ?? 0) > (a.lastChange ?? 0) ? b : a));
+    const last = Math.max(...g.map((d) => d.lastChange ?? 0));
+    return { ...main, lastChange: last || null, ids: g.map((d) => d.id) };
+  });
+  return out.sort((a, b) => Number(b.this) - Number(a.this) || (b.lastChange ?? 0) - (a.lastChange ?? 0));
+}
+
 /** A computer that syncs the catalog. Its name can be changed (double-click or the pencil);
  *  the name is saved in the catalog, so every computer shows the same one. */
-function DeviceRow({ device: d, onRenamed }: { device: CatalogStats["devices"][number]; onRenamed: () => void }) {
+function DeviceRow({ device: d, onRenamed }: { device: Computer; onRenamed: () => void }) {
   const [editing, setEditing] = useState(false);
   const [v, setV] = useState("");
-  const fallback = d.this ? "This computer" : `Computer ${d.id.slice(0, 6)}`;
+  const fallback = d.this ? t("This computer") : t("Computer {id}", { id: d.id.slice(0, 6) });
   const name = d.name?.trim() || fallback;
   const start = () => {
     setV(d.name ?? "");
@@ -288,14 +315,15 @@ function DeviceRow({ device: d, onRenamed }: { device: CatalogStats["devices"][n
     const next = v.trim();
     if (next === (d.name ?? "")) return;
     try {
-      await api.applyChanges([{ x: "device", e: d.id, f: "name", v: next || null }]);
+      // Every id of this computer, so an old one doesn't show up again under the old name.
+      await api.applyChanges(d.ids.map((id) => ({ x: "device", e: id, f: "name", v: next || null })));
       onRenamed();
     } catch (e) {
       useStore.getState().toast(String(e), "error");
     }
   };
   return (
-    <div className={`cat-device ${d.this ? "this" : ""}`} title={`ID ${d.id}`}>
+    <div className={`cat-device ${d.this ? "this" : ""}`} title={`ID ${d.ids.join(", ")}`}>
       <span className="dot" />
       {editing ? (
         <input
@@ -314,13 +342,13 @@ function DeviceRow({ device: d, onRenamed }: { device: CatalogStats["devices"][n
       ) : (
         <span className="lbl" onDoubleClick={start}>
           {name}
-          {d.this && d.name && <span className="this-tag">this computer</span>}
-          <button className="cat-device-edit" title="Rename this computer" onClick={start}>
+          {d.this && d.name && <span className="this-tag">{t("this computer")}</span>}
+          <button className="cat-device-edit" title={t("Rename this computer")} onClick={start}>
             <Pencil size={11} />
           </button>
         </span>
       )}
-      <span className="sub">{d.lastChange ? `changed ${relTime(d.lastChange)}` : "no changes yet"}</span>
+      <span className="sub">{d.lastChange ? t("changed {when}", { when: relTime(d.lastChange) }) : t("no changes yet")}</span>
     </div>
   );
 }
@@ -390,7 +418,7 @@ function FolderEditor({ items }: { items: Item[] }) {
       ))}
       <div className="pop-anchor">
         <button className="ghost-btn small" onClick={() => setOpen((o) => !o)} disabled={!folders.length}>
-          <FolderPlus size={13} /> {folders.length ? "Add to folder" : "No folders yet"}
+          <FolderPlus size={13} /> {folders.length ? t("Add to folder") : t("No folders yet")}
         </button>
         <Popover open={open} onClose={() => setOpen(false)} className="menu-pop">
           <div className="pop-scroll">
@@ -406,7 +434,7 @@ function FolderEditor({ items }: { items: Item[] }) {
                 {o.path}
               </button>
             ))}
-            {!options.length && <div className="muted pad">Already in every folder.</div>}
+            {!options.length && <div className="muted pad">{t("Already in every folder.")}</div>}
           </div>
         </Popover>
       </div>
@@ -420,7 +448,7 @@ function Marks({ items }: { items: Item[] }) {
   const one = items.length === 1 ? items[0] : null;
   const same = <K extends keyof Item>(k: K) => (items.every((i) => i[k] === items[0][k]) ? items[0][k] : null);
   return (
-    <Section title="Marks">
+    <Section title={t("Marks")}>
       <div className="marks">
         <Stars value={(same("rating") as number) ?? 0} onChange={(v) => change(ids, "rating", v)} size={19} />
         <FavoriteToggle value={items.every((i) => i.flag === 1)} onChange={(v) => change(ids, "flag", v ? 1 : 0)} />
@@ -440,12 +468,12 @@ function Single({ item }: { item: Item }) {
   return (
     <>
       <div className="insp-title">
-        <TextField value={item.name} placeholder="Name" onCommit={(v) => v.trim() && change([item.id], "name", v.trim())} />
+        <TextField value={item.name} placeholder={t("Name")} onCommit={(v) => v.trim() && change([item.id], "name", v.trim())} />
         <div className="muted small">
           {item.ext.toUpperCase()} · {formatBytes(item.size)}
           {w ? ` · ${w} × ${h}` : ""}
           {item.createdAt ? (
-            <span title={`Created ${new Date(item.createdAt).toLocaleString()}${fromText(item.createdFrom)}`}>
+            <span title={t("Created {when}", { when: new Date(item.createdAt).toLocaleString() }) + fromText(item.createdFrom)}>
               {" · "}
               {formatDay(item.createdAt)}
             </span>
@@ -455,19 +483,19 @@ function Single({ item }: { item: Item }) {
 
       <div className="insp-actions">
         {item.kind !== "video" && (
-          <button className="ghost-btn small" onClick={() => copyImage(item)} title="Copy image to clipboard">
-            <Copy size={13} /> Copy
+          <button className="ghost-btn small" onClick={() => copyImage(item)} title={t("Copy image to clipboard")}>
+            <Copy size={13} /> {t("Copy")}
           </button>
         )}
-        <button className="ghost-btn small" onClick={() => reveal(item.id)} title="Show the original file">
-          <FolderOpen size={13} /> Show file
+        <button className="ghost-btn small" onClick={() => reveal(item.id)} title={t("Show the original file")}>
+          <FolderOpen size={13} /> {t("Show file")}
         </button>
         {inTrash ? (
           <button className="ghost-btn small" onClick={() => restore([item.id])}>
-            <RotateCcw size={13} /> Restore
+            <RotateCcw size={13} /> {t("Restore")}
           </button>
         ) : (
-          <button className="ghost-btn small danger" onClick={() => trash([item.id])} title="Move to Trash">
+          <button className="ghost-btn small danger" onClick={() => trash([item.id])} title={t("Move to Trash")}>
             <Trash2 size={13} />
           </button>
         )}
@@ -476,13 +504,13 @@ function Single({ item }: { item: Item }) {
       <Marks items={[item]} />
 
       {!!item.media?.palette?.length && (
-        <Section title="Colors">
+        <Section title={t("Colors")}>
           <div className="palette">
             {item.media.palette.map(([hex, share]) => (
               <button
                 key={hex}
                 style={{ background: hex, flexGrow: Math.max(share, 0.04) }}
-                title={`${hex} · ${(share * 100).toFixed(0)}% — click to find similar colors`}
+                title={t("{hex} · {p}% — click to find similar colors", { hex, p: (share * 100).toFixed(0) })}
                 onClick={() => {
                   setFilters({ colorHex: hex });
                   // The results are in the mosaic: leave the single view to show them.
@@ -494,23 +522,23 @@ function Single({ item }: { item: Item }) {
         </Section>
       )}
 
-      <Section title="Tags">
+      <Section title={t("Tags")}>
         <TagEditor items={[item]} />
       </Section>
 
-      <Section title="Folders">
+      <Section title={t("Folders")}>
         <FolderEditor items={[item]} />
       </Section>
 
-      <Section title="Notes">
-        <TextField value={item.note ?? ""} placeholder="Write a note…" multiline onCommit={(v) => change([item.id], "note", v || null)} />
+      <Section title={t("Notes")}>
+        <TextField value={item.note ?? ""} placeholder={t("Write a note…")} multiline onCommit={(v) => change([item.id], "note", v || null)} />
       </Section>
 
       <Section
-        title="Source"
+        title={t("Source")}
         action={
           item.sourceUrl ? (
-            <button className="icon-btn tiny" title="Open link" onClick={() => openSource(item.sourceUrl!)}>
+            <button className="icon-btn tiny" title={t("Open link")} onClick={() => openSource(item.sourceUrl!)}>
               <ExternalLink size={12} />
             </button>
           ) : null
@@ -518,35 +546,35 @@ function Single({ item }: { item: Item }) {
       >
         <TextField
           value={item.sourceUrl ?? ""}
-          placeholder="https://…"
+          placeholder={t("https://…")}
           onCommit={(v) => change([item.id], "sourceUrl", v.trim() || null)}
         />
         {item.sourceUrl && <div className="muted small">{hostOf(item.sourceUrl)}</div>}
       </Section>
 
-      <Section title="Information">
+      <Section title={t("Information")}>
         <dl className="info">
-          <dt>Dimensions</dt>
+          <dt>{t("Dimensions")}</dt>
           <dd>{w ? `${w} × ${h}` : "—"}</dd>
-          <dt>Aspect</dt>
+          <dt>{t("Aspect")}</dt>
           <dd>{aspectLabel(w, h)}</dd>
           {item.kind === "video" && (
             <>
-              <dt>Duration</dt>
+              <dt>{t("Duration")}</dt>
               <dd>{formatDuration(item.duration ?? item.media?.dur) || "—"}</dd>
             </>
           )}
-          <dt>Type</dt>
+          <dt>{t("Type")}</dt>
           <dd>
-            {item.kind === "video" ? "Video" : item.kind === "gif" ? "GIF" : "Image"} ({item.ext.toUpperCase()})
+            {item.kind === "video" ? t("Video") : item.kind === "gif" ? "GIF" : t("Image")} ({item.ext.toUpperCase()})
           </dd>
-          <dt>File size</dt>
+          <dt>{t("File size")}</dt>
           <dd>{formatBytes(item.size)}</dd>
-          <dt>Added</dt>
+          <dt>{t("Added")}</dt>
           <dd>{new Date(item.importedAt).toLocaleString()}</dd>
           {item.createdAt && (
             <>
-              <dt>Created</dt>
+              <dt>{t("Created")}</dt>
               <dd>
                 {new Date(item.createdAt).toLocaleString()}
                 {item.createdFrom && <span className="muted">{fromText(item.createdFrom)}</span>}
@@ -555,19 +583,19 @@ function Single({ item }: { item: Item }) {
           )}
           {exif?.make && (
             <>
-              <dt>Camera</dt>
+              <dt>{t("Camera")}</dt>
               <dd>{[exif.make, exif.model].filter(Boolean).join(" ")}</dd>
             </>
           )}
           {exif?.lens && (
             <>
-              <dt>Lens</dt>
+              <dt>{t("Lens")}</dt>
               <dd>{exif.lens}</dd>
             </>
           )}
           {(exif?.focal || exif?.aperture || exif?.shutter || exif?.iso) && (
             <>
-              <dt>Exposure</dt>
+              <dt>{t("Exposure")}</dt>
               <dd>{[exif.focal, exif.aperture, exif.shutter, exif.iso ? `ISO ${exif.iso}` : ""].filter(Boolean).join(" · ")}</dd>
             </>
           )}
@@ -584,53 +612,53 @@ function Multi({ items }: { items: Item[] }) {
   return (
     <>
       <div className="insp-title">
-        <div className="multi-title">{items.length} items selected</div>
-        <div className="muted small">{formatBytes(totalSize)} total</div>
+        <div className="multi-title">{t("{n} items selected", { n: items.length })}</div>
+        <div className="muted small">{t("{size} total", { size: formatBytes(totalSize) })}</div>
       </div>
       <div className="insp-actions">
         <button className="ghost-btn small" onClick={() => copyFiles(ids)}>
-          <Copy size={13} /> Copy files
+          <Copy size={13} /> {t("Copy files")}
         </button>
-        <button className="ghost-btn small" onClick={() => exportZip(ids)} title="Save the originals into a ZIP file">
+        <button className="ghost-btn small" onClick={() => exportZip(ids)} title={t("Save the originals into a ZIP file")}>
           <Upload size={13} /> ZIP
         </button>
         {inTrash ? (
           <button className="ghost-btn small" onClick={() => restore(ids)}>
-            <RotateCcw size={13} /> Restore
+            <RotateCcw size={13} /> {t("Restore")}
           </button>
         ) : (
           <button className="ghost-btn small danger" onClick={() => trash(ids)}>
-            <Trash2 size={13} /> Trash
+            <Trash2 size={13} /> {t("Trash")}
           </button>
         )}
       </div>
       <Marks items={items} />
-      <Section title="Tags in common">
+      <Section title={t("Tags in common")}>
         <TagEditor items={items} />
       </Section>
-      <Section title="Folders in common">
+      <Section title={t("Folders in common")}>
         <FolderEditor items={items} />
       </Section>
-      <div className="insp-hint">Changes here apply to all selected items.</div>
+      <div className="insp-hint">{t("Changes here apply to all selected items.")}</div>
     </>
   );
 }
 
 function formatDay(t: number) {
-  return new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return new Date(t).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
 }
 
 /** Where a creation date came from, in words. */
 function fromText(from: string | null) {
   switch (from) {
     case "camera":
-      return " (from camera)";
+      return ` ${t("(from camera)")}`;
     case "web":
-      return " (from the website)";
+      return ` ${t("(from the website)")}`;
     case "file":
-      return " (file date)";
+      return ` ${t("(file date)")}`;
     case "frame":
-      return " (frame captured)";
+      return ` ${t("(frame captured)")}`;
     default:
       return "";
   }
@@ -691,18 +719,18 @@ function FolderPanel({ id }: { id: string }) {
     <>
       <FolderCover src={cover} pos={folder.coverPos} onChange={(p) => changeFolder(id, "coverPos", p)} />
       <div className="insp-title">
-        <TextField value={folder.name} placeholder="Folder name" onCommit={(v) => v.trim() && changeFolder(id, "name", v.trim())} />
+        <TextField value={folder.name} placeholder={t("Folder name")} onCommit={(v) => v.trim() && changeFolder(id, "name", v.trim())} />
         <div className="muted small">
-          {info.direct.toLocaleString()} item{info.direct === 1 ? "" : "s"}
-          {info.subfolders ? ` · ${info.subfolders} subfolder${info.subfolders === 1 ? "" : "s"}` : ""} · {formatBytes(info.size)}
+          {tn(info.direct, "{n} item", "{n} items")}
+          {info.subfolders ? ` · ${tn(info.subfolders, "{n} subfolder", "{n} subfolders")}` : ""} · {formatBytes(info.size)}
         </div>
       </div>
 
-      <Section title="Color">
+      <Section title={t("Color")}>
         <div className="folder-colors">
           <button
             className={`fc none ${!folder.color ? "on" : ""}`}
-            title={color?.inherited ? "Same as the parent folder" : "No color"}
+            title={color?.inherited ? t("Same as the parent folder") : t("No color")}
             onClick={() => changeFolder(id, "color", null)}
             style={!folder.color && color ? { background: color.hex } : undefined}
           >
@@ -719,29 +747,29 @@ function FolderPanel({ id }: { id: string }) {
           ))}
         </div>
         <div className="muted small">
-          {folder.color ? "Subfolders without their own color use a lighter shade of this one." : color?.inherited ? "Using a lighter shade of the parent folder's color." : "No color."}
+          {folder.color ? t("Subfolders without their own color use a lighter shade of this one.") : color?.inherited ? t("Using a lighter shade of the parent folder's color.") : t("No color.")}
         </div>
       </Section>
 
-      <Section title="Notes">
-        <TextField value={folder.note ?? ""} placeholder="Write a note about this folder…" multiline onCommit={(v) => changeFolder(id, "note", v || null)} />
+      <Section title={t("Notes")}>
+        <TextField value={folder.note ?? ""} placeholder={t("Write a note about this folder…")} multiline onCommit={(v) => changeFolder(id, "note", v || null)} />
       </Section>
 
-      <Section title="Location">
+      <Section title={t("Location")}>
         <Select
           value={folder.parent ?? ""}
-          options={[{ value: "", label: "Top level" }, ...parents.map((p) => ({ value: p.id, label: p.path }))]}
+          options={[{ value: "", label: t("Top level") }, ...parents.map((p) => ({ value: p.id, label: p.path }))]}
           onChange={(v) => changeFolder(id, "parent", v || null)}
         />
       </Section>
 
       <Section
-        title="Cover"
+        title={t("Cover")}
         action={
           folder.cover ? (
             <button
               className="icon-btn tiny"
-              title="Use the first item again"
+              title={t("Use the first item again")}
               onClick={() => changeFolder(id, "cover", null).then(() => changeFolder(id, "coverPos", null))}
             >
               <X size={12} />
@@ -750,27 +778,27 @@ function FolderPanel({ id }: { id: string }) {
         }
       >
         <div className="muted small">
-          {folder.cover ? "Chosen by you." : "The first item is used."} Right-click an item in this folder and choose “Set as Folder Cover” to change it. Hover the cover and click Edit to move and zoom it.
+          {folder.cover ? t("Chosen by you.") : t("The first item is used.")} {t("Right-click an item in this folder and choose “Set as Folder Cover” to change it. Hover the cover and click Edit to move and zoom it.")}
         </div>
       </Section>
 
-      <Section title="Information">
+      <Section title={t("Information")}>
         <dl className="info">
-          <dt>Items</dt>
+          <dt>{t("Items")}</dt>
           <dd>{info.direct.toLocaleString()}</dd>
           {info.subfolders > 0 && (
             <>
-              <dt>With subfolders</dt>
+              <dt>{t("With subfolders")}</dt>
               <dd>{info.total.toLocaleString()}</dd>
-              <dt>Subfolders</dt>
+              <dt>{t("Subfolders")}</dt>
               <dd>{info.subfolders}</dd>
             </>
           )}
-          <dt>Total size</dt>
+          <dt>{t("Total size")}</dt>
           <dd>{formatBytes(info.size)}</dd>
           {folder.createdAt && (
             <>
-              <dt>Created</dt>
+              <dt>{t("Created")}</dt>
               <dd>{new Date(folder.createdAt).toLocaleString()}</dd>
             </>
           )}
@@ -781,7 +809,7 @@ function FolderPanel({ id }: { id: string }) {
           className="ghost-btn small"
           onClick={() => exportZip(items.filter((i) => i.deletedAt === null && i.folders.includes(id)).map((i) => i.id))}
         >
-          <Upload size={13} /> Export folder as ZIP
+          <Upload size={13} /> {t("Export folder as ZIP")}
         </button>
       </div>
     </>
@@ -805,7 +833,7 @@ function BinPanel({ id }: { id: string }) {
   }, [bin, rules, folders, items]);
   const lines = useMemo(() => {
     const names = new Map(folders.map((f) => [f.id, f.name]));
-    return describeRules(rules, (fid) => names.get(fid) ?? "a deleted folder");
+    return describeRules(rules, (fid) => names.get(fid) ?? t("a deleted folder"));
   }, [rules, folders]);
 
   if (!bin) return null;
@@ -818,15 +846,15 @@ function BinPanel({ id }: { id: string }) {
     <>
       <FolderCover src={cover} pos={bin.coverPos} onChange={(p) => changeBin(bin, "coverPos", p)} />
       <div className="insp-title">
-        <TextField value={bin.name} placeholder="Smart bin name" onCommit={(v) => v.trim() && changeBin(bin, "name", v.trim())} />
+        <TextField value={bin.name} placeholder={t("Smart bin name")} onCommit={(v) => v.trim() && changeBin(bin, "name", v.trim())} />
         <div className="muted small">
-          {matching.length.toLocaleString()} item{matching.length === 1 ? "" : "s"} · {formatBytes(size)}
+          {tn(matching.length, "{n} item", "{n} items")} · {formatBytes(size)}
         </div>
       </div>
 
-      <Section title="Color">
+      <Section title={t("Color")}>
         <div className="folder-colors">
-          <button className={`fc none ${!bin.color ? "on" : ""}`} title="No color" onClick={() => changeBin(bin, "color", null)}>
+          <button className={`fc none ${!bin.color ? "on" : ""}`} title={t("No color")} onClick={() => changeBin(bin, "color", null)}>
             <X size={11} />
           </button>
           {FOLDER_COLORS.map((c) => (
@@ -841,14 +869,14 @@ function BinPanel({ id }: { id: string }) {
         </div>
       </Section>
 
-      <Section title="Notes">
-        <TextField value={bin.note ?? ""} placeholder="Write a note about this smart bin…" multiline onCommit={(v) => changeBin(bin, "note", v || null)} />
+      <Section title={t("Notes")}>
+        <TextField value={bin.note ?? ""} placeholder={t("Write a note about this smart bin…")} multiline onCommit={(v) => changeBin(bin, "note", v || null)} />
       </Section>
 
       <Section
-        title="Rules"
+        title={t("Rules")}
         action={
-          <button className="icon-btn tiny" title="Edit rules" onClick={editRules}>
+          <button className="icon-btn tiny" title={t("Edit rules")} onClick={editRules}>
             <Pencil size={12} />
           </button>
         }
@@ -857,26 +885,26 @@ function BinPanel({ id }: { id: string }) {
           <ul className="bin-rules-text">
             {lines.map((l, i) => (
               <li key={i}>
-                {i > 0 && <span className="muted">{rules.match === "all" ? "and " : "or "}</span>}
+                {i > 0 && <span className="muted">{rules.match === "all" ? `${t("and")} ` : `${t("or")} `}</span>}
                 {l}
               </li>
             ))}
           </ul>
         ) : (
-          <div className="muted small">No rules yet, so it shows nothing.</div>
+          <div className="muted small">{t("No rules yet, so it shows nothing.")}</div>
         )}
         <button className="ghost-btn small" onClick={editRules}>
-          <SlidersHorizontal size={13} /> Edit rules…
+          <SlidersHorizontal size={13} /> {t("Edit rules…")}
         </button>
       </Section>
 
       <Section
-        title="Cover"
+        title={t("Cover")}
         action={
           bin.cover ? (
             <button
               className="icon-btn tiny"
-              title="Use the first item again"
+              title={t("Use the first item again")}
               onClick={() => changeBin(bin, "cover", null).then(() => changeBin(bin, "coverPos", null))}
             >
               <X size={12} />
@@ -885,19 +913,19 @@ function BinPanel({ id }: { id: string }) {
         }
       >
         <div className="muted small">
-          {bin.cover ? "Chosen by you." : "The first item is used."} Right-click an item in this smart bin and choose “Set as Smart Bin Cover” to change it. Hover the cover and click Edit to move and zoom it.
+          {bin.cover ? t("Chosen by you.") : t("The first item is used.")} {t("Right-click an item in this smart bin and choose “Set as Smart Bin Cover” to change it. Hover the cover and click Edit to move and zoom it.")}
         </div>
       </Section>
 
-      <Section title="Information">
+      <Section title={t("Information")}>
         <dl className="info">
-          <dt>Items</dt>
+          <dt>{t("Items")}</dt>
           <dd>{matching.length.toLocaleString()}</dd>
-          <dt>Total size</dt>
+          <dt>{t("Total size")}</dt>
           <dd>{formatBytes(size)}</dd>
           {bin.createdAt && (
             <>
-              <dt>Created</dt>
+              <dt>{t("Created")}</dt>
               <dd>{new Date(bin.createdAt).toLocaleString()}</dd>
             </>
           )}
@@ -905,7 +933,7 @@ function BinPanel({ id }: { id: string }) {
       </Section>
       <div className="insp-actions">
         <button className="ghost-btn small" disabled={!matching.length} onClick={() => exportZip(matching.map((i) => i.id))}>
-          <Upload size={13} /> Export smart bin as ZIP
+          <Upload size={13} /> {t("Export smart bin as ZIP")}
         </button>
       </div>
     </>
@@ -1035,7 +1063,7 @@ function FolderCover({ src, pos, onChange }: { src: string | null; pos: string |
       />
       {editing ? (
         <>
-          <div className="cover-edit-hint">Drag to move · scroll to zoom</div>
+          <div className="cover-edit-hint">{t("Drag to move · scroll to zoom")}</div>
           <div className="cover-edit-bar" onPointerDown={(e) => e.stopPropagation()}>
             <input
               type="range"
@@ -1044,23 +1072,23 @@ function FolderCover({ src, pos, onChange }: { src: string | null; pos: string |
               step={0.1}
               value={frame.z}
               onChange={(e) => setDraft({ ...frame, z: round1(Number(e.target.value)) })}
-              title="Zoom"
+              title={t("Zoom")}
             />
-            <button className="ghost-btn small icon-only" onClick={() => setDraft({ x: 50, y: 50, z: 1 })} title="Reset: centered, no zoom">
+            <button className="ghost-btn small icon-only" onClick={() => setDraft({ x: 50, y: 50, z: 1 })} title={t("Reset: centered, no zoom")}>
               <RotateCcw size={12} />
             </button>
             <span className="grow" />
             <button className="ghost-btn small" onClick={() => setDraft(null)} disabled={busy}>
-              Cancel
+              {t("Cancel")}
             </button>
             <button className="primary-btn small" onClick={commit} disabled={busy}>
-              Save
+              {t("Save")}
             </button>
           </div>
         </>
       ) : (
-        <button className="cover-edit-btn" onClick={() => setDraft(saved)} title="Reframe the cover">
-          <Pencil size={13} /> Edit
+        <button className="cover-edit-btn" onClick={() => setDraft(saved)} title={t("Reframe the cover")}>
+          <Pencil size={13} /> {t("Edit")}
         </button>
       )}
     </div>

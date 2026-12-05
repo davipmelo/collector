@@ -48,6 +48,32 @@ fn anyerr(e: anyhow::Error) -> String {
     format!("{e:#}")
 }
 
+/// Reads the settings. A computer's id must never change: a new one makes it show up twice in
+/// the catalog. So when the file is there but can't be read right now (another Collector replacing
+/// it, an antivirus holding it) it tries again, and when it can't be parsed it still keeps the id.
+fn load_config(path: &Path) -> AppConfig {
+    for attempt in 0..5 {
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                if let Ok(cfg) = serde_json::from_slice::<AppConfig>(&bytes) {
+                    return cfg;
+                }
+                let text = String::from_utf8_lossy(&bytes);
+                let id = text
+                    .split("\"deviceId\"")
+                    .nth(1)
+                    .and_then(|rest| rest.split('"').nth(1))
+                    .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()))
+                    .unwrap_or_default();
+                return AppConfig { device_id: id.to_string(), ..Default::default() };
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && attempt > 0 => break,
+            Err(_) => std::thread::sleep(Duration::from_millis(150)),
+        }
+    }
+    AppConfig::default()
+}
+
 impl AppState {
     fn save_config(&self) {
         let cfg = self.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -802,10 +828,7 @@ pub fn run() {
             let uploads_dir = app.path().app_cache_dir()?.join("uploads");
             // Leftovers from an interrupted drop.
             let _ = std::fs::remove_dir_all(&uploads_dir);
-            let mut config: AppConfig = std::fs::read(&config_path)
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default();
+            let mut config = load_config(&config_path);
             if config.device_id.is_empty() {
                 config.device_id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
             }

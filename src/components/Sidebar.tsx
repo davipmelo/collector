@@ -27,6 +27,7 @@ import { catalogMenu } from "../catalog";
 import { binMenu, folderMenu, tagMenu, trashMenu } from "./menus";
 import { FOLDER_COLORS, folderColor } from "../folderColor";
 import { useDrop } from "./dropState";
+import { t } from "../i18n";
 
 function same(a: Source, b: Source) {
   if (a.kind !== b.kind) return false;
@@ -151,7 +152,7 @@ export function Sidebar() {
       <div className={`brand ${platform === "macos" ? "mac" : ""}`} data-tauri-drag-region>
         <button
           className="brand-btn"
-          title="Catalog menu"
+          title={t("Catalog menu")}
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             catalogMenu(r.left, r.bottom + 4);
@@ -165,28 +166,28 @@ export function Sidebar() {
 
       <div className="side-scroll">
         <div className="side-section">
-          <NavItem icon={<Images size={15} />} label="All Items" count={counts.all} source={{ kind: "all" }} hint="Everything in this catalog, except what is in Trash" />
-          <NavItem icon={<Clock size={15} />} label="Recently Added" count={counts.recent} source={{ kind: "recent" }} hint="Items added to the catalog in the last 7 days" />
-          <NavItem icon={<Heart size={15} />} label="Favorites" count={counts.favorites} source={{ kind: "favorites" }} drop="favorites" hint="Items marked as favorite (P adds, U removes). Drop items here to add them" />
-          <NavItem icon={<FolderX size={15} />} label="Uncategorized" count={counts.uncategorized} source={{ kind: "uncategorized" }} hint="Items that are not in any folder" />
-          <NavItem icon={<Hash size={15} />} label="Untagged" count={counts.untagged} source={{ kind: "untagged" }} hint="Items that have no tags yet" />
-          <NavItem icon={<Copy size={15} />} label="Possible Duplicates" count={dupGroups ?? undefined} source={{ kind: "similar" }} hint="Groups of items that look the same or nearly the same, to review and clean up" />
+          <NavItem icon={<Images size={15} />} label={t("All Items")} count={counts.all} source={{ kind: "all" }} hint={t("Everything in this catalog, except what is in Trash")} />
+          <NavItem icon={<Clock size={15} />} label={t("Recently Added")} count={counts.recent} source={{ kind: "recent" }} hint={t("Items added to the catalog in the last 7 days")} />
+          <NavItem icon={<Heart size={15} />} label={t("Favorites")} count={counts.favorites} source={{ kind: "favorites" }} drop="favorites" hint={t("Items marked as favorite (P adds, U removes). Drop items here to add them")} />
+          <NavItem icon={<FolderX size={15} />} label={t("Uncategorized")} count={counts.uncategorized} source={{ kind: "uncategorized" }} hint={t("Items that are not in any folder")} />
+          <NavItem icon={<Hash size={15} />} label={t("Untagged")} count={counts.untagged} source={{ kind: "untagged" }} hint={t("Items that have no tags yet")} />
+          <NavItem icon={<Copy size={15} />} label={t("Possible Duplicates")} count={dupGroups ?? undefined} source={{ kind: "similar" }} hint={t("Groups of items that look the same or nearly the same, to review and clean up")} />
           <div
             onContextMenu={(e) => {
               e.preventDefault();
               trashMenu(e.clientX, e.clientY);
             }}
           >
-            <NavItem icon={<Trash2 size={15} />} label="Trash" count={counts.trash} source={{ kind: "trash" }} />
+            <NavItem icon={<Trash2 size={15} />} label={t("Trash")} count={counts.trash} source={{ kind: "trash" }} hint={t("Deleted items, until you empty the Trash")} />
           </div>
         </div>
 
         <div className="side-section">
           <div className="side-head">
-            <span>Folders</span>
+            <span>{t("Folders")}</span>
             <button
               className="icon-btn"
-              title="New folder or smart bin"
+              title={t("New folder or smart bin")}
               onClick={(e) => {
                 const r = e.currentTarget.getBoundingClientRect();
                 setNewAt(newAt ? null : { x: r.left, y: r.bottom + 6 });
@@ -201,8 +202,8 @@ export function Sidebar() {
                     <FolderIcon size={18} />
                   </span>
                   <span className="new-pop-text">
-                    <b>Folder</b>
-                    <span>Put items in it yourself.</span>
+                    <b>{t("Folder")}</b>
+                    <span>{t("Put items in it yourself.")}</span>
                   </span>
                 </button>
                 <button className="new-pop-row" onClick={() => (setNewAt(null), useUi.getState().openBinEditor({ id: null }))}>
@@ -210,8 +211,8 @@ export function Sidebar() {
                     <SmartBin size={18} />
                   </span>
                   <span className="new-pop-text">
-                    <b>Smart Bin</b>
-                    <span>Fills itself with the items that match your rules.</span>
+                    <b>{t("Smart Bin")}</b>
+                    <span>{t("Fills itself with the items that match your rules.")}</span>
                   </span>
                 </button>
               </NewChooser>
@@ -230,7 +231,7 @@ export function Sidebar() {
                 <span className="nav-icon">
                   {binsOpen ? <FolderOpen size={15} /> : <SmartFolder size={15} />}
                 </span>
-                <span className="nav-label">Smart Bins</span>
+                <span className="nav-label">{t("Smart Bins")}</span>
                 <span className="nav-count">{bins.length}</span>
               </div>
               {binsOpen && (
@@ -247,7 +248,7 @@ export function Sidebar() {
           ))}
           {!folders.length && !bins.length && (
             <button className="side-empty" onClick={() => newFolder(null)}>
-              <Plus size={13} /> Create your first folder
+              <Plus size={13} /> {t("Create your first folder")}
             </button>
           )}
         </div>
@@ -255,16 +256,16 @@ export function Sidebar() {
         <div className="side-section">
           <div className="side-head">
             <span>
-              Tags{tagTotal > 0 && <span className="side-head-count">({tagTotal})</span>}
+              {t("Tags")}{tagTotal > 0 && <span className="side-head-count">({tagTotal})</span>}
             </span>
-            <button className="icon-btn" title="New tag" onClick={() => newTag()}>
+            <button className="icon-btn" title={t("New tag")} onClick={() => newTag()}>
               <Plus size={14} />
             </button>
           </div>
           {tagTotal > 8 && (
             <input
               className="side-search"
-              placeholder="Find tag…"
+              placeholder={t("Find tag…")}
               value={tagQuery}
               onChange={(e) => setTagQuery(e.target.value)}
             />
@@ -280,7 +281,7 @@ export function Sidebar() {
               <NavItem icon={<Tag size={14} />} label={t} count={n} source={{ kind: "tag", tag: t }} drop={`tag:${t}`} />
             </div>
           ))}
-          {!tagTotal && <div className="side-note">Tags you add to items show up here. Use + to create one now.</div>}
+          {!tagTotal && <div className="side-note">{t("Tags you add to items show up here. Use + to create one now.")}</div>}
         </div>
       </div>
 
@@ -289,7 +290,7 @@ export function Sidebar() {
           <span className="sync-dot" />
           <span className="lib-name">{lib.name}</span>
         </div>
-        <button className="icon-btn" title="Settings" onClick={() => useStore.getState().setSettings(true)}>
+        <button className="icon-btn" title={t("Settings")} onClick={() => useStore.getState().setSettings(true)}>
           <Settings size={16} />
         </button>
       </div>
@@ -330,7 +331,7 @@ function BinRow({ bin, count }: { bin: Bin; count: number }) {
     <div
       className={`nav-item folder ${active ? "active" : ""}`}
       style={{ paddingLeft: 24 }}
-      title="Smart bin: double-click to edit its rules"
+      title={t("Smart bin: double-click to edit its rules")}
       onClick={() => useStore.getState().setSource({ kind: "bin", id: bin.id })}
       onDoubleClick={() => useUi.getState().openBinEditor({ id: bin.id })}
       onContextMenu={(e) => {

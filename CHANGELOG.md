@@ -2,6 +2,101 @@
 
 Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.2.2 — 2026-12-05
+
+Collector now speaks Portuguese, gets three new themes, a welcome guide and a new update window, plus a round of polish and fixes.
+
+### New
+- **Português (Brasil)**: every part of the app is translated: menus, buttons, the left and right panels, the filter bar, Smart Bin rules, dialogs, messages, undo/redo, Settings, the start screen and the update window. Dates and numbers follow the language too (05/12/2026, 1.144).
+  - Settings › General › **Language**: **Match system** (the default: Portuguese when your computer is in Portuguese, English otherwise), **English** or **Português (Brasil)**. The window changes language at once, no restart needed.
+  - Some names in Portuguese: Catálogo, Pastas, Pastas inteligentes (Smart Bins), Etiquetas (Tags), Favoritos, Lixeira (Trash), Mosaico, Grade, Item único, Rótulo de cor (Color label), Capturar quadro (Capture frame), Possíveis duplicados.
+- **Welcome guide**: six short pages, with ← → to move between them:
+  1. what Collector is (full resolution, your files stay on your computer);
+  2. catalogs (the .library folder, having more than one, the catalog menu);
+  3. bringing things in (dragging files and folders, pasting, Import, dropping onto folders, tags and Favorites, duplicates);
+  4. organizing and finding (tags, folders, Smart Bins, favorites, stars, color labels, the filter bar);
+  5. syncing with Google Drive, step by step, including how to make the catalog available offline on Windows and macOS;
+  6. handy shortcuts.
+
+  It opens by itself once (also for those who already use Collector), and again any time from Settings › General › **Open the guide**, or **How it works** on the start screen.
+- **New special themes**:
+  - **Typewriter**: a light theme of cream paper and red ink, all in a typewriter typeface (Courier Prime).
+  - **Blueprint**: technical-drawing blue with a fine grid behind the left panel and a technical typeface (Space Grotesk).
+  - **Noir**: pure black and white, with classic serif titles (Playfair Display).
+
+  They replace **Amber**: if you were using Amber, Collector switches to Dark. Hacker, Darkroom and Synthwave stay.
+- **One theme menu**: Settings › General › **Theme** is now a single menu with **Standard** (Dark, Light, Match system) and **Special** (Typewriter, Noir, Blueprint, Hacker, Darkroom, Synthwave), each with a small color sample.
+- **New update window**: instead of the small card in the corner, a new version is announced in a window in the middle of the screen, over the darkened and blurred app (like Settings), with everything that changed, in your language. It appears from the next update on: this one is still announced by the old card.
+- **Capture frame is a camera button** in the single view's video bar, next to full screen, instead of a separate button over the video. **C** still captures the frame.
+
+### Changed
+- **Hover explanations** (tooltips) are drawn by the app in the theme's colors and typeface instead of the system's yellow-white boxes. They wait a little longer before showing, so they don't pop up while the mouse just passes by; once one has shown, the next ones show at once. In the left panel they open to the side.
+- **The video bar moves smoothly** while the video plays, instead of jumping a step at a time.
+- **Sliders with steps** (thumbnail size, Settings, color tolerance): only the selected step is lit, the other dots stay off.
+- The sort menu no longer has Ascending/Descending rows: the arrow button next to it reverses the order.
+- **Clear filters** in "Nothing matches" is red, like Clear in the filter bar.
+- Menus inside Settings (such as Theme) open upward or scroll when there isn't room below, instead of being cut off.
+
+### Fixed
+- **Grid and mosaic thumbnails could stay as dark squares** until the mouse went over them, mostly with catalogs in Google Drive. The thumbnail had arrived but the window didn't draw it; now it's drawn as soon as it arrives.
+- **The same computer could show up twice** under "Synced on … computers". When Collector started over without its settings, the computer got a new id and the old one stayed in the catalog. Now:
+  - computers with the same name are a single row, with the most recent change (and "this computer" when one of them is this one), and the count only counts each once;
+  - renaming that row renames all its ids, so the old one doesn't come back under the old name;
+  - Collector tries again when its settings file can't be read for a moment (another copy of Collector saving it, an antivirus), and keeps the id even if the file is damaged, instead of making up a new one.
+
+### Compatibility
+- Nothing changes in the catalog: older versions keep opening it normally.
+- The language and the welcome guide are remembered on each computer.
+
+---
+
+<!-- pt-BR -->
+**Em português**
+
+O Collector agora fala português, ganha três temas novos, um guia de boas-vindas e uma nova janela de atualização, além de vários ajustes e correções.
+
+### Novidades
+- **Português (Brasil)**: todas as partes do app estão traduzidas: menus, botões, os painéis da esquerda e da direita, a barra de filtros, as regras das pastas inteligentes, diálogos, mensagens, desfazer/refazer, Configurações, a tela inicial e a janela de atualização. Datas e números também seguem o idioma (05/12/2026, 1.144).
+  - Configurações › Geral › **Idioma**: **Seguir o sistema** (o padrão: português quando o computador está em português, inglês nos outros casos), **English** ou **Português (Brasil)**. A janela troca de idioma na hora, sem reiniciar.
+  - Alguns nomes em português: Catálogo, Pastas, Pastas inteligentes (Smart Bins), Etiquetas (Tags), Favoritos, Lixeira, Mosaico, Grade, Item único, Rótulo de cor, Capturar quadro, Possíveis duplicados.
+- **Guia de boas-vindas**: seis páginas curtas, com ← → para passar de uma para outra:
+  1. o que é o Collector (resolução original, seus arquivos ficam no seu computador);
+  2. catálogos (a pasta .library, ter mais de um, o menu do catálogo);
+  3. como trazer arquivos (arrastar arquivos e pastas, colar, Importar, soltar sobre pastas, etiquetas e Favoritos, duplicados);
+  4. como organizar e encontrar (etiquetas, pastas, pastas inteligentes, favoritos, estrelas, rótulos de cor, a barra de filtros);
+  5. sincronização pelo Google Drive, passo a passo, incluindo como deixar o catálogo disponível offline no Windows e no macOS;
+  6. atalhos úteis.
+
+  Ele abre sozinho uma vez (também para quem já usa o Collector) e pode ser aberto de novo quando quiser em Configurações › Geral › **Abrir o guia**, ou em **Como funciona**, na tela inicial.
+- **Novos temas especiais**:
+  - **Typewriter**: um tema claro de papel creme e tinta vermelha, todo numa fonte de máquina de escrever (Courier Prime).
+  - **Blueprint**: azul de desenho técnico, com uma grade fina atrás do painel esquerdo e uma fonte técnica (Space Grotesk).
+  - **Noir**: preto e branco puros, com títulos em serifa clássica (Playfair Display).
+
+  Eles substituem o **Amber**: quem usava o Amber passa para o Escuro. Hacker, Darkroom e Synthwave continuam.
+- **Um só menu de temas**: Configurações › Geral › **Tema** agora é um menu único com **Padrão** (Escuro, Claro, Seguir o sistema) e **Especiais** (Typewriter, Noir, Blueprint, Hacker, Darkroom, Synthwave), cada um com uma pequena amostra de cor.
+- **Nova janela de atualização**: em vez do cartãozinho no canto, uma nova versão aparece numa janela no meio da tela, sobre o app escurecido e desfocado (como as Configurações), com tudo o que mudou, no seu idioma. Ela aparece a partir da próxima atualização: esta ainda é anunciada pelo cartão antigo.
+- **Capturar quadro virou um botão de câmera** na barra do vídeo no item único, ao lado da tela cheia, em vez de um botão separado sobre o vídeo. O **C** continua capturando o quadro.
+
+### Mudanças
+- **As explicações ao passar o mouse** são desenhadas pelo app, nas cores e na fonte do tema, em vez das caixinhas do sistema. Elas esperam um pouco mais para aparecer, para não pularem quando o mouse só está passando; depois que uma aparece, as próximas aparecem na hora. No painel esquerdo elas abrem para o lado.
+- **A barra do vídeo anda de forma contínua** durante a reprodução, em vez de pular de pouco em pouco.
+- **Controles deslizantes com etapas** (tamanho das miniaturas, Configurações, tolerância de cor): só a etapa escolhida fica acesa, os outros pontos ficam apagados.
+- O menu de ordenação não tem mais as linhas Crescente/Decrescente: o botão de seta ao lado inverte a ordem.
+- **Limpar filtros** em "Nada corresponde" é vermelho, como o Limpar da barra de filtros.
+- Os menus dentro das Configurações (como Tema) abrem para cima ou rolam quando não há espaço embaixo, em vez de ficarem cortados.
+
+### Correções
+- **Miniaturas da grade e do mosaico podiam ficar como quadrados escuros** até o mouse passar por cima, principalmente com catálogos no Google Drive. A miniatura já tinha chegado, mas a janela não a desenhava; agora ela aparece assim que chega.
+- **O mesmo computador podia aparecer duas vezes** em "Sincronizado em … computadores". Quando o Collector recomeçava sem as configurações, o computador ganhava um novo ID e o antigo continuava no catálogo. Agora:
+  - computadores com o mesmo nome são uma linha só, com a alteração mais recente (e "este computador" quando um deles é este), e a contagem conta cada um uma vez;
+  - renomear essa linha renomeia todos os IDs dela, para o antigo não voltar com o nome velho;
+  - o Collector tenta de novo quando não consegue ler o arquivo de configurações por um instante (outra cópia do Collector salvando, um antivírus) e mantém o ID mesmo se o arquivo estiver danificado, em vez de inventar um novo.
+
+### Compatibilidade
+- Nada muda no catálogo: versões anteriores continuam abrindo normalmente.
+- O idioma e o guia de boas-vindas ficam guardados em cada computador.
+
 ## 0.2.1 — 2026-12-05
 
 ### Fixed

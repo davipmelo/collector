@@ -4,11 +4,11 @@ import { emptyFilters, type Filters, type Sort, type Source } from "./filter";
 import { processPending } from "./clientMedia";
 import { clearThumbCache } from "./thumbCache";
 import { changeLabel, clearHistory, record, withoutHistory } from "./history";
+import { t, tn } from "./i18n";
 
 export type Playback = "hover" | "always";
-export type Theme = "dark" | "light" | "system" | SpecialTheme;
-/** Dark themes with their own colors, picked apart from the usual three. */
-export type SpecialTheme = "hacker" | "amber" | "darkroom" | "synthwave";
+import type { Theme } from "./themes";
+export type { Theme } from "./themes";
 
 export interface Prefs {
   theme: Theme;
@@ -62,6 +62,7 @@ function loadPrefs(): Prefs {
   try {
     const prefs: Prefs = { ...defaultPrefs, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") };
     if (prefs.tileGap === 3) prefs.tileGap = 6; // "Thin" was 3 px until 0.1.2
+    if ((prefs.theme as string) === "amber") prefs.theme = "dark"; // Amber was removed in 0.2.2
     return prefs;
   } catch {
     return defaultPrefs;
@@ -392,18 +393,18 @@ export const useStore = create<State>((set, get) => ({
     if (r.imported.length) {
       const now = Date.now();
       record(
-        `import ${r.imported.length} item${r.imported.length > 1 ? "s" : ""}`,
+        tn(r.imported.length, "import 1 item", "import {n} items"),
         r.imported.map((e) => ({ x: "item", e, f: "deletedAt", v: now })),
         r.imported.map((e) => ({ x: "item", e, f: "deletedAt", v: null })),
       );
     }
-    if (r.imported.length) toast(`Added ${r.imported.length} item${r.imported.length > 1 ? "s" : ""}`, "ok");
+    if (r.imported.length) toast(tn(r.imported.length, "Added 1 item", "Added {n} items"), "ok");
     if (r.duplicates.length) {
       const n = r.duplicates.length;
-      toast(`${n === 1 ? "1 is identical to an item" : `${n} are identical to items`} already in the catalog. See Possible Duplicates.`, "info");
+      toast(tn(n, "1 is identical to an item already in the catalog. See Possible Duplicates.", "{n} are identical to items already in the catalog. See Possible Duplicates."), "info");
     }
-    if (r.failed.length) toast(`${r.failed.length} could not be added: ${r.failed[0].error}`, "error");
-    if (r.unsupported) toast(`${r.unsupported} file${r.unsupported > 1 ? "s" : ""} of unsupported type ignored`, "info");
+    if (r.failed.length) toast(t("{n} could not be added: {e}", { n: r.failed.length, e: r.failed[0].error }), "error");
+    if (r.unsupported) toast(tn(r.unsupported, "1 file of unsupported type ignored", "{n} files of unsupported type ignored"), "info");
     get()
       .reload()
       .then(() => {
@@ -428,7 +429,7 @@ export const useStore = create<State>((set, get) => ({
 
   setFocusMode(focusMode) {
     set({ focusMode });
-    if (focusMode) get().toast("Press F or Esc to show the panels again", "info");
+    if (focusMode) get().toast(t("Press F or Esc to show the panels again"), "info");
   },
 
   async setTagLive(tag, live) {

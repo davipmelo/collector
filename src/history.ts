@@ -7,6 +7,7 @@
 
 import { api, errorText, type Change } from "./api";
 import { useStore } from "./store";
+import { t } from "./i18n";
 
 interface Step {
   label: string;
@@ -77,11 +78,11 @@ async function apply(changes: Change[]) {
 export async function undo() {
   const step = undoStack.pop();
   const st = useStore.getState();
-  if (!step) return st.toast("Nothing to undo", "info");
+  if (!step) return st.toast(t("Nothing to undo"), "info");
   try {
     await apply(step.undo);
     redoStack.push(step);
-    st.toast(`Undo: ${step.label}`, "info");
+    st.toast(t("Undo: {what}", { what: t(step.label) }), "info");
   } catch (e) {
     st.toast(errorText(e), "error");
   }
@@ -90,11 +91,11 @@ export async function undo() {
 export async function redo() {
   const step = redoStack.pop();
   const st = useStore.getState();
-  if (!step) return st.toast("Nothing to redo", "info");
+  if (!step) return st.toast(t("Nothing to redo"), "info");
   try {
     await apply(step.redo);
     undoStack.push(step);
-    st.toast(`Redo: ${step.label}`, "info");
+    st.toast(t("Redo: {what}", { what: t(step.label) }), "info");
   } catch (e) {
     st.toast(errorText(e), "error");
   }
@@ -102,11 +103,13 @@ export async function redo() {
 
 /** Short name of an item change, for the "Undo: …" message. */
 export function changeLabel(field: string, value: unknown, n: number): string {
-  const what = n > 1 ? ` (${n} items)` : "";
-  if (field.startsWith("tag:")) return `${value ? "add" : "remove"} tag “${field.slice(4)}”${what}`;
+  // Translated here (the label is shown as it is; t() on a translated text leaves it alone).
+  const what = n > 1 ? t(" ({n} items)", { n }) : "";
+  if (field.startsWith("tag:")) return (value ? t("add tag “{tag}”", { tag: field.slice(4) }) : t("remove tag “{tag}”", { tag: field.slice(4) })) + what;
   if (field.startsWith("folder:")) {
     const f = useStore.getState().folders.find((x) => x.id === field.slice(7));
-    return `${value ? "add to" : "remove from"} “${f?.name ?? "folder"}”${what}`;
+    const name = f?.name ?? t("folder");
+    return (value ? t("add to “{name}”", { name }) : t("remove from “{name}”", { name })) + what;
   }
   const names: Record<string, string> = {
     rating: "rating",
@@ -118,5 +121,5 @@ export function changeLabel(field: string, value: unknown, n: number): string {
     createdAt: "date",
     deletedAt: value ? "move to Trash" : "restore",
   };
-  return (names[field] ?? field) + what;
+  return t(names[field] ?? field) + what;
 }

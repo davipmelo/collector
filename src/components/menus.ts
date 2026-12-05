@@ -25,6 +25,7 @@ import { LABELS } from "../filter";
 import { undoGroup } from "../history";
 import { changeBin, deleteBin, duplicateBin, parseRules, updateBin } from "../bins";
 import type { Bin } from "../api";
+import { t, tn } from "../i18n";
 
 const mod = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl+";
 
@@ -56,11 +57,10 @@ export function itemMenu(x: number, y: number, clickedId: string) {
   const s = useStore.getState();
   const inTrash = first.deletedAt !== null;
   const many = ids.length > 1;
-  const n = many ? ` ${ids.length} Items` : "";
   const entries: MenuEntry[] = [];
 
   if (!many && s.view !== "single") {
-    entries.push({ label: "Open", hint: "E", onClick: () => (s.select([first.id], first.id, first.id), s.setView("single")) });
+    entries.push({ label: t("Open"), hint: "E", onClick: () => (s.select([first.id], first.id, first.id), s.setView("single")) });
     entries.push({ divider: true });
   }
 
@@ -68,9 +68,9 @@ export function itemMenu(x: number, y: number, clickedId: string) {
     const all = (f: (it: (typeof items)[number]) => boolean) => items.every(f);
     // Filing and marking.
     entries.push({
-      label: "Add to Folder",
+      label: t("Add to Folder"),
       submenu: [
-        { label: "New Folder with Selection…", onClick: () => newFolderWith(ids) },
+        { label: t("New Folder with Selection…"), onClick: () => newFolderWith(ids) },
         ...(s.folders.length ? [{ divider: true } as MenuEntry] : []),
         ...folderEntries(
           (fid) => {
@@ -85,35 +85,35 @@ export function itemMenu(x: number, y: number, clickedId: string) {
     if (src.kind === "folder") {
       const folder = s.folders.find((f) => f.id === src.id);
       entries.push({
-        label: `Remove from “${folder?.name ?? "folder"}”`,
+        label: t("Remove from “{name}”", { name: folder?.name ?? t("folder") }),
         hint: "Del",
         onClick: () => s.change(ids, `folder:${src.id}`, false),
       });
     }
-    entries.push({ label: "Add Tag…", onClick: () => addTagTo(ids) });
+    entries.push({ label: t("Add Tag…"), onClick: () => addTagTo(ids) });
     if (src.kind === "tag") {
-      entries.push({ label: `Remove Tag “${src.tag}”`, hint: "Del", onClick: () => s.change(ids, `tag:${src.tag}`, false) });
+      entries.push({ label: t("Remove Tag “{tag}”", { tag: src.tag }), hint: "Del", onClick: () => s.change(ids, `tag:${src.tag}`, false) });
     }
     entries.push({ divider: true });
     const fav = all((it) => it.flag === 1);
     entries.push({
-      label: fav ? "Remove from Favorites" : "Add to Favorites",
+      label: fav ? t("Remove from Favorites") : t("Add to Favorites"),
       hint: fav ? "U" : "P",
       onClick: () => s.change(ids, "flag", fav ? 0 : 1),
     });
     entries.push({
-      label: "Rating",
+      label: t("Rating"),
       submenu: [0, 1, 2, 3, 4, 5].map((r) => ({
-        label: r ? "★".repeat(r) : "No stars",
+        label: r ? "★".repeat(r) : t("No stars"),
         hint: String(r),
         check: all((it) => it.rating === r),
         onClick: () => s.change(ids, "rating", r),
       })),
     });
     entries.push({
-      label: "Color Label",
+      label: t("Color Label"),
       swatches: [
-        { color: null, label: "None", on: all((it) => !it.label), onClick: () => s.change(ids, "label", null) },
+        { color: null, label: t("None"), on: all((it) => !it.label), onClick: () => s.change(ids, "label", null) },
         ...LABELS.map((l) => ({
           color: l.color,
           label: l.label,
@@ -126,7 +126,7 @@ export function itemMenu(x: number, y: number, clickedId: string) {
       const bin = s.bins.find((b) => b.id === src.id);
       if (bin)
         entries.push({
-          label: "Set as Smart Bin Cover",
+          label: t("Set as Smart Bin Cover"),
           onClick: () =>
             undoGroup("smart bin cover", async () => {
               await changeBin(bin, "cover", first.id);
@@ -136,7 +136,7 @@ export function itemMenu(x: number, y: number, clickedId: string) {
     }
     if (src.kind === "folder" && !many) {
       entries.push({
-        label: "Set as Folder Cover",
+        label: t("Set as Folder Cover"),
         onClick: () =>
           undoGroup("folder cover", async () => {
             await s.changeFolder(src.id, "cover", first.id);
@@ -148,33 +148,33 @@ export function itemMenu(x: number, y: number, clickedId: string) {
   }
 
   // Getting it out of the app.
-  if (!many && first.kind !== "video") entries.push({ label: "Copy Image", hint: `${mod}C`, onClick: () => copyImage(first) });
-  entries.push({ label: many ? `Copy${n} as Files` : "Copy File", onClick: () => copyFiles(ids) });
+  if (!many && first.kind !== "video") entries.push({ label: t("Copy Image"), hint: `${mod}C`, onClick: () => copyImage(first) });
+  entries.push({ label: many ? t("Copy {n} Items as Files", { n: ids.length }) : t("Copy File"), onClick: () => copyFiles(ids) });
   if (!many) {
-    entries.push({ label: navigator.userAgent.includes("Mac") ? "Show in Finder" : "Show in Explorer", onClick: () => reveal(first.id) });
-    if (first.sourceUrl) entries.push({ label: "Open Source Link", onClick: () => openSource(first.sourceUrl!) });
+    entries.push({ label: navigator.userAgent.includes("Mac") ? t("Show in Finder") : t("Show in Explorer"), onClick: () => reveal(first.id) });
+    if (first.sourceUrl) entries.push({ label: t("Open Source Link"), onClick: () => openSource(first.sourceUrl!) });
   }
-  entries.push({ label: many ? `Export${n} as ZIP…` : "Export as ZIP…", onClick: () => exportZip(ids) });
+  entries.push({ label: many ? t("Export {n} Items as ZIP…", { n: ids.length }) : t("Export as ZIP…"), onClick: () => exportZip(ids) });
   entries.push({ divider: true });
 
   if (inTrash) {
-    entries.push({ label: "Restore", onClick: () => restore(ids) });
-    entries.push({ label: "Delete Permanently…", danger: true, onClick: () => deleteForever(ids) });
+    entries.push({ label: t("Restore"), onClick: () => restore(ids) });
+    entries.push({ label: t("Delete Permanently…"), danger: true, onClick: () => deleteForever(ids) });
   } else {
     const scoped = s.source.kind === "folder" || s.source.kind === "tag";
-    entries.push({ label: "Move to Trash", hint: scoped ? `${mod}Del` : "Del", danger: true, onClick: () => trash(ids) });
+    entries.push({ label: t("Move to Trash"), hint: scoped ? `${mod}Del` : "Del", danger: true, onClick: () => trash(ids) });
   }
   useUi.getState().openMenu(x, y, entries);
 }
 
 function newFolderWith(ids: string[]) {
-  useUi.getState().askText("New folder with selection", "", "Create", async (name) => {
+  useUi.getState().askText(t("New folder with selection"), "", t("Create"), async (name) => {
     const s = useStore.getState();
     await undoGroup("new folder with selection", async () => {
       const f = await s.createFolder(name, null);
       if (f) {
         await s.change(ids, `folder:${f.id}`, true);
-        s.toast(`Added ${ids.length > 1 ? `${ids.length} items` : "1 item"} to “${f.name}”`, "ok");
+        s.toast(tn(ids.length, "Added the item to “{name}”", "Added {n} items to “{name}”", { name: f.name }), "ok");
       }
     });
   });
@@ -187,10 +187,10 @@ function addTagTo(ids: string[]) {
 
 export function folderMenu(x: number, y: number, id: string, name: string) {
   useUi.getState().openMenu(x, y, [
-    { label: "New Subfolder…", onClick: () => newFolder(id) },
-    { label: "Rename…", onClick: () => renameFolder(id, name) },
+    { label: t("New Subfolder…"), onClick: () => newFolder(id) },
+    { label: t("Rename…"), onClick: () => renameFolder(id, name) },
     {
-      label: "Export Folder as ZIP…",
+      label: t("Export Folder as ZIP…"),
       onClick: () => {
         const ids = useStore
           .getState()
@@ -200,66 +200,66 @@ export function folderMenu(x: number, y: number, id: string, name: string) {
       },
     },
     {
-      label: "Move to Top Level",
+      label: t("Move to Top Level"),
       disabled: !useStore.getState().folders.find((f) => f.id === id)?.parent,
       onClick: () => useStore.getState().changeFolder(id, "parent", null),
     },
     { divider: true },
-    { label: "Delete Folder…", danger: true, onClick: () => deleteFolder(id, name) },
+    { label: t("Delete Folder…"), danger: true, onClick: () => deleteFolder(id, name) },
   ]);
 }
 
 export function tagMenu(x: number, y: number, tag: string) {
   useUi.getState().openMenu(x, y, [
-    { label: "Rename Tag…", onClick: () => renameTag(tag) },
+    { label: t("Rename Tag…"), onClick: () => renameTag(tag) },
     { divider: true },
-    { label: "Delete Tag…", danger: true, onClick: () => deleteTag(tag) },
+    { label: t("Delete Tag…"), danger: true, onClick: () => deleteTag(tag) },
   ]);
 }
 
 export function binMenu(x: number, y: number, bin: Bin) {
   useUi.getState().openMenu(x, y, [
-    { label: "Edit Rules…", onClick: () => useUi.getState().openBinEditor({ id: bin.id }) },
+    { label: t("Edit Rules…"), onClick: () => useUi.getState().openBinEditor({ id: bin.id }) },
     {
-      label: "Rename…",
+      label: t("Rename…"),
       onClick: () =>
-        useUi.getState().askText("Rename smart bin", bin.name, "Rename", (name) => updateBin(bin, name.trim() || bin.name, parseRules(bin.rules))),
+        useUi.getState().askText(t("Rename smart bin"), bin.name, t("Rename"), (name) => updateBin(bin, name.trim() || bin.name, parseRules(bin.rules))),
     },
-    { label: "Duplicate", onClick: () => duplicateBin(bin) },
+    { label: t("Duplicate"), onClick: () => duplicateBin(bin) },
     { divider: true },
-    { label: "Delete Smart Bin", danger: true, onClick: () => deleteBin(bin) },
+    { label: t("Delete Smart Bin"), danger: true, onClick: () => deleteBin(bin) },
   ]);
 }
 
 export function trashMenu(x: number, y: number) {
   const n = useStore.getState().items.filter((i) => i.deletedAt !== null).length;
   useUi.getState().openMenu(x, y, [
-    { label: n ? `Empty Trash (${n})…` : "Trash is empty", danger: !!n, disabled: !n, onClick: () => emptyTrash() },
+    { label: n ? t("Empty Trash ({n})…", { n }) : t("Trash is empty"), danger: !!n, disabled: !n, onClick: () => emptyTrash() },
   ]);
 }
 
 /** Gallery backgrounds offered in the right-click menu: theme default, then white to black. */
 export const GALLERY_BGS: { color: string | null; label: string }[] = [
-  { color: null, label: "Theme default" },
-  { color: "#ffffff", label: "White" },
-  { color: "#c8c8cc", label: "Light gray" },
-  { color: "#808086", label: "Gray" },
-  { color: "#3a3a3f", label: "Dark gray" },
-  { color: "#000000", label: "Black" },
+  { color: null, get label() { return t("Theme default"); } },
+  { color: "#ffffff", get label() { return t("White"); } },
+  { color: "#c8c8cc", get label() { return t("Light gray"); } },
+  { color: "#808086", get label() { return t("Gray"); } },
+  { color: "#3a3a3f", get label() { return t("Dark gray"); } },
+  { color: "#000000", get label() { return t("Black"); } },
 ];
 
 /** Right click on an empty part of the gallery. */
 export function backgroundMenu(x: number, y: number) {
   const s = useStore.getState();
   const entries: MenuEntry[] = [
-    { label: "Paste", hint: `${mod}V`, onClick: () => s.paste() },
-    { label: "Import Files…", hint: `${mod}I`, onClick: () => importDialog() },
-    { label: "Import a Folder…", onClick: () => importFolderDialog() },
+    { label: t("Paste"), hint: `${mod}V`, onClick: () => s.paste() },
+    { label: t("Import Files…"), hint: `${mod}I`, onClick: () => importDialog() },
+    { label: t("Import a Folder…"), onClick: () => importFolderDialog() },
     { divider: true },
-    { label: s.source.kind === "folder" ? "New Subfolder…" : "New Folder…", onClick: () => newFolder(s.currentFolder()) },
+    { label: s.source.kind === "folder" ? t("New Subfolder…") : t("New Folder…"), onClick: () => newFolder(s.currentFolder()) },
     { divider: true },
     {
-      label: "Background",
+      label: t("Background"),
       swatches: GALLERY_BGS.map((b) => ({
         ...b,
         on: s.prefs.galleryBg === b.color,
@@ -268,7 +268,7 @@ export function backgroundMenu(x: number, y: number) {
     },
   ];
   if (s.source.kind === "trash") {
-    entries.push({ divider: true }, { label: "Empty Trash…", danger: true, onClick: () => emptyTrash() });
+    entries.push({ divider: true }, { label: t("Empty Trash…"), danger: true, onClick: () => emptyTrash() });
   }
   useUi.getState().openMenu(x, y, entries);
 }

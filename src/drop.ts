@@ -10,6 +10,7 @@ import { api, errorText, type ImportReport, type UploadMeta } from "./api";
 import { draggedIds, isDraggingOut } from "./actions";
 import { useDrop } from "./components/dropState";
 import { useStore } from "./store";
+import { t, tn } from "./i18n";
 
 const CHUNK = 8 * 1024 * 1024;
 
@@ -22,19 +23,19 @@ function targetAt(target: EventTarget | null): string | null {
 /** File items in a sidebar target: a folder, a tag or Favorites. */
 async function fileInto(ids: string[], target: string) {
   const st = useStore.getState();
-  const n = ids.length > 1 ? `${ids.length} items` : "item";
+  const n = ids.length;
   if (target === "favorites") {
     await st.change(ids, "flag", 1);
-    st.toast(`Added ${n} to Favorites`, "ok");
+    st.toast(tn(n, "Added the item to Favorites", "Added {n} items to Favorites"), "ok");
   } else if (target.startsWith("tag:")) {
     const tag = target.slice(4);
     await st.change(ids, `tag:${tag}`, true);
-    st.toast(`Tagged ${n} “${tag}”`, "ok");
+    st.toast(tn(n, "Tagged the item “{tag}”", "Tagged {n} items “{tag}”", { tag }), "ok");
   } else if (target.startsWith("folder:")) {
     const id = target.slice(7);
     const folder = st.folders.find((f) => f.id === id);
     await st.change(ids, `folder:${id}`, true);
-    st.toast(`Added ${n} to “${folder?.name}”`, "ok");
+    st.toast(tn(n, "Added the item to “{name}”", "Added {n} items to “{name}”", { name: folder?.name ?? "" }), "ok");
   }
 }
 
@@ -176,7 +177,7 @@ async function importDrop(dt: DataTransfer, target: string | null) {
       );
       return handle(r);
     }
-    st.toast("Nothing to add from that drop", "info");
+    st.toast(t("Nothing to add from that drop"), "info");
   } catch (e) {
     st.toast(errorText(e), "error");
   } finally {

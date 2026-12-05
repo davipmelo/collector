@@ -1,14 +1,15 @@
 import type { Folder } from "./api";
+import { t } from "./i18n";
 
 /** The seven group colors from Effector. */
 export const FOLDER_COLORS: { key: string; hex: string; name: string }[] = [
-  { key: "red", hex: "#EB5757", name: "Red" },
-  { key: "orange", hex: "#F2994A", name: "Orange" },
-  { key: "yellow", hex: "#F2C94C", name: "Yellow" },
-  { key: "green", hex: "#58BE6E", name: "Green" },
-  { key: "blue", hex: "#569CF5", name: "Blue" },
-  { key: "purple", hex: "#AA6EEB", name: "Purple" },
-  { key: "gray", hex: "#969696", name: "Gray" },
+  { key: "red", hex: "#EB5757", get name() { return t("Red"); } },
+  { key: "orange", hex: "#F2994A", get name() { return t("Orange"); } },
+  { key: "yellow", hex: "#F2C94C", get name() { return t("Yellow"); } },
+  { key: "green", hex: "#58BE6E", get name() { return t("Green"); } },
+  { key: "blue", hex: "#569CF5", get name() { return t("Blue"); } },
+  { key: "purple", hex: "#AA6EEB", get name() { return t("Purple"); } },
+  { key: "gray", hex: "#969696", get name() { return t("Gray"); } },
 ];
 
 function hexOf(color: string | null): string | null {

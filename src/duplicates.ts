@@ -4,6 +4,7 @@ import { api, errorText, type Change, type Item } from "./api";
 import { record, undoGroup } from "./history";
 import { dims } from "./filter";
 import { useStore } from "./store";
+import { t, tn } from "./i18n";
 
 /** The item with the most pixels, then the biggest file: the one suggested to keep. */
 export function bestOf(items: Item[]): Item | null {
@@ -68,7 +69,7 @@ async function keepOneNow(group: Item[], keepId: string) {
     Date.now(),
   );
   dropGroup(group.map((i) => i.id));
-  st.toast(`Kept 1, moved ${others.length} to Trash. Tags, folders and notes were kept.`, "ok");
+  st.toast(tn(others.length, "Kept 1, moved 1 to Trash. Tags, folders and notes were kept.", "Kept 1, moved {n} to Trash. Tags, folders and notes were kept."), "ok");
 }
 
 /** Remember that these items are not duplicates, so the group is not suggested again. */
@@ -85,7 +86,7 @@ export async function notDuplicates(group: Item[]) {
       changes,
     );
     dropGroup(ids);
-    useStore.getState().toast("Marked as not duplicates. They won't be suggested again.", "ok");
+    useStore.getState().toast(t("Marked as not duplicates. They won't be suggested again."), "ok");
   } catch (e) {
     useStore.getState().toast(errorText(e), "error");
   }

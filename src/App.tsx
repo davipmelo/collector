@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { installTooltips } from "./tooltip";
+import { t, useLang } from "./i18n";
+import { Guide } from "./components/Guide";
 import { listen } from "@tauri-apps/api/event";
 import { ClipboardPaste, ImagePlus, SearchX } from "./icons";
 import { LEFT_W, RIGHT_W, useStore } from "./store";
@@ -26,25 +29,25 @@ import { binMatcher, folderTree, parseRules } from "./bins";
 function sourceTitle(src: Source, folders: { id: string; name: string }[], bins: { id: string; name: string }[]) {
   switch (src.kind) {
     case "all":
-      return "All Items";
+      return t("All Items");
     case "recent":
-      return "Recently Added";
+      return t("Recently Added");
     case "favorites":
-      return "Favorites";
+      return t("Favorites");
     case "uncategorized":
-      return "Uncategorized";
+      return t("Uncategorized");
     case "untagged":
-      return "Untagged";
+      return t("Untagged");
     case "similar":
-      return "Possible Duplicates";
+      return t("Possible Duplicates");
     case "trash":
-      return "Trash";
+      return t("Trash");
     case "folder":
-      return folders.find((f) => f.id === src.id)?.name ?? "Folder";
+      return folders.find((f) => f.id === src.id)?.name ?? t("Folder");
     case "tag":
       return `#${src.tag}`;
     case "bin":
-      return bins.find((b) => b.id === src.id)?.name ?? "Smart Bin";
+      return bins.find((b) => b.id === src.id)?.name ?? t("Smart Bin");
   }
 }
 
@@ -114,8 +117,11 @@ function isTyping(t: EventTarget | null) {
 export default function App() {
   const app = useStore((s) => s.app);
   const lib = useStore((s) => s.lib);
+  // A new language redraws everything (see i18n.ts).
+  const lang = useLang((s) => s.lang);
   useTheme();
   useWindowTitle();
+  useEffect(installTooltips, []);
 
   useEffect(() => {
     useStore.getState().init();
@@ -123,7 +129,7 @@ export default function App() {
       listen("library-changed", () => useStore.getState().reload()),
       listen<{ done: number; total: number }>("import-progress", (e) => useStore.setState({ progress: e.payload })),
       listen<{ done: number; total: number }>("export-progress", (e) =>
-        useStore.setState({ progress: { ...e.payload, label: "Exporting" } }),
+        useStore.setState({ progress: { ...e.payload, label: t("Exporting") } }),
       ),
     ];
     const stopUpdates = startUpdateChecks();
@@ -137,7 +143,7 @@ export default function App() {
 
   if (!app) return <div className="splash" />;
   return (
-    <>
+    <Fragment key={lang}>
       {lib ? <Main /> : <Welcome />}
       <ContextMenu />
       <Prompt />
@@ -146,7 +152,8 @@ export default function App() {
       <Toasts />
       <UpdatePrompt />
       <OfflineNotice />
-    </>
+      <Guide />
+    </Fragment>
   );
 }
 
@@ -269,7 +276,7 @@ function Main() {
         if (s.view !== "mosaic" || s.prefs.gallery !== "grid") return;
         const next = s.prefs.gridInfo ? 0 : 1;
         s.setPrefs({ gridInfo: next });
-        s.toast(next ? "Grid: with information" : "Grid: pictures only", "info");
+        s.toast(next ? t("Grid: with information") : t("Grid: pictures only"), "info");
         return;
       }
       if (k === "e") return s.setView("single");
@@ -564,17 +571,16 @@ function Empty({ kind }: { kind: "library" | "filtered" | "trash" | "loading" })
         <div className="empty-art">
           <ImagePlus size={30} />
         </div>
-        <h2>Start your collection</h2>
+        <h2>{t("Start your collection")}</h2>
         <p>
-          Paste an image with <span className="kbd">{mod}</span>, drop files anywhere in this window, or import from
-          your computer.
+          {t("Paste an image with")} <span className="kbd">{mod}</span>{t(", drop files anywhere in this window, or import from your computer.")}
         </p>
         <div className="row-gap center">
           <button className="primary-btn" onClick={() => importDialog()}>
-            <ImagePlus size={15} /> Import files
+            <ImagePlus size={15} /> {t("Import files")}
           </button>
           <button className="ghost-btn" onClick={() => useStore.getState().paste()}>
-            <ClipboardPaste size={15} /> Paste
+            <ClipboardPaste size={15} /> {t("Paste")}
           </button>
         </div>
       </div>
@@ -582,15 +588,15 @@ function Empty({ kind }: { kind: "library" | "filtered" | "trash" | "loading" })
   if (kind === "trash")
     return (
       <div className="empty">
-        <h2>Trash is empty</h2>
-        <p>Items moved to Trash stay here until you empty it.</p>
+        <h2>{t("Trash is empty")}</h2>
+        <p>{t("Items moved to Trash stay here until you empty it.")}</p>
       </div>
     );
   if (!activeFilterCount(useStore.getState().filters))
     return (
       <div className="empty">
-        <h2>Nothing here</h2>
-        <p>{useStore.getState().source.kind === "similar" ? "No possible duplicates right now." : "This view has no items yet."}</p>
+        <h2>{t("Nothing here")}</h2>
+        <p>{useStore.getState().source.kind === "similar" ? t("No possible duplicates right now.") : t("This view has no items yet.")}</p>
       </div>
     );
   return (
@@ -598,10 +604,10 @@ function Empty({ kind }: { kind: "library" | "filtered" | "trash" | "loading" })
       <div className="empty-art">
         <SearchX size={28} />
       </div>
-      <h2>Nothing matches</h2>
-      <p>Try removing some filters.</p>
-      <button className="ghost-btn" onClick={() => useStore.getState().resetFilters()}>
-        Clear filters
+      <h2>{t("Nothing matches")}</h2>
+      <p>{t("Try removing some filters.")}</p>
+      <button className="ghost-btn danger" onClick={() => useStore.getState().resetFilters()}>
+        {t("Clear filters")}
       </button>
     </div>
   );

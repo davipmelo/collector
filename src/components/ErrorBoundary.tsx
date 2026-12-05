@@ -1,5 +1,6 @@
 import { Component, type ReactNode } from "react";
 import { api } from "../api";
+import { t } from "../i18n";
 
 /** If drawing the app fails, show what went wrong and a way out instead of an empty window. */
 export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -18,11 +19,11 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
     if (!error) return this.props.children;
     return (
       <div className="crash">
-        <b>Something went wrong while drawing Collector.</b>
+        <b>{t("Something went wrong while drawing Collector.")}</b>
         <pre>{String(error.stack ?? error.message ?? error)}</pre>
         <div className="crash-actions">
           <button className="primary-btn" onClick={() => location.reload()}>
-            Try again
+            {t("Try again")}
           </button>
           <button
             className="ghost-btn"
@@ -33,7 +34,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
                 .finally(() => location.reload())
             }
           >
-            Close catalog
+            {t("Close catalog")}
           </button>
         </div>
       </div>

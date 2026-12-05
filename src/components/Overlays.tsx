@@ -1,11 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, CloudWarning, Download, FolderOpen, Plus, X } from "../icons";
+import { ChevronRight, CloudWarning, Compass, Download, FolderOpen, Plus, X } from "../icons";
 import { useUi } from "../actions";
 import { dismissOfflineWarning, useStore, type Playback, type Theme } from "../store";
 import { api, type RecentLib } from "../api";
 import { newCatalog, openCatalog, openRecent } from "../catalog";
 import { useDrop } from "./dropState";
-import { BrandMark, StepSlider } from "./common";
+import { BrandMark, Select, StepSlider } from "./common";
+import { THEMES } from "../themes";
+import { lang, t, useLang, type LangPref } from "../i18n";
+import { Markdown, notesFor } from "./Markdown";
+import { useGuide } from "./Guide";
 import { GALLERY_BGS } from "./menus";
 
 const RADIUS_STEPS = [
@@ -21,7 +25,7 @@ const GAP_STEPS = [
   { v: 20, label: "Wide" },
 ];
 function nearestLabel(steps: { v: number; label: string }[], value: number) {
-  return steps.reduce((a, b) => (Math.abs(b.v - value) < Math.abs(a.v - value) ? b : a)).label;
+  return t(steps.reduce((a, b) => (Math.abs(b.v - value) < Math.abs(a.v - value) ? b : a)).label);
 }
 import { RELEASES_URL, useUpdate } from "../updater";
 import { TagEditor } from "./TagEditor";
@@ -150,16 +154,16 @@ export function TagDialog() {
     <div className="modal-back" onMouseDown={close}>
       <div className="modal small tag-dialog" onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h2>{ids.length > 1 ? `Add tags to ${ids.length} items` : "Add tags"}</h2>
-          <button className="icon-btn" onClick={close} title="Close (Esc)">
+          <h2>{ids.length > 1 ? t("Add tags to {n} items", { n: ids.length }) : t("Add tags")}</h2>
+          <button className="icon-btn" onClick={close} title={t("Close (Esc)")}>
             <X size={15} />
           </button>
         </div>
         <TagEditor items={items} inline autoFocus limit={30} onEscape={close} />
         <div className="modal-actions">
-          <span className="muted small tag-dialog-hint">↑↓ to pick · Enter to add · Esc to close</span>
+          <span className="muted small tag-dialog-hint">{t("↑↓ to pick · Enter to add · Esc to close")}</span>
           <button className="primary-btn" onClick={close}>
-            Done
+            {t("Done")}
           </button>
         </div>
       </div>
@@ -208,7 +212,7 @@ export function Prompt() {
           autoFocus
           className="field big"
           value={value}
-          placeholder={names.length ? "Type to search your tags (comma for several)" : undefined}
+          placeholder={names.length ? t("Type to search your tags (comma for several)") : undefined}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
             if (showList && e.key === "ArrowDown") (e.preventDefault(), setHi((h) => (h + 1) % matches.length));
@@ -233,17 +237,17 @@ export function Prompt() {
                   onClick={() => pick(m)}
                 >
                   <span className="tag-chip item-tag">{m}</span>
-                  {m.toLowerCase() === last.toLowerCase() && <span className="muted small">existing tag</span>}
+                  {m.toLowerCase() === last.toLowerCase() && <span className="muted small">{t("existing tag")}</span>}
                 </button>
               ))
             ) : (
-              <div className="muted small suggest-empty">{last ? `“${last}” will be a new tag` : "No tags yet"}</div>
+              <div className="muted small suggest-empty">{last ? t("“{tag}” will be a new tag", { tag: last }) : t("No tags yet")}</div>
             )}
           </div>
         )}
         <div className="modal-actions">
           <button className="ghost-btn" onClick={close}>
-            Cancel
+            {t("Cancel")}
           </button>
           <button className="primary-btn" onClick={submit} disabled={!value.trim()}>
             {prompt.confirm}
@@ -262,15 +266,15 @@ export function Toasts() {
       {progress && (
         <div className="toast progress">
           <Download size={14} />
-          <span>{progress.total ? `${progress.label ?? "Adding"} ${progress.done} of ${progress.total}…` : "Working…"}</span>
+          <span>{progress.total ? t("{what} {done} of {total}…", { what: t(progress.label ?? "Adding"), done: progress.done, total: progress.total }) : t("Working…")}</span>
           <div className="bar">
             <i style={{ width: progress.total ? `${(progress.done / progress.total) * 100}%` : "30%" }} className={progress.total ? "" : "indeterminate"} />
           </div>
         </div>
       )}
-      {toasts.map((t) => (
-        <div key={t.id} className={`toast ${t.tone}`}>
-          {t.text}
+      {toasts.map((toast) => (
+        <div key={toast.id} className={`toast ${toast.tone}`}>
+          {toast.text}
         </div>
       ))}
     </div>
@@ -284,12 +288,12 @@ export function DropOverlay() {
   if (!external) return null;
   const folder = target?.startsWith("folder:") ? folders.find((f) => f.id === target.slice(7)) : null;
   const text = folder
-    ? `Add to “${folder.name}”`
+    ? t("Add to “{name}”", { name: folder.name })
     : target?.startsWith("tag:")
-      ? `Add with the tag “${target.slice(4)}”`
+      ? t("Add with the tag “{tag}”", { tag: target.slice(4) })
       : target === "favorites"
-        ? "Add to Favorites"
-        : "Drop to add to Collector";
+        ? t("Add to Favorites")
+        : t("Drop to add to Collector");
   return (
     <div className="drop-overlay">
       <div className="drop-card">
@@ -333,6 +337,7 @@ export function Settings() {
   const app = useStore((s) => s.app);
   const lib = useStore((s) => s.lib);
   const setPrefs = useStore((s) => s.setPrefs);
+  const langPref = useLang((s) => s.pref);
   const [tab, setTab] = useState<SettingsTab>("general");
   const close = () => useStore.getState().setSettings(false);
   useEffect(() => {
@@ -351,63 +356,73 @@ export function Settings() {
   const mac = navigator.userAgent.includes("Mac");
 
   const tabs: { key: SettingsTab; label: string }[] = [
-    { key: "general", label: "General" },
-    { key: "gallery", label: "Gallery" },
-    { key: "video", label: "Video & GIF" },
-    { key: "catalog", label: "Catalog" },
-    { key: "about", label: "Updates & About" },
+    { key: "general", label: t("General") },
+    { key: "gallery", label: t("Gallery") },
+    { key: "video", label: t("Video & GIF") },
+    { key: "catalog", label: t("Catalog") },
+    { key: "about", label: t("Updates & About") },
   ];
 
   return (
     <div className="modal-back" onMouseDown={close}>
       <div className="modal settings" onMouseDown={(e) => e.stopPropagation()}>
         <nav className="set-nav">
-          <div className="set-nav-title">Settings</div>
-          {tabs.map((t) => (
-            <button key={t.key} className={`set-nav-item ${tab === t.key ? "on" : ""}`} onClick={() => setTab(t.key)}>
-              {t.label}
+          <div className="set-nav-title">{t("Settings")}</div>
+          {tabs.map((x) => (
+            <button key={x.key} className={`set-nav-item ${tab === x.key ? "on" : ""}`} onClick={() => setTab(x.key)}>
+              {x.label}
             </button>
           ))}
         </nav>
         <div className="set-body">
           <div className="set-body-head">
-            <h2>{tabs.find((t) => t.key === tab)?.label}</h2>
-            <button className="icon-btn" onClick={close} title="Close (Esc)">
+            <h2>{tabs.find((x) => x.key === tab)?.label}</h2>
+            <button className="icon-btn" onClick={close} title={t("Close (Esc)")}>
               <X size={16} />
             </button>
           </div>
 
           {tab === "general" && (
             <>
-              <Row label="Theme">
-                <Seg<Theme>
-                  value={prefs.theme}
-                  options={[
-                    { v: "dark", label: "Dark" },
-                    { v: "light", label: "Light" },
-                    { v: "system", label: "Match system" },
-                  ]}
-                  onChange={(theme) => setPrefs({ theme })}
-                />
+              <Row label={t("Language")}>
+                <div className="set-select">
+                  <Select<LangPref>
+                    value={langPref}
+                    options={[
+                      { value: "system", label: t("Match system") },
+                      { value: "en", label: "English" },
+                      { value: "pt", label: "Português (Brasil)" },
+                    ]}
+                    onChange={(p) => useLang.getState().setPref(p)}
+                  />
+                </div>
               </Row>
-              <Row label="Special themes" hint="Picking one replaces the theme above; pick Dark, Light or Match system to go back.">
-                <Seg<Theme>
-                  value={prefs.theme}
-                  options={[
-                    { v: "hacker", label: "Hacker" },
-                    { v: "amber", label: "Amber" },
-                    { v: "darkroom", label: "Darkroom" },
-                    { v: "synthwave", label: "Synthwave" },
-                  ]}
-                  onChange={(theme) => setPrefs({ theme })}
-                />
+              <Row label={t("Theme")} hint={t("Special themes change the colors and, some of them, the typeface.")}>
+                <div className="set-select">
+                  <Select<Theme>
+                    className="tall"
+                    value={THEMES.some((x) => x.id === prefs.theme) ? prefs.theme : "dark"}
+                    options={THEMES.map((x) => ({
+                      value: x.id,
+                      label: x.group === "standard" ? t(x.label) : x.label,
+                      group: x.group === "standard" ? t("Standard") : t("Special"),
+                      swatch: x.swatch,
+                    }))}
+                    onChange={(theme) => setPrefs({ theme })}
+                  />
+                </div>
               </Row>
-              <Row label="Folders with subfolders" hint="What a folder shows when it has subfolders.">
+              <Row label={t("Welcome guide")} hint={t("What Collector is and how it works, Google Drive sync included.")}>
+                <button className="ghost-btn" onClick={() => (close(), useGuide.getState().show())}>
+                  <Compass size={14} /> {t("Open the guide")}
+                </button>
+              </Row>
+              <Row label={t("Folders with subfolders")} hint={t("What a folder shows when it has subfolders.")}>
                 <Seg<boolean>
                   value={prefs.includeSubfolders}
                   options={[
-                    { v: false, label: "Only its own items" },
-                    { v: true, label: "Include subfolders" },
+                    { v: false, label: t("Only its own items") },
+                    { v: true, label: t("Include subfolders") },
                   ]}
                   onChange={(includeSubfolders) => setPrefs({ includeSubfolders })}
                 />
@@ -417,19 +432,19 @@ export function Settings() {
 
           {tab === "gallery" && (
             <>
-              <Row label="Rounded corners">
+              <Row label={t("Rounded corners")}>
                 <div className="set-slider">
                   <StepSlider steps={RADIUS_STEPS.map((s) => s.v)} value={prefs.tileRadius} onChange={(tileRadius) => setPrefs({ tileRadius })} />
                   <span className="muted">{nearestLabel(RADIUS_STEPS, prefs.tileRadius)}</span>
                 </div>
               </Row>
-              <Row label="Space between items">
+              <Row label={t("Space between items")}>
                 <div className="set-slider">
                   <StepSlider steps={GAP_STEPS.map((s) => s.v)} value={prefs.tileGap} onChange={(tileGap) => setPrefs({ tileGap })} />
                   <span className="muted">{nearestLabel(GAP_STEPS, prefs.tileGap)}</span>
                 </div>
               </Row>
-              <Row label="Background" hint="Mosaic and single view. Also in the right-click menu.">
+              <Row label={t("Background")} hint={t("Mosaic and single view. Also in the right-click menu.")}>
                 <div className="set-swatches">
                   {GALLERY_BGS.map((b) => (
                     <button
@@ -447,22 +462,22 @@ export function Settings() {
 
           {tab === "video" && (
             <>
-              <Row label="Play in the mosaic" hint="Always muted. Only what is on screen plays.">
+              <Row label={t("Play in the mosaic")} hint={t("Always muted. Only what is on screen plays.")}>
                 <Seg<Playback>
                   value={prefs.playback}
                   options={[
-                    { v: "always", label: "Always" },
-                    { v: "hover", label: "On hover" },
+                    { v: "always", label: t("Always") },
+                    { v: "hover", label: t("On hover") },
                   ]}
                   onChange={(playback) => setPrefs({ playback })}
                 />
               </Row>
-              <Row label="Videos in the single view start" hint="The volume level is remembered either way.">
+              <Row label={t("Videos in the single view start")} hint={t("The volume level is remembered either way.")}>
                 <Seg<boolean>
                   value={prefs.videoSound}
                   options={[
-                    { v: true, label: "With sound" },
-                    { v: false, label: "Muted" },
+                    { v: true, label: t("With sound") },
+                    { v: false, label: t("Muted") },
                   ]}
                   onChange={(videoSound) => setPrefs({ videoSound })}
                 />
@@ -472,7 +487,7 @@ export function Settings() {
 
           {tab === "catalog" && (
             <>
-              <Row label="Open catalog">
+              <Row label={t("Open catalog")}>
                 <div className="set-catalog">
                   <b>{lib?.name}</b>
                   <small className="break">{lib?.path}</small>
@@ -482,7 +497,7 @@ export function Settings() {
                 <div className="row-gap">
                   <LibraryButtons onDone={close} />
                   <button className="ghost-btn" onClick={() => api.revealLibrary().catch(() => {})}>
-                    {mac ? "Show in Finder" : "Show in Explorer"}
+                    {mac ? t("Show in Finder") : t("Show in Explorer")}
                   </button>
                 </div>
               </Row>
@@ -491,13 +506,13 @@ export function Settings() {
 
           {tab === "about" && (
             <>
-              <Row label="Updates">
+              <Row label={t("Updates")}>
                 <UpdateRow version={app?.version ?? ""} />
               </Row>
-              <Row label="Version">
+              <Row label={t("Version")}>
                 <span className="muted">Collector {app?.version}</span>
               </Row>
-              <Row label="This computer's ID" hint="Each computer writes its own change log in the catalog.">
+              <Row label={t("This computer's ID")} hint={t("Each computer writes its own change log in the catalog.")}>
                 <span className="muted">{app?.device}</span>
               </Row>
             </>
@@ -512,10 +527,10 @@ export function LibraryButtons({ onDone, big }: { onDone?: () => void; big?: boo
   return (
     <>
       <button className={big ? "primary-btn big" : "ghost-btn"} onClick={() => newCatalog(onDone)}>
-        <Plus size={15} /> New catalog…
+        <Plus size={15} /> {t("New catalog…")}
       </button>
       <button className={big ? "ghost-btn big" : "ghost-btn"} onClick={() => openCatalog(onDone)}>
-        <FolderOpen size={15} /> Open catalog…
+        <FolderOpen size={15} /> {t("Open catalog…")}
       </button>
     </>
   );
@@ -531,7 +546,7 @@ function RecentCatalogs() {
   if (!list.length) return null;
   return (
     <div className="welcome-recent">
-      <div className="set-title">Recent catalogs</div>
+      <div className="set-title">{t("Recent catalogs")}</div>
       {list.map((r) => (
         <button key={r.path} className="pop-row" title={r.path} onClick={() => openRecent(r.path)}>
           <FolderOpen size={15} />
@@ -548,16 +563,18 @@ export function Welcome() {
       <div className="welcome-card">
         <BrandMark big />
         <h1>
-          Welcome to <span className="grad-text">Collector</span>
+          {t("Welcome to")} <span className="grad-text">Collector</span>
         </h1>
-        <p>Your home for visual references: photos, videos, GIFs and anything creative, always at full resolution.</p>
+        <p>{t("Your home for visual references: photos, videos, GIFs and anything creative, always at full resolution.")}</p>
         <div className="welcome-actions">
           <LibraryButtons big />
         </div>
         <RecentCatalogs />
         <p className="muted small">
-          Tip: create the catalog inside your Google Drive folder to use it on all your computers. Keep that folder
-          available offline.
+          {t("Tip: create the catalog inside your Google Drive folder to use it on all your computers. Keep that folder available offline.")}{" "}
+          <button className="link-btn" onClick={() => useGuide.getState().show()}>
+            {t("How it works")}
+          </button>
         </p>
       </div>
     </div>
@@ -570,16 +587,16 @@ function UpdateRow({ version }: { version: string }) {
   const run = async () => {
     setResult(null);
     const r = await u.checkNow(true);
-    if (r === "none") setResult(`You have the latest version (${version}).`);
-    if (r === "error") setResult(`Could not check: ${useUpdate.getState().error}`);
+    if (r === "none") setResult(t("You have the latest version ({v}).", { v: version }));
+    if (r === "error") setResult(t("Could not check: {e}", { e: useUpdate.getState().error ?? "" }));
   };
   return (
     <div className="update-row">
       <div className="muted small">
-        {result ?? "Collector checks for new versions when it starts and every hour, and asks before installing."}
+        {result ?? t("Collector checks for new versions when it starts and every hour, and asks before installing.")}
       </div>
       <button className="ghost-btn small" disabled={u.phase === "checking"} onClick={run}>
-        {u.phase === "checking" ? "Checking…" : "Check now"}
+        {u.phase === "checking" ? t("Checking…") : t("Check now")}
       </button>
     </div>
   );
@@ -596,109 +613,152 @@ export function OfflineNotice() {
     <div className="update-card offline-card">
       <div className="update-head">
         <CloudWarning size={16} />
-        <b>Make this catalog available offline</b>
+        <b>{t("Make this catalog available offline")}</b>
       </div>
       <div className="muted small">
-        {offline.cloudOnly.toLocaleString()} of its files are only in Google Drive's cloud on this computer, so Collector
-        has to wait for Drive to download them: browsing is slower and videos can stall.
+        {t("{n} of its files are only in Google Drive's cloud on this computer, so Collector has to wait for Drive to download them: browsing is slower and videos can stall.", { n: offline.cloudOnly })}
       </div>
       <div className="small offline-how">
         {mac ? (
           <>
-            In Finder, right-click the folder <b>{lib.name}.library</b> and choose <b>Available offline</b>.
+            {t("In Finder, right-click the folder")} <b>{lib.name}.library</b> {t("and choose")} <b>{t("Available offline")}</b>.
           </>
         ) : (
           <>
-            In File Explorer, right-click the folder <b>{lib.name}.library</b> and choose{" "}
-            <b>Offline access › Available offline</b>.
+            {t("In File Explorer, right-click the folder")} <b>{lib.name}.library</b> {t("and choose")}{" "}
+            <b>{t("Offline access › Available offline")}</b>.
           </>
         )}
       </div>
       <div className="row-gap">
         <button className="primary-btn" onClick={() => api.revealLibrary().catch(() => {})}>
-          {mac ? "Show in Finder" : "Show in Explorer"}
+          {mac ? t("Show in Finder") : t("Show in Explorer")}
         </button>
         <button className="ghost-btn" onClick={() => dismissOfflineWarning(false)}>
-          Later
+          {t("Later")}
         </button>
         <button className="ghost-btn" onClick={() => dismissOfflineWarning(true)}>
-          Don't warn again
+          {t("Don't warn again")}
         </button>
       </div>
     </div>
   );
 }
 
-/** Shown when a new version is available, or when the last update didn't install. */
+/** Esc runs `fn` while `on` (in the capture phase, before the app's own shortcuts). */
+function useEscape(on: boolean, fn: () => void) {
+  const ref = useRef(fn);
+  ref.current = fn;
+  useEffect(() => {
+    if (!on) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      ref.current();
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [on]);
+}
+
+/**
+ * A new version is available: a window over the app with what changed in it. Also shown when
+ * the last update didn't install.
+ */
 export function UpdatePrompt() {
   const u = useUpdate();
-  if (u.stuck && u.phase === "idle") {
+  const version = useStore((s) => s.app?.version);
+  const stuck = !!u.stuck && u.phase === "idle";
+  const open = stuck || (!!u.update && u.dismissed !== u.update.version);
+  const busy = u.phase === "downloading" || u.phase === "installing";
+  useEscape(open && !busy, () => (stuck ? u.dismissStuck() : u.later()));
+  if (!open) return null;
+
+  if (stuck) {
     return (
-      <div className="update-card">
-        <div className="update-head">
-          <Download size={16} />
-          <b>Collector {u.stuck} didn't finish installing</b>
-        </div>
-        <div className="muted small">
-          You still have {useStore.getState().app?.version ?? "an older version"}. Something stopped the installer (it
-          can be an antivirus or Windows asking for permission). Download the installer and run it yourself; your
-          catalogs are not touched.
-        </div>
-        <div className="row-gap">
-          <button
-            className="primary-btn"
-            onClick={() => {
-              api.openUrl(RELEASES_URL).catch(() => {});
-              u.dismissStuck();
-            }}
-          >
-            Download installer
-          </button>
-          {u.update && (
-            <button className="ghost-btn" onClick={() => (u.dismissStuck(), u.install())}>
-              Try again
+      <div className="modal-back update-back">
+        <div className="modal update-modal" onMouseDown={(e) => e.stopPropagation()}>
+          <div className="update-hero">
+            <div className="update-icon warn">
+              <Download size={22} />
+            </div>
+            <div>
+              <h2>{t("Collector {v} didn't finish installing", { v: u.stuck! })}</h2>
+              <div className="muted small">{t("You still have {v}.", { v: version ?? "?" })}</div>
+            </div>
+          </div>
+          <p className="update-text">
+            {t(
+              "Something stopped the installer (it can be an antivirus or Windows asking for permission). Download the installer and run it yourself; your catalogs are not touched.",
+            )}
+          </p>
+          <div className="modal-actions">
+            <button className="ghost-btn" onClick={() => u.dismissStuck()}>
+              {t("Dismiss")}
             </button>
-          )}
-          <button className="ghost-btn" onClick={() => u.dismissStuck()}>
-            Dismiss
-          </button>
+            {u.update && (
+              <button className="ghost-btn" onClick={() => (u.dismissStuck(), u.install())}>
+                {t("Try again")}
+              </button>
+            )}
+            <button
+              className="primary-btn"
+              onClick={() => {
+                api.openUrl(RELEASES_URL).catch(() => {});
+                u.dismissStuck();
+              }}
+            >
+              {t("Download installer")}
+            </button>
+          </div>
         </div>
       </div>
     );
   }
-  if (!u.update || u.dismissed === u.update.version) return null;
-  const busy = u.phase === "downloading" || u.phase === "installing";
+
+  const up = u.update!;
   const pct = u.total ? Math.round((u.downloaded / u.total) * 100) : null;
+  const notes = up.body ? notesFor(up.body, lang()) : "";
   return (
-    <div className="update-card">
-      <div className="update-head">
-        <Download size={16} />
-        <b>Collector {u.update.version} is available</b>
-      </div>
-      <div className="muted small">
-        {busy
-          ? u.phase === "installing"
-            ? "Installing… Collector will restart by itself."
-            : `Downloading${pct !== null ? ` ${pct}%` : "…"}`
-          : u.phase === "error"
-            ? `The update failed: ${u.error}`
-            : `You have ${useStore.getState().app?.version}. Your catalogs are not touched by the update.`}
-      </div>
-      {busy && (
-        <div className="bar">
-          <i style={{ width: pct !== null ? `${pct}%` : "30%" }} className={pct === null ? "indeterminate" : ""} />
+    <div className="modal-back update-back">
+      <div className="modal update-modal" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="update-hero">
+          <div className="update-icon">
+            <BrandMark />
+          </div>
+          <div>
+            <div className="update-kicker">{t("New version")}</div>
+            <h2>Collector {up.version}</h2>
+            <div className="muted small">{t("You have {v}. Your catalogs are not touched by the update.", { v: version ?? "?" })}</div>
+          </div>
         </div>
-      )}
-      {!busy && (
-        <div className="row-gap">
-          <button className="primary-btn" onClick={() => u.install()}>
-            {u.phase === "error" ? "Try again" : "Update and restart"}
-          </button>
-          <button className="ghost-btn" onClick={() => u.later()}>
-            Later
-          </button>
+        <div className="update-notes">
+          <div className="pop-title">{t("What's new")}</div>
+          {notes ? <Markdown text={notes} /> : <p className="muted">{t("See the full list of changes on GitHub.")}</p>}
         </div>
-      )}
+        {busy && (
+          <div className="update-progress">
+            <span className="small muted">
+              {u.phase === "installing" ? t("Installing… Collector will restart by itself.") : `${t("Downloading")}${pct !== null ? ` ${pct}%` : "…"}`}
+            </span>
+            <div className="bar">
+              <i style={{ width: pct !== null ? `${pct}%` : "30%" }} className={pct === null ? "indeterminate" : ""} />
+            </div>
+          </div>
+        )}
+        {u.phase === "error" && <div className="update-error small">{t("The update failed: {e}", { e: u.error ?? "" })}</div>}
+        {!busy && (
+          <div className="modal-actions">
+            <button className="ghost-btn" onClick={() => u.later()}>
+              {t("Later")}
+            </button>
+            <button className="primary-btn" autoFocus onClick={() => u.install()}>
+              {u.phase === "error" ? t("Try again") : t("Update and restart")}
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

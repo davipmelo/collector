@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useStore } from "./store";
+import { applyTheme, resolveTheme } from "./themes";
 
 /** Apply the chosen theme to the page and to the window frame. */
 export function useTheme() {
@@ -8,13 +9,11 @@ export function useTheme() {
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: light)");
     const apply = () => {
-      // A theme this version doesn't have (Halloween and Christmas were removed) is Dark.
-      const known = ["dark", "light", "system", "hacker", "amber", "darkroom", "synthwave"].includes(theme);
-      const resolved = !known ? "dark" : theme === "system" ? (media.matches ? "light" : "dark") : theme;
-      document.documentElement.dataset.theme = resolved;
-      // The special themes are dark, so the window frame is too.
+      const info = resolveTheme(theme, media.matches);
+      applyTheme(info);
+      // The window frame follows the theme's tone (Typewriter is light, the other special themes dark).
       getCurrentWindow()
-        .setTheme(theme === "system" ? null : resolved === "light" ? "light" : "dark")
+        .setTheme(theme === "system" ? null : info.tone)
         .catch(() => {});
     };
     apply();

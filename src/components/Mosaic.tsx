@@ -8,7 +8,8 @@ import { itemMenu } from "./menus";
 import { StarIcon, labelColor } from "./common";
 import { ZOOM_STEPS } from "./Toolbar";
 import { isZoomWheel } from "../platform";
-import { thumbSrc, warm } from "../thumbCache";
+import { thumbSrc, useThumbSrc, warm } from "../thumbCache";
+import { locale, t } from "../i18n";
 
 const PAD = 18;
 /**
@@ -310,6 +311,7 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
   useEffect(() => setFailed(false), [thumbVersion]);
 
   const thumb = thumbUrl(lib, item, item.media?.phash ?? 0);
+  const shownThumb = useThumbSrc(thumb);
   const animated = item.kind !== "image" && onScreen && (playback === "always" || hover);
   const label = labelColor(item.label);
 
@@ -318,8 +320,8 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
     content = <TileVideo src={originalUrl(lib, item)} poster={thumb ? thumbSrc(thumb) : undefined} />;
   } else if (animated && item.kind === "gif") {
     content = <img src={thumbSrc(originalUrl(lib, item))} draggable={false} alt="" />;
-  } else if (thumb && !failed) {
-    content = <img src={thumbSrc(thumb)} decoding="async" draggable={false} alt="" onError={() => setFailed(true)} />;
+  } else if (shownThumb && !failed) {
+    content = <img src={shownThumb} draggable={false} alt="" onError={() => setFailed(true)} />;
   } else {
     content = (
       <div className="tile-placeholder">
@@ -373,7 +375,7 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
       </div>
       <div className="tile-marks">
         {item.flag === 1 && (
-          <span className="mark fav" title="Favorite">
+          <span className="mark fav" title={t("Favorite")}>
             <Heart size={12} fill="currentColor" />
           </span>
         )}
@@ -398,7 +400,7 @@ function shortDate(ms: number) {
   const d = new Date(ms);
   const opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" };
   if (d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
-  return d.toLocaleDateString(undefined, opts);
+  return d.toLocaleDateString(locale(), opts);
 }
 
 /**
@@ -431,7 +433,7 @@ function Caption({ item, level }: { item: Item; level: number }) {
       <div className="cap-meta">
         {stars}
         {level > 2 ? (
-          <span className="cap-right" title="Date added">
+          <span className="cap-right" title={t("Date added")}>
             {shortDate(item.importedAt)}
           </span>
         ) : (
@@ -445,13 +447,13 @@ function Caption({ item, level }: { item: Item; level: number }) {
       {level > 2 && (
         <div className="cap-tags" title={item.tags.join(", ")}>
           {item.tags.length ? (
-            item.tags.map((t) => (
-              <span key={t} className="cap-tag">
-                {t}
+            item.tags.map((tag) => (
+              <span key={tag} className="cap-tag">
+                {tag}
               </span>
             ))
           ) : (
-            <span className="cap-none">No tags</span>
+            <span className="cap-none">{t("No tags")}</span>
           )}
         </div>
       )}

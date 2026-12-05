@@ -24,6 +24,7 @@ import {
 } from "../bins";
 import { thumbSrc } from "../thumbCache";
 import { ChevronDown, Plus, SmartBin, Trash2, X } from "../icons";
+import { t, tn } from "../i18n";
 
 export function BinEditor() {
   const target = useUi((s) => s.binEditor);
@@ -53,7 +54,7 @@ function Editor({ id }: { id: string | null }) {
   const removeRule = (i: number) => setRules((s) => ({ ...s, rules: s.rules.filter((_, j) => j !== i) }));
   const addRule = () => setRules((s) => ({ ...s, rules: [...s.rules, newRule(s.rules[s.rules.length - 1]?.field === "tags" ? "rating" : "tags")] }));
 
-  const finalName = name.trim() || "Untitled Smart Bin";
+  const finalName = name.trim() || t("Untitled Smart Bin");
   const save = async () => {
     setSaving(true);
     try {
@@ -84,52 +85,52 @@ function Editor({ id }: { id: string | null }) {
             <SmartBin size={20} />
           </span>
           <div className="bin-title">
-            <span className="bin-kicker">{bin ? "Edit smart bin" : "New smart bin"}</span>
+            <span className="bin-kicker">{bin ? t("Edit smart bin") : t("New smart bin")}</span>
             <input
               className="bin-name"
               autoFocus
-              placeholder="Name this smart bin"
+              placeholder={t("Name this smart bin")}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
           </div>
-          <button className="icon-btn" onClick={close} title="Close (Esc)">
+          <button className="icon-btn" onClick={close} title={t("Close (Esc)")}>
             <X size={16} />
           </button>
         </div>
 
         <div className="bin-match">
-          <span>Show items that match</span>
+          <span>{t("Show items that match")}</span>
           <div className="seg">
             <button className={rules.match === "all" ? "on" : ""} onClick={() => setRules((s) => ({ ...s, match: "all" }))}>
-              all
+              {t("all")}
             </button>
             <button className={rules.match === "any" ? "on" : ""} onClick={() => setRules((s) => ({ ...s, match: "any" }))}>
-              any
+              {t("any")}
             </button>
           </div>
-          <span>of these rules:</span>
+          <span>{t("of these rules:")}</span>
         </div>
 
         <div className="bin-rules">
           {rules.rules.map((r, i) => (
             <RuleRow key={i} rule={r} index={i} match={rules.match} onChange={(nr) => setRule(i, nr)} onRemove={() => removeRule(i)} />
           ))}
-          {!rules.rules.length && <div className="bin-empty">No rules yet: add one to choose what goes in this bin.</div>}
+          {!rules.rules.length && <div className="bin-empty">{t("No rules yet: add one to choose what goes in this bin.")}</div>}
           <button className="bin-add" onClick={addRule}>
-            <Plus size={14} /> Add rule
+            <Plus size={14} /> {t("Add rule")}
           </button>
         </div>
 
         <div className="bin-preview">
           <div className="bin-preview-head">
-            <b>{ready ? `${matched.length.toLocaleString()} item${matched.length === 1 ? "" : "s"}` : "No items yet"}</b>
-            <span className="muted small">{ready ? "match right now, and new ones join by themselves" : "finish a rule to see what it finds"}</span>
+            <b>{ready ? tn(matched.length, "{n} item", "{n} items") : t("No items yet")}</b>
+            <span className="muted small">{ready ? t("match right now, and new ones join by themselves") : t("finish a rule to see what it finds")}</span>
           </div>
           <div className="bin-thumbs">
             {matched.slice(0, 14).map((it) => {
-              const t = thumbUrl(lib, it, it.media?.phash ?? 0);
-              return <div key={it.id} className="bin-thumb">{t && <img src={thumbSrc(t)} alt="" draggable={false} />}</div>;
+              const th = thumbUrl(lib, it, it.media?.phash ?? 0);
+              return <div key={it.id} className="bin-thumb">{th && <img src={thumbSrc(th)} alt="" draggable={false} />}</div>;
             })}
             {matched.length > 14 && <div className="bin-thumb more">+{(matched.length - 14).toLocaleString()}</div>}
           </div>
@@ -144,14 +145,14 @@ function Editor({ id }: { id: string | null }) {
                 deleteBin(bin);
               }}
             >
-              <Trash2 size={14} /> Delete
+              <Trash2 size={14} /> {t("Delete")}
             </button>
           )}
           <button className="ghost-btn" onClick={close}>
-            Cancel
+            {t("Cancel")}
           </button>
           <button className="primary-btn" onClick={save} disabled={saving}>
-            {bin ? "Save" : "Create Smart Bin"}
+            {bin ? t("Save") : t("Create Smart Bin")}
           </button>
         </div>
       </div>
@@ -185,14 +186,14 @@ function RuleRow({
 
   return (
     <div className={`bin-rule ${ruleReady(rule) ? "" : "incomplete"}`}>
-      <span className="bin-rule-join">{index === 0 ? "Where" : match === "all" ? "and" : "or"}</span>
+      <span className="bin-rule-join">{index === 0 ? t("Where") : match === "all" ? t("and") : t("or")}</span>
       <Dropdown
         value={rule.field}
         onChange={(v) => setField(v as FieldKey)}
         options={groups.flatMap((g) => FIELDS.filter((x) => x.group === g).map((x) => ({ value: x.key, label: x.label, group: g })))}
       />
       <Dropdown value={op.key} onChange={setOp} options={f.ops.map((o) => ({ value: o.key, label: o.label }))} />
-      <button className="bin-rule-remove" onClick={onRemove} title="Remove this rule">
+      <button className="bin-rule-remove" onClick={onRemove} title={t("Remove this rule")}>
         <X size={13} />
       </button>
       {op.value !== "none" && (
@@ -328,7 +329,7 @@ function ValueEditor({ rule, kind, onChange }: { rule: Rule; kind: string; onCha
     for (const t of tagList) counts.set(t, 0);
     for (const it of items) if (it.deletedAt === null) for (const t of it.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
     const options = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t, n]) => ({ key: t, label: t, hint: String(n) }));
-    return <TokenPicker value={list} options={options} placeholder="Type a tag…" onChange={onChange} />;
+    return <TokenPicker value={list} options={options} placeholder={t("Type a tag…")} onChange={onChange} />;
   }
   if (kind === "folders") {
     const byId = new Map(folders.map((x) => [x.id, x]));
@@ -344,8 +345,8 @@ function ValueEditor({ rule, kind, onChange }: { rule: Rule; kind: string; onCha
     const options = folders.map((x) => ({ key: x.id, label: path(x.id), hint: "" })).sort((a, b) => a.label.localeCompare(b.label));
     return (
       <div className="bin-col">
-        <TokenPicker value={list} options={options} placeholder="Type a folder…" onChange={onChange} />
-        <span className="muted small">Subfolders count too.</span>
+        <TokenPicker value={list} options={options} placeholder={t("Type a folder…")} onChange={onChange} />
+        <span className="muted small">{t("Subfolders count too.")}</span>
       </div>
     );
   }
@@ -376,7 +377,7 @@ function ValueEditor({ rule, kind, onChange }: { rule: Rule; kind: string; onCha
         <div className="bin-pills">
           {[0, 1, 2, 3, 4, 5].map((v) => (
             <button key={v} className={`bin-pill ${n === v ? "on" : ""}`} onClick={() => onChange(v)}>
-              {v === 0 ? "No stars" : "★".repeat(v)}
+              {v === 0 ? t("No stars") : "★".repeat(v)}
             </button>
           ))}
         </div>
@@ -392,7 +393,7 @@ function ValueEditor({ rule, kind, onChange }: { rule: Rule; kind: string; onCha
           value={String(rule.value ?? "")}
           onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))}
         />
-        <span className="muted">{kind === "days" ? (Number(rule.value) === 1 ? "day" : "days") : f.unit}</span>
+        <span className="muted">{kind === "days" ? (Number(rule.value) === 1 ? t("day") : t("days")) : f.unit}</span>
       </div>
     );
   }
@@ -402,7 +403,7 @@ function ValueEditor({ rule, kind, onChange }: { rule: Rule; kind: string; onCha
   return (
     <input
       className="field"
-      placeholder={rule.field === "ext" ? "jpg, png, mp4" : "Text"}
+      placeholder={rule.field === "ext" ? "jpg, png, mp4" : t("Text")}
       value={String(rule.value ?? "")}
       onChange={(e) => onChange(e.target.value)}
     />
@@ -493,7 +494,7 @@ function TokenPicker({
               {o.hint && <span className="muted small">{o.hint}</span>}
             </button>
           ))}
-          {!shown.length && <div className="muted small tag-suggest-empty">{options.length ? "Nothing matches" : "Nothing to choose yet"}</div>}
+          {!shown.length && <div className="muted small tag-suggest-empty">{options.length ? t("Nothing matches") : t("Nothing to choose yet")}</div>}
         </div>
       )}
     </div>

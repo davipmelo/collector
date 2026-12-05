@@ -20,6 +20,7 @@ import { emptyTrash, exportZip, importDialog, importFolderDialog } from "../acti
 import { type SortKey } from "../filter";
 import { Popover, StepSlider } from "./common";
 import { useLayout } from "../layout";
+import { t, tn } from "../i18n";
 
 /** Thumbnail sizes (px) the mosaic zoom slider snaps to. */
 export const ZOOM_STEPS = [100, 140, 190, 250, 330, 440, 560];
@@ -62,7 +63,7 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
       <div className="tb-left" data-tauri-drag-region>
         <button
           className={`icon-btn ${leftOn ? "" : "dim"}`}
-          title="Toggle left panel"
+          title={t("Toggle left panel")}
           data-panel-toggle
           onClick={() => togglePanel("left")}
         >
@@ -70,7 +71,7 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
         </button>
         <div className="tb-title" data-tauri-drag-region>
           <h1 data-tauri-drag-region>{title}</h1>
-          <span className="tb-count">{count.toLocaleString()} {count === 1 ? "item" : "items"}</span>
+          <span className="tb-count">{tn(count, "{n} item", "{n} items")}</span>
         </div>
       </div>
 
@@ -79,14 +80,14 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
           <button
             className={view === "mosaic" && prefs.gallery === "mosaic" ? "on" : ""}
             onClick={() => (setPrefs({ gallery: "mosaic" }), useStore.getState().setView("mosaic"))}
-            title="Mosaic (G)"
+            title={t("Mosaic (G)")}
           >
             <Mosaic size={15} />
           </button>
           <button
             className={view === "mosaic" && prefs.gallery === "grid" ? "on" : ""}
             onClick={() => (setPrefs({ gallery: "grid" }), useStore.getState().setView("mosaic"))}
-            title="Grid (J shows or hides the information)"
+            title={t("Grid (J shows or hides the information)")}
           >
             <LayoutGrid size={15} />
           </button>
@@ -94,7 +95,7 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
             className={view === "single" ? "on" : ""}
             disabled={!focusId}
             onClick={() => useStore.getState().setView("single")}
-            title="Single item (E)"
+            title={t("Single item (E)")}
           >
             <Square size={15} />
           </button>
@@ -106,7 +107,7 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
             steps={ZOOM_STEPS}
             value={prefs.zoom}
             onChange={(zoom) => setPrefs({ zoom })}
-            title="Thumbnail size"
+            title={t("Thumbnail size")}
             format={(v) => `${v} px`}
           />
         )}
@@ -117,12 +118,12 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
               className="ghost-btn sort-dir"
               disabled={prefs.sort.key === "random"}
               onClick={() => setPrefs({ sort: { ...prefs.sort, desc: !prefs.sort.desc } })}
-              title={sortInfo?.asc ? `${prefs.sort.desc ? sortInfo.desc : sortInfo.asc} — click to reverse` : "Shuffled"}
+              title={sortInfo?.asc ? t("{order} — click to reverse", { order: t(prefs.sort.desc ? sortInfo.desc : sortInfo.asc) }) : t("Shuffled")}
             >
               {prefs.sort.desc ? <SortDesc size={15} /> : <SortAsc size={15} />}
             </button>
-            <button className="ghost-btn sort-key" onClick={() => setSortOpen((o) => !o)} title="Sort by">
-              <span className="sort-label">{sortInfo?.label}</span>
+            <button className="ghost-btn sort-key" onClick={() => setSortOpen((o) => !o)} title={t("Sort by")}>
+              <span className="sort-label">{sortInfo && t(sortInfo.label)}</span>
               <ChevronDown size={12} className="sort-caret" />
             </button>
           </div>
@@ -136,48 +137,33 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
                   setSortOpen(false);
                 }}
               >
-                {s.label}
+                {t(s.label)}
               </button>
             ))}
-            <div className="pop-divider" />
-            <button
-              className={`pop-row ${!prefs.sort.desc ? "on" : ""}`}
-              disabled={prefs.sort.key === "random"}
-              onClick={() => setPrefs({ sort: { ...prefs.sort, desc: false } })}
-            >
-              <SortAsc size={14} /> Ascending
-            </button>
-            <button
-              className={`pop-row ${prefs.sort.desc ? "on" : ""}`}
-              disabled={prefs.sort.key === "random"}
-              onClick={() => setPrefs({ sort: { ...prefs.sort, desc: true } })}
-            >
-              <SortDesc size={14} /> Descending
-            </button>
           </Popover>
         </div>
 
         {inTrash && (
-          <button className="ghost-btn danger" disabled={!trashCount} onClick={() => emptyTrash()} title="Permanently delete everything in Trash">
+          <button className="ghost-btn danger" disabled={!trashCount} onClick={() => emptyTrash()} title={t("Permanently delete everything in Trash")}>
             <Trash2 size={15} />
-            <span className="btn-label">Empty Trash</span>
+            <span className="btn-label">{t("Empty Trash")}</span>
           </button>
         )}
 
         <div className="pop-anchor">
-          <button className="primary-btn" onClick={() => setImportOpen((o) => !o)} title={`Import (${mod}I opens the file picker)`}>
+          <button className="primary-btn" onClick={() => setImportOpen((o) => !o)} title={t("Import ({key} opens the file picker)", { key: `${mod}I` })}>
             <Download size={15} />
-            <span className="btn-label">Import</span>
+            <span className="btn-label">{t("Import")}</span>
           </button>
           <Popover open={importOpen} onClose={() => setImportOpen(false)} align="right" className="menu-pop">
             <button className="pop-row" onClick={() => (setImportOpen(false), importDialog())}>
-              <ImagePlus size={14} /> Import files…
+              <ImagePlus size={14} /> {t("Import files…")}
             </button>
             <button className="pop-row" onClick={() => (setImportOpen(false), importFolderDialog())}>
-              <FolderInput size={14} /> Import a folder…
+              <FolderInput size={14} /> {t("Import a folder…")}
             </button>
             <button className="pop-row" onClick={() => (setImportOpen(false), useStore.getState().paste())}>
-              <ClipboardPaste size={14} /> Paste from clipboard <span className="kbd">{mod}V</span>
+              <ClipboardPaste size={14} /> {t("Paste from clipboard")} <span className="kbd">{mod}V</span>
             </button>
           </Popover>
         </div>
@@ -186,15 +172,15 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
           className="ghost-btn tb-export"
           disabled={!nSelected}
           onClick={() => exportZip(useStore.getState().selection)}
-          title={nSelected ? `Export the ${nSelected} selected item${nSelected > 1 ? "s" : ""} as a ZIP` : "Select items to export them as a ZIP"}
+          title={nSelected ? tn(nSelected, "Export the selected item as a ZIP", "Export the {n} selected items as a ZIP") : t("Select items to export them as a ZIP")}
         >
           <Upload size={15} />
-          <span className="btn-label">Export</span>
+          <span className="btn-label">{t("Export")}</span>
         </button>
 
         <button
           className={`icon-btn ${rightOn ? "" : "dim"}`}
-          title="Toggle right panel"
+          title={t("Toggle right panel")}
           data-panel-toggle
           onClick={() => togglePanel("right")}
         >

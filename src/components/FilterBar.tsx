@@ -4,10 +4,11 @@ import { useStore } from "../store";
 import { FAMILIES, LABELS, activeFilterCount, type Filters, type Orientation, type Tone } from "../filter";
 import { Popover, StarIcon, StepSlider } from "./common";
 import { ColorPicker } from "./ColorPicker";
+import { t } from "../i18n";
 
 /** How much of the image the exact color must cover; 0 = any amount. */
 const AMOUNT_STEPS = [0, 0.1, 0.25, 0.5, 0.75];
-const AMOUNT_LABELS: Record<number, string> = { 0: "Any", 0.1: "A little", 0.25: "Some", 0.5: "Half", 0.75: "Most" };
+const AMOUNT_LABELS: Record<number, string> = { 0: "Any", 0.1: "A little", 0.25: "Some", 0.5: "Half", 0.75: "Most" }; // t() at render
 /** Narrowest the search box gets before the buttons drop their names. */
 const SEARCH_MIN = 200;
 
@@ -50,19 +51,19 @@ function Chip({
 }
 
 const ORIENTS: { key: Orientation; label: string; w: number; h: number }[] = [
-  { key: "portrait", label: "Portrait", w: 12, h: 17 },
-  { key: "landscape", label: "Landscape", w: 18, h: 12 },
-  { key: "square", label: "Square", w: 14, h: 14 },
-  { key: "panorama", label: "Panorama", w: 22, h: 9 },
+  { key: "portrait", get label() { return t("Portrait"); }, w: 12, h: 17 },
+  { key: "landscape", get label() { return t("Landscape"); }, w: 18, h: 12 },
+  { key: "square", get label() { return t("Square"); }, w: 14, h: 14 },
+  { key: "panorama", get label() { return t("Panorama"); }, w: 22, h: 9 },
 ];
 
 const TONES: { key: Tone; label: string }[] = [
-  { key: "bw", label: "Black & white" },
-  { key: "color", label: "Colorful" },
-  { key: "warm", label: "Warm" },
-  { key: "cool", label: "Cool" },
-  { key: "light", label: "Light" },
-  { key: "dark", label: "Dark" },
+  { key: "bw", get label() { return t("Black & white"); } },
+  { key: "color", get label() { return t("Colorful"); } },
+  { key: "warm", get label() { return t("Warm"); } },
+  { key: "cool", get label() { return t("Cool"); } },
+  { key: "light", get label() { return t("Light tone"); } },
+  { key: "dark", get label() { return t("Dark tone"); } },
 ];
 
 export function FilterBar() {
@@ -127,7 +128,7 @@ export function FilterBar() {
         <Search size={14} />
         <input
           id="search-input"
-          placeholder="Search names, tags, notes, links…"
+          placeholder={t("Search names, tags, notes, links…")}
           value={f.text}
           onChange={(e) => up({ text: e.target.value })}
           onKeyDown={(e) => e.key === "Escape" && (e.currentTarget.blur(), up({ text: "" }))}
@@ -141,15 +142,15 @@ export function FilterBar() {
 
       <Chip
         icon={<Star size={13} />}
-        label="Rating"
+        label={t("Rating")}
         active={f.rating !== null}
         summary={f.rating !== null ? `${f.ratingOp === ">=" ? "≥" : f.ratingOp === "<=" ? "≤" : "="} ${f.rating}` : undefined}
       >
-        <div className="pop-title">Rating</div>
+        <div className="pop-title">{t("Rating")}</div>
         <div className="seg small">
           {([">=", "=", "<="] as const).map((op) => (
             <button key={op} className={f.ratingOp === op ? "on" : ""} onClick={() => up({ ratingOp: op })}>
-              {op === ">=" ? "At least" : op === "=" ? "Exactly" : "At most"}
+              {op === ">=" ? t("At least") : op === "=" ? t("Exactly") : t("At most")}
             </button>
           ))}
         </div>
@@ -157,7 +158,7 @@ export function FilterBar() {
           {[0, 1, 2, 3, 4, 5].map((r) => (
             <button key={r} className={`pop-row ${f.rating === r ? "on" : ""}`} onClick={() => up({ rating: f.rating === r ? null : r })}>
               {r === 0 ? (
-                <span className="muted">No stars</span>
+                <span className="muted">{t("No stars")}</span>
               ) : (
                 <span className="row-stars">
                   {Array.from({ length: 5 }, (_, i) => (
@@ -173,20 +174,20 @@ export function FilterBar() {
       <button
         className={`chip fav-chip ${f.favorites ? "active" : ""}`}
         onClick={() => up({ favorites: !f.favorites })}
-        title="Show only favorites"
+        title={t("Show only favorites")}
       >
         <Heart size={13} fill={f.favorites ? "currentColor" : undefined} />
-        <span className="chip-label">Favorites</span>
+        <span className="chip-label">{t("Favorites")}</span>
       </button>
 
       <Chip
         icon={<Tag size={13} />}
-        label="Label"
+        label={t("Label")}
         active={f.labels.length > 0}
-        summary={f.labels.map((l) => (l === "none" ? "No label" : (LABELS.find((x) => x.key === l)?.label ?? l))).join(", ")}
+        summary={f.labels.map((l) => (l === "none" ? t("No label") : (LABELS.find((x) => x.key === l)?.label ?? l))).join(", ")}
       >
-        <div className="pop-title">Color label</div>
-        {[...LABELS, { key: "none", label: "No label", color: "transparent" }].map((l) => (
+        <div className="pop-title">{t("Color label")}</div>
+        {[...LABELS, { key: "none", label: t("No label"), color: "transparent" }].map((l) => (
           <label key={l.key} className={`check-row ${f.labels.includes(l.key) ? "on" : ""}`}>
             <input type="checkbox" checked={f.labels.includes(l.key)} onChange={() => up({ labels: toggle(f.labels, l.key) })} />
             <i className="dot" style={{ background: l.color, borderColor: l.key === "none" ? "#666" : l.color }} />
@@ -197,26 +198,26 @@ export function FilterBar() {
 
       <Chip
         icon={<Film size={13} />}
-        label="Type"
+        label={t("Type")}
         active={f.kinds.length > 0}
-        summary={f.kinds.map((k) => (k === "image" ? "Images" : k === "gif" ? "GIFs" : "Videos")).join(", ")}
+        summary={f.kinds.map((k) => (k === "image" ? t("Images") : k === "gif" ? t("GIFs") : t("Videos"))).join(", ")}
       >
-        <div className="pop-title">Type</div>
+        <div className="pop-title">{t("Type")}</div>
         {(["image", "gif", "video"] as const).map((k) => (
           <label key={k} className={`check-row ${f.kinds.includes(k) ? "on" : ""}`}>
             <input type="checkbox" checked={f.kinds.includes(k)} onChange={() => up({ kinds: toggle(f.kinds, k) })} />
-            {k === "image" ? "Images" : k === "gif" ? "GIFs" : "Videos"}
+            {k === "image" ? t("Images") : k === "gif" ? t("GIFs") : t("Videos")}
           </label>
         ))}
       </Chip>
 
       <Chip
         icon={<Shapes size={13} />}
-        label="Shape"
+        label={t("Shape")}
         active={f.orientations.length > 0}
         summary={f.orientations.map((o) => ORIENTS.find((x) => x.key === o)?.label).join(", ")}
       >
-        <div className="pop-title">Aspect ratio</div>
+        <div className="pop-title">{t("Aspect ratio")}</div>
         <div className="orient-grid">
           {ORIENTS.map((o) => (
             <button
@@ -233,16 +234,16 @@ export function FilterBar() {
 
       <Chip
         icon={<Palette size={13} />}
-        label="Color"
+        label={t("Color")}
         wide
         active={f.colors.length > 0 || !!f.colorHex || f.tones.length > 0}
         summary={[
           ...f.colors.map((c) => FAMILIES.find((x) => x.key === c)?.label ?? c),
           ...(f.colorHex ? [f.colorHex] : []),
-          ...f.tones.map((t) => TONES.find((x) => x.key === t)?.label ?? t),
+          ...f.tones.map((tone) => TONES.find((x) => x.key === tone)?.label ?? tone),
         ].join(", ")}
       >
-        <div className="pop-title">Dominant color</div>
+        <div className="pop-title">{t("Dominant color")}</div>
         <div className="swatches">
           {FAMILIES.map((c) => (
             <button
@@ -254,18 +255,18 @@ export function FilterBar() {
             />
           ))}
         </div>
-        <div className="pop-title">Tone</div>
+        <div className="pop-title">{t("Tone")}</div>
         <div className="tone-row">
-          {TONES.map((t) => (
-            <button key={t.key} className={`tag-chip ${f.tones.includes(t.key) ? "on" : ""}`} onClick={() => up({ tones: toggle(f.tones, t.key) })}>
-              {t.label}
+          {TONES.map((tone) => (
+            <button key={tone.key} className={`tag-chip ${f.tones.includes(tone.key) ? "on" : ""}`} onClick={() => up({ tones: toggle(f.tones, tone.key) })}>
+              {tone.label}
             </button>
           ))}
         </div>
         <div className="pop-title">
-          Exact color
+          {t("Exact color")}
           {f.colorHex && (
-            <button className="icon-btn tiny ml-auto" title="Clear exact color" onClick={() => up({ colorHex: null })}>
+            <button className="icon-btn tiny ml-auto" title={t("Clear exact color")} onClick={() => up({ colorHex: null })}>
               <X size={12} />
             </button>
           )}
@@ -274,12 +275,12 @@ export function FilterBar() {
           <button
             className={`color-well ${f.colorHex ? "" : "unset"} ${pickerOpen ? "open" : ""}`}
             style={f.colorHex ? { background: f.colorHex } : undefined}
-            title={f.colorHex ? `${f.colorHex} — click to change` : "Pick a color"}
+            title={f.colorHex ? t("{hex} — click to change", { hex: f.colorHex }) : t("Pick a color")}
             onClick={() => setPickerOpen((o) => !o)}
           />
           <div className={`tol ${f.colorHex ? "" : "off"}`}>
             <div className="tol-head">
-              <span className="muted">Tolerance</span>
+              <span className="muted">{t("Tolerance")}</span>
             </div>
             <input
               type="range"
@@ -290,14 +291,14 @@ export function FilterBar() {
               onChange={(e) => up({ colorTolerance: Number(e.target.value) })}
             />
             <div className="tol-head">
-              <span className="muted">Amount in the image</span>
-              <span className="tol-value">{AMOUNT_LABELS[f.colorAmount] ?? "Any"}</span>
+              <span className="muted">{t("Amount in the image")}</span>
+              <span className="tol-value">{t(AMOUNT_LABELS[f.colorAmount] ?? "Any")}</span>
             </div>
             <StepSlider
               steps={AMOUNT_STEPS}
               value={f.colorAmount}
               onChange={(colorAmount) => f.colorHex && up({ colorAmount })}
-              format={(v) => (v ? `at least ${Math.round(v * 100)}%` : "any amount")}
+              format={(v) => (v ? t("at least {p}%", { p: Math.round(v * 100) }) : t("any amount"))}
             />
           </div>
         </div>
@@ -306,23 +307,23 @@ export function FilterBar() {
 
       <Chip
         icon={<Tags size={13} />}
-        label="Tags"
+        label={t("Tags")}
         active={f.tags.length > 0}
         summary={f.tags.join(", ")}
       >
         {f.tags.length > 0 && (
           <div className="tag-filtering">
             <div className="pop-title">
-              Filtering by
+              {t("Filtering by")}
               <button className="link-btn ml-auto" onClick={() => up({ tags: [] })}>
-                Clear tags
+                {t("Clear tags")}
               </button>
             </div>
             <div className="tag-filtering-list">
-              {f.tags.map((t) => (
-                <span key={t} className="tag-chip">
-                  {t}
-                  <button title={`Stop filtering by ${t}`} onClick={() => up({ tags: f.tags.filter((x) => x !== t) })}>
+              {f.tags.map((tag) => (
+                <span key={tag} className="tag-chip">
+                  {tag}
+                  <button title={t("Stop filtering by {tag}", { tag })} onClick={() => up({ tags: f.tags.filter((x) => x !== tag) })}>
                     <X size={11} />
                   </button>
                 </span>
@@ -330,25 +331,25 @@ export function FilterBar() {
             </div>
             <div className="muted small">
               {f.tags.length === 1
-                ? "Showing items with this tag."
+                ? t("Showing items with this tag.")
                 : f.tagMode === "any"
-                  ? "Showing items with any of these tags."
-                  : "Showing items with all of these tags."}
+                  ? t("Showing items with any of these tags.")
+                  : t("Showing items with all of these tags.")}
             </div>
           </div>
         )}
         <div className="pop-title">
-          Tags
+          {t("Tags")}
           <div className="seg small inline">
             <button className={f.tagMode === "any" ? "on" : ""} onClick={() => up({ tagMode: "any" })}>
-              Any
+              {t("Any")}
             </button>
             <button className={f.tagMode === "all" ? "on" : ""} onClick={() => up({ tagMode: "all" })}>
-              All
+              {t("All")}
             </button>
           </div>
         </div>
-        <input className="pop-input" placeholder="Find tag…" value={tagQuery} onChange={(e) => setTagQuery(e.target.value)} />
+        <input className="pop-input" placeholder={t("Find tag…")} value={tagQuery} onChange={(e) => setTagQuery(e.target.value)} />
         <div className="pop-scroll">
           {allTags
             .filter(([t]) => t.toLowerCase().includes(tagQuery.toLowerCase()))
@@ -359,36 +360,36 @@ export function FilterBar() {
                 <span className="muted ml-auto">{c}</span>
               </label>
             ))}
-          {!allTags.length && <div className="muted pad">No tags yet.</div>}
+          {!allTags.length && <div className="muted pad">{t("No tags yet.")}</div>}
         </div>
       </Chip>
 
       <Chip
         icon={<SlidersHorizontal size={13} />}
-        label="More"
+        label={t("More")}
         active={!!f.minWidth || !!f.site.trim()}
         summary={[f.minWidth ? `≥${f.minWidth}px` : "", f.site].filter(Boolean).join(", ")}
       >
-        <div className="pop-title">Minimum size (longest side)</div>
+        <div className="pop-title">{t("Minimum size (longest side)")}</div>
         <div className="tone-row">
           {[null, 1000, 2000, 3000, 4000].map((w) => (
             <button key={String(w)} className={`tag-chip ${f.minWidth === w ? "on" : ""}`} onClick={() => up({ minWidth: w })}>
-              {w ? `${w}px` : "Any"}
+              {w ? `${w}px` : t("Any")}
             </button>
           ))}
         </div>
-        <div className="pop-title">Source website</div>
-        <input className="pop-input" placeholder="e.g. pinterest" value={f.site} onChange={(e) => up({ site: e.target.value })} />
+        <div className="pop-title">{t("Source website")}</div>
+        <input className="pop-input" placeholder={t("e.g. pinterest")} value={f.site} onChange={(e) => up({ site: e.target.value })} />
       </Chip>
 
       <button
         className={`chip clear-btn ${n > 0 ? "armed" : ""}`}
         disabled={n === 0}
-        title={n > 0 ? `Clear all filters (${n})` : "No filters to clear"}
+        title={n > 0 ? t("Clear all filters ({n})", { n }) : t("No filters to clear")}
         onClick={() => useStore.getState().resetFilters()}
       >
         <X size={13} />
-        <span className="chip-label">Clear</span>
+        <span className="chip-label">{t("Clear")}</span>
       </button>
     </div>
   );

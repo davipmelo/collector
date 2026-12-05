@@ -8,6 +8,7 @@ import { uploadFiles } from "../drop";
 import { backgroundMenu, itemMenu } from "./menus";
 import { isSpaceDown, isZoomWheel, onSpace } from "../platform";
 import { originalSrc, preloadOriginals, thumbSrc } from "../thumbCache";
+import { t } from "../i18n";
 
 function isTyping(t: EventTarget | null) {
   const el = t as HTMLElement | null;
@@ -41,7 +42,7 @@ export function Viewer({ items }: { items: Item[] }) {
   if (!item) {
     return (
       <div className="viewer empty-note">
-        <p>Nothing selected.</p>
+        <p>{t("Nothing selected.")}</p>
       </div>
     );
   }
@@ -89,24 +90,19 @@ export function Viewer({ items }: { items: Item[] }) {
                 if (v) v.paused ? v.play().catch(() => {}) : v.pause();
               }}
             />
-            <VideoBar key={`bar-${item.id}`} video={videoRef} />
-            <div className="viewer-tools">
-              <button className="ghost-btn small" onClick={() => captureFrame(videoRef.current, item)} title="Save the current frame as a new image (C)">
-                <Camera size={14} /> Capture frame
-              </button>
-            </div>
+            <VideoBar key={`bar-${item.id}`} video={videoRef} onCapture={() => captureFrame(videoRef.current, item)} />
             <FrameKey video={videoRef} item={item} />
           </>
         ) : (
           <ZoomImage key={item.id} item={item} />
         )}
         {index > 0 && (
-          <button className="nav-btn left" onClick={() => go(-1)} title="Previous (← or A)">
+          <button className="nav-btn left" onClick={() => go(-1)} title={t("Previous (← or A)")}>
             <ChevronLeft size={22} />
           </button>
         )}
         {index >= 0 && index < items.length - 1 && (
-          <button className="nav-btn right" onClick={() => go(1)} title="Next (→ or D)">
+          <button className="nav-btn right" onClick={() => go(1)} title={t("Next (→ or D)")}>
             <ChevronRight size={22} />
           </button>
         )}
@@ -159,7 +155,7 @@ function clock(t: number) {
  * Play/pause, position, volume and full screen for the single view's video. Volume and mute
  * are remembered between videos. Only this bar re-renders as the video plays.
  */
-function VideoBar({ video }: { video: React.RefObject<HTMLVideoElement | null> }) {
+function VideoBar({ video, onCapture }: { video: React.RefObject<HTMLVideoElement | null>; onCapture: () => void }) {
   const [paused, setPaused] = useState(false);
   const [time, setTime] = useState(0);
   const [dur, setDur] = useState(0);
@@ -180,7 +176,25 @@ function VideoBar({ video }: { video: React.RefObject<HTMLVideoElement | null> }
     const evs = ["play", "pause", "timeupdate", "durationchange", "loadedmetadata", "seeked"];
     evs.forEach((e) => v.addEventListener(e, sync));
     sync();
-    return () => evs.forEach((e) => v.removeEventListener(e, sync));
+    // "timeupdate" comes only about 4 times a second, so the bar moved in jumps. While the
+    // video plays, follow it on every screen frame instead.
+    let raf = 0;
+    const tick = () => {
+      if (!seeking.current) setTime(v.currentTime);
+      raf = v.paused || v.ended ? 0 : requestAnimationFrame(tick);
+    };
+    const start = () => {
+      if (!raf) raf = requestAnimationFrame(tick);
+    };
+    v.addEventListener("playing", start);
+    v.addEventListener("play", start);
+    if (!v.paused) start();
+    return () => {
+      evs.forEach((e) => v.removeEventListener(e, sync));
+      v.removeEventListener("playing", start);
+      v.removeEventListener("play", start);
+      cancelAnimationFrame(raf);
+    };
   }, [video]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setVolume = (next: { volume: number; muted: boolean }) => {
@@ -198,7 +212,7 @@ function VideoBar({ video }: { video: React.RefObject<HTMLVideoElement | null> }
 
   return (
     <div className="vbar" onDoubleClick={(e) => e.stopPropagation()}>
-      <button className="vbar-btn" title={paused ? "Play (Space)" : "Pause (Space)"} onClick={() => v && (v.paused ? v.play().catch(() => {}) : v.pause())}>
+      <button className="vbar-btn" title={paused ? t("Play (Space)") : t("Pause (Space)")} onClick={() => v && (v.paused ? v.play().catch(() => {}) : v.pause())}>
         {paused ? <Play size={15} fill="currentColor" /> : <Pause size={15} fill="currentColor" />}
       </button>
       <span className="vbar-time">{clock(time)}</span>
@@ -221,7 +235,7 @@ function VideoBar({ video }: { video: React.RefObject<HTMLVideoElement | null> }
       <span className="vbar-time">{clock(dur)}</span>
       <button
         className="vbar-btn"
-        title={silent ? "Unmute" : "Mute"}
+        title={silent ? t("Unmute") : t("Mute")}
         onClick={() => setVolume({ volume: vol.volume || 1, muted: !silent })}
       >
         <VolIcon size={16} />
@@ -235,11 +249,14 @@ function VideoBar({ video }: { video: React.RefObject<HTMLVideoElement | null> }
         value={vol.muted ? 0 : vol.volume}
         style={{ "--p": `${(vol.muted ? 0 : vol.volume) * 100}%` } as React.CSSProperties}
         onChange={(e) => setVolume({ volume: Number(e.target.value), muted: false })}
-        title="Volume"
+        title={t("Volume")}
       />
+      <button className="vbar-btn" title={t("Capture frame: save it as a new image (C)")} onClick={onCapture}>
+        <Camera size={16} />
+      </button>
       <button
         className="vbar-btn"
-        title="Full screen"
+        title={t("Full screen")}
         onClick={() => {
           const el = v as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
           if (!el) return;
@@ -264,7 +281,7 @@ function timeLabel(t: number) {
 async function captureFrame(video: HTMLVideoElement | null, item: Item) {
   const st = useStore.getState();
   if (!video || !video.videoWidth) {
-    st.toast("The video is not ready yet", "info");
+    st.toast(t("The video is not ready yet"), "info");
     return;
   }
   try {
@@ -273,7 +290,7 @@ async function captureFrame(video: HTMLVideoElement | null, item: Item) {
     canvas.height = video.videoHeight;
     canvas.getContext("2d")!.drawImage(video, 0, 0);
     const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/png"));
-    if (!blob) throw new Error("Could not read the frame");
+    if (!blob) throw new Error(t("Could not read the frame"));
     useStore.setState({ progress: { done: 0, total: 0 } });
     const r = await uploadFiles(
       [
@@ -290,10 +307,10 @@ async function captureFrame(video: HTMLVideoElement | null, item: Item) {
     );
     // Same tags as the video.
     for (const t of item.tags) await st.change(r.imported, `tag:${t}`, true);
-    if (r.imported.length) st.toast(`Frame at ${timeLabel(video.currentTime).replace(/s\d+$/, "s")} saved`, "ok");
+    if (r.imported.length) st.toast(t("Frame at {time} saved", { time: timeLabel(video.currentTime).replace(/s\d+$/, "s") }), "ok");
     st.reload();
   } catch (e) {
-    st.toast(`Could not capture the frame: ${errorText(e)}`, "error");
+    st.toast(t("Could not capture the frame: {e}", { e: errorText(e) }), "error");
   } finally {
     useStore.setState({ progress: null });
   }
@@ -476,14 +493,14 @@ function ZoomImage({ item }: { item: Item }) {
         }}
       />
       <div className="zoom-bar" onDoubleClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
-        <button className={zoom === null ? "on" : ""} onClick={() => setZoom(null)} title="Fit to window (Z)">
-          Fit
+        <button className={zoom === null ? "on" : ""} onClick={() => setZoom(null)} title={t("Fit to window (Z)")}>
+          {t("Fit")}
         </button>
-        <button className={zoom !== null && Math.abs(scale - 1) < 1e-3 ? "on" : ""} onClick={() => zoomAt(1)} title="Actual size (Z)">
+        <button className={zoom !== null && Math.abs(scale - 1) < 1e-3 ? "on" : ""} onClick={() => zoomAt(1)} title={t("Actual size (Z)")}>
           100%
         </button>
         <span className="zoom-sep" />
-        <button onClick={() => step(-1)} title="Zoom out (−)">
+        <button onClick={() => step(-1)} title={t("Zoom out (−)")}>
           <Minus size={13} />
         </button>
         {editing !== null ? (
@@ -500,11 +517,11 @@ function ZoomImage({ item }: { item: Item }) {
             }}
           />
         ) : (
-          <button className="zoom-pct" onClick={() => setEditing(String(pct))} title="Type a zoom level">
+          <button className="zoom-pct" onClick={() => setEditing(String(pct))} title={t("Type a zoom level")}>
             {pct}%
           </button>
         )}
-        <button onClick={() => step(1)} title="Zoom in (+)">
+        <button onClick={() => step(1)} title={t("Zoom in (+)")}>
           <Plus size={13} />
         </button>
       </div>

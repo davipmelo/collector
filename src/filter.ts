@@ -1,18 +1,19 @@
 import type { Item } from "./api";
+import { t } from "./i18n";
 
 export const FAMILIES: { key: string; label: string; color: string }[] = [
-  { key: "red", label: "Red", color: "#e5484d" },
-  { key: "orange", label: "Orange", color: "#f76b15" },
-  { key: "yellow", label: "Yellow", color: "#ffd60a" },
-  { key: "green", label: "Green", color: "#30a46c" },
-  { key: "teal", label: "Teal", color: "#12a594" },
-  { key: "blue", label: "Blue", color: "#0090ff" },
-  { key: "purple", label: "Purple", color: "#8e4ec6" },
-  { key: "pink", label: "Pink", color: "#e93d82" },
-  { key: "brown", label: "Brown", color: "#8d5a3b" },
-  { key: "black", label: "Black", color: "#111113" },
-  { key: "gray", label: "Gray", color: "#8b8d98" },
-  { key: "white", label: "White", color: "#f4f4f5" },
+  { key: "red", get label() { return t("Red"); }, color: "#e5484d" },
+  { key: "orange", get label() { return t("Orange"); }, color: "#f76b15" },
+  { key: "yellow", get label() { return t("Yellow"); }, color: "#ffd60a" },
+  { key: "green", get label() { return t("Green"); }, color: "#30a46c" },
+  { key: "teal", get label() { return t("Teal"); }, color: "#12a594" },
+  { key: "blue", get label() { return t("Blue"); }, color: "#0090ff" },
+  { key: "purple", get label() { return t("Purple"); }, color: "#8e4ec6" },
+  { key: "pink", get label() { return t("Pink"); }, color: "#e93d82" },
+  { key: "brown", get label() { return t("Brown"); }, color: "#8d5a3b" },
+  { key: "black", get label() { return t("Black"); }, color: "#111113" },
+  { key: "gray", get label() { return t("Gray"); }, color: "#8b8d98" },
+  { key: "white", get label() { return t("White"); }, color: "#f4f4f5" },
 ];
 
 const HUES = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown"];
@@ -20,11 +21,11 @@ const WARM = ["red", "orange", "yellow", "brown", "pink"];
 const COOL = ["green", "teal", "blue", "purple"];
 
 export const LABELS: { key: string; label: string; color: string }[] = [
-  { key: "red", label: "Red", color: "#ef4444" },
-  { key: "yellow", label: "Yellow", color: "#facc15" },
-  { key: "green", label: "Green", color: "#22c55e" },
-  { key: "blue", label: "Blue", color: "#3b82f6" },
-  { key: "purple", label: "Purple", color: "#a855f7" },
+  { key: "red", get label() { return t("Red"); }, color: "#ef4444" },
+  { key: "yellow", get label() { return t("Yellow"); }, color: "#facc15" },
+  { key: "green", get label() { return t("Green"); }, color: "#22c55e" },
+  { key: "blue", get label() { return t("Blue"); }, color: "#3b82f6" },
+  { key: "purple", get label() { return t("Purple"); }, color: "#a855f7" },
 ];
 
 export type Orientation = "portrait" | "landscape" | "square" | "panorama";

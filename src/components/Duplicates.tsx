@@ -10,6 +10,7 @@ import { dims, formatBytes } from "../filter";
 import { useStore } from "../store";
 import { bestOf, keepOne, notDuplicates } from "../duplicates";
 import { itemMenu } from "./menus";
+import { t, tn } from "../i18n";
 
 /** Groups of the visible items, in the order Possible Duplicates lists them. */
 function useGroups(visible: Item[]): Item[][] {
@@ -28,20 +29,20 @@ function Facts({ item, best }: { item: Item; best: boolean }) {
     <div className="dup-facts">
       <div className="dup-name" title={item.name}>
         {item.name}
-        {best && <span className="dup-best">Best quality</span>}
+        {best && <span className="dup-best">{t("Best quality")}</span>}
       </div>
       <div className="muted small">
-        {w && h ? `${w} × ${h}` : "Size unknown"} · {formatBytes(item.size)} · {item.ext.toUpperCase()}
+        {w && h ? `${w} × ${h}` : t("Size unknown")} · {formatBytes(item.size)} · {item.ext.toUpperCase()}
       </div>
-      <div className="muted small">Added {new Date(item.importedAt).toLocaleDateString()}</div>
+      <div className="muted small">{t("Added {date}", { date: new Date(item.importedAt).toLocaleDateString() })}</div>
     </div>
   );
 }
 
 function GroupActions({ group }: { group: Item[] }) {
   return (
-    <button className="ghost-btn small" onClick={() => notDuplicates(group)} title="These are different images: stop suggesting them">
-      Not duplicates
+    <button className="ghost-btn small" onClick={() => notDuplicates(group)} title={t("These are different images: stop suggesting them")}>
+      {t("Not duplicates")}
     </button>
   );
 }
@@ -62,8 +63,8 @@ export function DuplicateList({ items }: { items: Item[] }) {
   return (
     <div className="dup-list">
       <div className="dup-intro muted">
-        {groups.length} group{groups.length > 1 ? "s" : ""} of items that look the same. Keep the one you want (the others go to Trash
-        and pass on their tags, folders and notes), or mark the group as not duplicates. Double-click to compare them large.
+        {tn(groups.length, "1 group of items that look the same.", "{n} groups of items that look the same.")}{" "}
+        {t("Keep the one you want (the others go to Trash and pass on their tags, folders and notes), or mark the group as not duplicates. Double-click to compare them large.")}
       </div>
       {groups.map((g, gi) => {
         const best = bestOf(g);
@@ -71,7 +72,7 @@ export function DuplicateList({ items }: { items: Item[] }) {
           <section key={g.map((i) => i.id).join()} className="dup-group">
             <div className="dup-head">
               <span>
-                Group {gi + 1} · {g.length} items
+                {t("Group {i} · {n} items", { i: gi + 1, n: g.length })}
               </span>
               <GroupActions group={g} />
             </div>
@@ -94,7 +95,7 @@ export function DuplicateList({ items }: { items: Item[] }) {
                     </div>
                     <Facts item={it} best={it.id === best?.id} />
                     <button className="primary-btn small" onClick={() => keepOne(g, it.id)}>
-                      Keep this one
+                      {t("Keep this one")}
                     </button>
                   </div>
                 );
@@ -116,7 +117,7 @@ export function DuplicateCompare({ items }: { items: Item[] }) {
   if (!groups.length) {
     return (
       <div className="viewer empty-note">
-        <p>No possible duplicates left.</p>
+        <p>{t("No possible duplicates left.")}</p>
       </div>
     );
   }
@@ -131,13 +132,13 @@ export function DuplicateCompare({ items }: { items: Item[] }) {
   return (
     <div className="viewer dup-compare">
       <div className="viewer-top dup-compare-top">
-        <button className="icon-btn" disabled={gi === 0} onClick={() => goGroup(-1)} title="Previous group">
+        <button className="icon-btn" disabled={gi === 0} onClick={() => goGroup(-1)} title={t("Previous group")}>
           <ChevronLeft size={16} />
         </button>
         <span>
-          Group {gi + 1} of {groups.length}
+          {t("Group {i} of {n}", { i: gi + 1, n: groups.length })}
         </span>
-        <button className="icon-btn" disabled={gi === groups.length - 1} onClick={() => goGroup(1)} title="Next group">
+        <button className="icon-btn" disabled={gi === groups.length - 1} onClick={() => goGroup(1)} title={t("Next group")}>
           <ChevronRight size={16} />
         </button>
         <GroupActions group={g} />
@@ -152,7 +153,7 @@ export function DuplicateCompare({ items }: { items: Item[] }) {
               </div>
               <Facts item={it} best={it.id === best?.id} />
               <button className="primary-btn small" onClick={() => keepOne(g, it.id)}>
-                Keep this one
+                {t("Keep this one")}
               </button>
             </div>
           );

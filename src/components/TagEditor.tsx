@@ -11,6 +11,7 @@ import type { Item } from "../api";
 import { useStore } from "../store";
 import { undoGroup } from "../history";
 import { X } from "../icons";
+import { t } from "../i18n";
 
 /** Every tag in the catalog with how many items have it. */
 function tagCounts(items: Item[], tagList: string[]) {
@@ -81,10 +82,10 @@ export function TagEditor({
   return (
     <div className={`tag-editor ${inline ? "inline" : ""}`}>
       <div className="tag-list">
-        {common.map((t) => (
-          <span key={t} className="tag-chip item-tag">
-            <span onClick={() => useStore.getState().setSource({ kind: "tag", tag: t })}>{t}</span>
-            <button onClick={() => remove(t)} title="Remove tag">
+        {common.map((tag) => (
+          <span key={tag} className="tag-chip item-tag">
+            <span onClick={() => useStore.getState().setSource({ kind: "tag", tag })}>{tag}</span>
+            <button onClick={() => remove(tag)} title={t("Remove tag")}>
               <X size={11} />
             </button>
           </span>
@@ -95,7 +96,7 @@ export function TagEditor({
           ref={input}
           autoFocus={autoFocus}
           className={`field ${inline ? "big" : ""}`}
-          placeholder={inline ? "Type to search your tags…" : "Add tag…"}
+          placeholder={inline ? t("Type to search your tags…") : t("Add tag…")}
           value={q}
           onChange={(e) => {
             const v = e.target.value;
@@ -154,11 +155,11 @@ export function TagEditor({
                 onClick={() => add(q)}
               >
                 <span className="muted small">
-                  Enter: new tag “<b>{q.trim()}</b>”
+                  {t("Enter: new tag")} “<b>{q.trim()}</b>”
                 </span>
               </button>
             )}
-            {!suggestions.length && !query && <div className="muted small tag-suggest-empty">No tags yet</div>}
+            {!suggestions.length && !query && <div className="muted small tag-suggest-empty">{t("No tags yet")}</div>}
           </div>
         )}
       </div>

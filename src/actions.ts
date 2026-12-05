@@ -4,6 +4,7 @@ import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { api, errorText, originalPath, thumbPath, thumbUrl, type Item } from "./api";
 import { copyViaCanvas } from "./clientMedia";
 import { useStore } from "./store";
+import { t, tn } from "./i18n";
 import { undoGroup } from "./history";
 
 // ----- context menu & prompt ------------------------------------------------
@@ -78,14 +79,14 @@ export async function copyImage(item: Item) {
   try {
     if (item.kind === "video") {
       await api.copyFiles([item.id]);
-      toast("Video file copied", "ok");
+      toast(t("Video file copied"), "ok");
       return;
     }
     if (DECODABLE.includes(item.ext)) await api.copyImage(item.id);
     else await copyViaCanvas(lib, item);
-    toast(item.kind === "gif" ? "Image copied (still frame). Use Copy File or drag to keep the animation." : "Image copied", "ok");
+    toast(item.kind === "gif" ? t("Image copied (still frame). Use Copy File or drag to keep the animation.") : t("Image copied"), "ok");
   } catch (e) {
-    toast(`Could not copy: ${errorText(e)}`, "error");
+    toast(t("Could not copy: {e}", { e: errorText(e) }), "error");
   }
 }
 
@@ -93,9 +94,9 @@ export async function copyFiles(ids: string[]) {
   const { toast } = useStore.getState();
   try {
     await api.copyFiles(ids);
-    toast(ids.length > 1 ? `${ids.length} files copied` : "File copied", "ok");
+    toast(tn(ids.length, "File copied", "{n} files copied"), "ok");
   } catch (e) {
-    toast(`Could not copy: ${errorText(e)}`, "error");
+    toast(t("Could not copy: {e}", { e: errorText(e) }), "error");
   }
 }
 
@@ -142,7 +143,7 @@ export async function trash(ids: string[]) {
   if (!ids.length) return;
   const moveOn = moveOnAfterRemoval(ids);
   await useStore.getState().change(ids, "deletedAt", Date.now());
-  useStore.getState().toast(`Moved ${ids.length > 1 ? `${ids.length} items` : "item"} to Trash`, "info");
+  useStore.getState().toast(tn(ids.length, "Moved the item to Trash", "Moved {n} items to Trash"), "info");
   moveOn();
 }
 
@@ -155,18 +156,18 @@ export async function removeSmart(ids: string[], forceTrash = false) {
   if (!ids.length) return;
   const st = useStore.getState();
   const src = st.source;
-  const n = ids.length > 1 ? `${ids.length} items` : "item";
+  const n = ids.length;
   const moveOn = moveOnAfterRemoval(ids);
   if (!forceTrash && src.kind === "folder") {
-    const name = st.folders.find((f) => f.id === src.id)?.name ?? "folder";
+    const name = st.folders.find((f) => f.id === src.id)?.name ?? t("folder");
     await st.change(ids, `folder:${src.id}`, false);
-    st.toast(`Removed ${n} from "${name}". Ctrl+Delete moves to Trash.`, "info");
+    st.toast(tn(n, "Removed the item from “{name}”. Ctrl+Delete moves to Trash.", "Removed {n} items from “{name}”. Ctrl+Delete moves to Trash.", { name }), "info");
     moveOn();
     return;
   }
   if (!forceTrash && src.kind === "tag") {
     await st.change(ids, `tag:${src.tag}`, false);
-    st.toast(`Removed the tag "${src.tag}" from ${n}`, "info");
+    st.toast(tn(n, "Removed the tag “{tag}” from the item", "Removed the tag “{tag}” from {n} items", { tag: src.tag }), "info");
     moveOn();
     return;
   }
@@ -177,13 +178,13 @@ export async function removeSmart(ids: string[], forceTrash = false) {
 export async function restore(ids: string[]) {
   if (!ids.length) return;
   await useStore.getState().change(ids, "deletedAt", null);
-  useStore.getState().toast(`Restored ${ids.length > 1 ? `${ids.length} items` : "item"}`, "ok");
+  useStore.getState().toast(tn(ids.length, "Restored the item", "Restored {n} items"), "ok");
 }
 
 export async function deleteForever(ids: string[]) {
   const ok = await ask(
-    `Permanently delete ${ids.length} item${ids.length > 1 ? "s" : ""}? The original files will be removed from the catalog. This cannot be undone in Collector.`,
-    { title: "Delete permanently", kind: "warning", okLabel: "Delete", cancelLabel: "Cancel" },
+    tn(ids.length, "Permanently delete 1 item? The original file will be removed from the catalog. This cannot be undone in Collector.", "Permanently delete {n} items? The original files will be removed from the catalog. This cannot be undone in Collector."),
+    { title: t("Delete permanently"), kind: "warning", okLabel: t("Delete"), cancelLabel: t("Cancel") },
   );
   if (!ok) return;
   const moveOn = moveOnAfterRemoval(ids);
@@ -200,8 +201,8 @@ export async function emptyTrash() {
   const n = useStore.getState().items.filter((i) => i.deletedAt !== null).length;
   if (!n) return;
   const ok = await ask(
-    `Permanently delete the ${n} item${n > 1 ? "s" : ""} in Trash? The original files will be removed from the catalog. This cannot be undone in Collector.`,
-    { title: "Empty Trash", kind: "warning", okLabel: "Empty Trash", cancelLabel: "Cancel" },
+    tn(n, "Permanently delete the item in Trash? The original file will be removed from the catalog. This cannot be undone in Collector.", "Permanently delete the {n} items in Trash? The original files will be removed from the catalog. This cannot be undone in Collector."),
+    { title: t("Empty Trash"), kind: "warning", okLabel: t("Empty Trash"), cancelLabel: t("Cancel") },
   );
   if (!ok) return;
   try {
@@ -351,10 +352,10 @@ function endDragSoon() {
 export async function importDialog() {
   const picked = await open({
     multiple: true,
-    title: "Import",
+    title: t("Import"),
     filters: [
       {
-        name: "Images and videos",
+        name: t("Images and videos"),
         extensions: ["jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp", "tif", "tiff", "avif", "heic", "heif", "ico", "svg", "mp4", "m4v", "mov", "webm", "mkv", "avi"],
       },
     ],
@@ -365,30 +366,30 @@ export async function importDialog() {
 }
 
 export async function importFolderDialog() {
-  const picked = await open({ directory: true, title: "Import folder" });
+  const picked = await open({ directory: true, title: t("Import folder") });
   if (!picked || Array.isArray(picked)) return;
   await useStore.getState().importPaths([picked]);
 }
 
 export function newFolder(parent: string | null) {
-  useUi.getState().askText(parent ? "New subfolder" : "New folder", "", "Create", async (name) => {
+  useUi.getState().askText(parent ? t("New subfolder") : t("New folder"), "", t("Create"), async (name) => {
     const f = await useStore.getState().createFolder(name, parent);
     if (f) useStore.getState().setSource({ kind: "folder", id: f.id });
   });
 }
 
 export function renameFolder(id: string, current: string) {
-  useUi.getState().askText("Rename folder", current, "Rename", (name) =>
+  useUi.getState().askText(t("Rename folder"), current, t("Rename"), (name) =>
     useStore.getState().changeFolder(id, "name", name),
   );
 }
 
 export async function deleteFolder(id: string, name: string) {
-  const ok = await ask(`Delete the folder "${name}" and its subfolders? The items inside stay in the catalog.`, {
-    title: "Delete folder",
+  const ok = await ask(t("Delete the folder “{name}” and its subfolders? The items inside stay in the catalog.", { name }), {
+    title: t("Delete folder"),
     kind: "warning",
-    okLabel: "Delete",
-    cancelLabel: "Cancel",
+    okLabel: t("Delete"),
+    cancelLabel: t("Cancel"),
   });
   if (!ok) return;
   const { folders, source } = useStore.getState();
@@ -401,16 +402,16 @@ export async function deleteFolder(id: string, name: string) {
 }
 
 export function newTag() {
-  useUi.getState().askText("New tag", "", "Create", async (name) => {
-    const t = name.trim();
-    if (!t) return;
-    await useStore.getState().setTagLive(t, true);
-    useStore.getState().setSource({ kind: "tag", tag: t });
+  useUi.getState().askText(t("New tag"), "", t("Create"), async (name) => {
+    const tag = name.trim();
+    if (!tag) return;
+    await useStore.getState().setTagLive(tag, true);
+    useStore.getState().setSource({ kind: "tag", tag });
   });
 }
 
 export function renameTag(tag: string) {
-  useUi.getState().askText("Rename tag", tag, "Rename", async (name) => {
+  useUi.getState().askText(t("Rename tag"), tag, t("Rename"), async (name) => {
     const next = name.trim();
     if (!next || next === tag) return;
     const ids = useStore.getState().items.filter((i) => i.tags.includes(tag)).map((i) => i.id);
@@ -430,11 +431,11 @@ export function renameTag(tag: string) {
 export async function deleteTag(tag: string) {
   const ids = useStore.getState().items.filter((i) => i.tags.includes(tag)).map((i) => i.id);
   if (ids.length) {
-    const ok = await ask(`Remove the tag "${tag}" from ${ids.length} item${ids.length === 1 ? "" : "s"}?`, {
-      title: "Delete tag",
+    const ok = await ask(tn(ids.length, "Remove the tag “{tag}” from 1 item?", "Remove the tag “{tag}” from {n} items?", { tag }), {
+      title: t("Delete tag"),
       kind: "warning",
-      okLabel: "Remove",
-      cancelLabel: "Cancel",
+      okLabel: t("Remove"),
+      cancelLabel: t("Cancel"),
     });
     if (!ok) return;
   }
@@ -453,7 +454,7 @@ export async function exportZip(ids: string[]) {
   const st = useStore.getState();
   const items = itemsByIds(ids);
   if (!items.length) {
-    st.toast("Select the items to export first", "info");
+    st.toast(t("Select the items to export first"), "info");
     return;
   }
   const base =
@@ -461,11 +462,11 @@ export async function exportZip(ids: string[]) {
       ? (st.folders.find((f) => f.id === (st.source as { id: string }).id)?.name ?? "Collector")
       : items.length === 1
         ? items[0].name
-        : "Collector export";
+        : t("Collector export");
   const dest = await save({
-    title: `Export ${items.length} item${items.length > 1 ? "s" : ""}`,
+    title: tn(items.length, "Export 1 item", "Export {n} items"),
     defaultPath: `${base.replace(/[<>:"/\\|?*]/g, "_")}.zip`,
-    filters: [{ name: "ZIP archive", extensions: ["zip"] }],
+    filters: [{ name: t("ZIP archive"), extensions: ["zip"] }],
   });
   if (!dest) return;
   useStore.setState({ progress: { done: 0, total: items.length } });
@@ -474,9 +475,9 @@ export async function exportZip(ids: string[]) {
       items.map((i) => i.id),
       dest,
     );
-    st.toast(`Exported ${n} item${n > 1 ? "s" : ""} to ZIP`, "ok");
+    st.toast(tn(n, "Exported 1 item to ZIP", "Exported {n} items to ZIP"), "ok");
   } catch (e) {
-    st.toast(`Export failed: ${errorText(e)}`, "error");
+    st.toast(t("Export failed: {e}", { e: errorText(e) }), "error");
   } finally {
     useStore.setState({ progress: null });
   }
