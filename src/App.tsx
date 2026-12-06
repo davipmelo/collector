@@ -607,6 +607,9 @@ function Empty({ kind }: { kind: "library" | "filtered" | "trash" | "loading" })
       <div className="empty">
         <h2>{t("Nothing here")}</h2>
         <p>{useStore.getState().source.kind === "similar" ? t("No possible duplicates right now.") : t("This view has no items yet.")}</p>
+        {useStore.getState().source.kind === "similar" && useStore.getState().dupLevel !== "loose" && (
+          <p className="muted small">{t("To look further, choose Loose at the top.")}</p>
+        )}
       </div>
     );
   return (

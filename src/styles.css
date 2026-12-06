@@ -2929,6 +2929,29 @@ input[type="range"]::-webkit-slider-thumb {
 .dup-best svg {
   color: var(--accent);
 }
+/* A black-and-white copy in a group with color ones. */
+.dup-mono {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(10, 10, 12, 0.72);
+  backdrop-filter: blur(6px);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+/* Possible Duplicates: look again (turns while a search runs). */
+.tb-rescan {
+  align-self: center;
+  flex-shrink: 0;
+}
+.tb-rescan.busy svg {
+  animation: spin 0.9s linear infinite;
+}
 .dup-card .primary-btn,
 .dup-compare-card .primary-btn {
   align-self: flex-start;

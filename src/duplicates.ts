@@ -6,10 +6,27 @@ import { dims } from "./filter";
 import { useStore } from "./store";
 import { t, tn } from "./i18n";
 
-/** The item with the most pixels, then the biggest file: the one suggested to keep. */
+/** A black-and-white picture (no color at all), when its colors are known. */
+export function isMono(it: Item): boolean {
+  const ch = it.media?.chroma;
+  return typeof ch === "number" && ch < 2;
+}
+
+/** Copies in black and white of a group that also has color ones: worth pointing out. */
+export function monoCopies(items: Item[]): Set<string> {
+  const mono = items.filter(isMono);
+  return mono.length && mono.length < items.length ? new Set(mono.map((i) => i.id)) : new Set();
+}
+
+/**
+ * The item with the most pixels, then the biggest file: the one suggested to keep. When some
+ * copies are black and white and others in color, only the color ones count: a black-and-white
+ * copy has lost something, however large it is.
+ */
 export function bestOf(items: Item[]): Item | null {
+  const mono = monoCopies(items);
   let best: Item | null = null;
-  for (const it of items) {
+  for (const it of items.filter((i) => !mono.has(i.id))) {
     if (!best) {
       best = it;
       continue;

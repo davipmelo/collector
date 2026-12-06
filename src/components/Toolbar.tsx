@@ -9,6 +9,7 @@ import {
   Mosaic,
   PanelLeft,
   PanelRight,
+  Rescan,
   SelectMode,
   SortAsc,
   SortDesc,
@@ -44,6 +45,8 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
   const selectMode = useStore((s) => s.selectMode);
   const source = useStore((s) => s.source);
   const multi = source.kind === "multi" ? source : null;
+  const dupLevel = useStore((s) => s.dupLevel);
+  const dupScanning = useStore((s) => s.dupScanning);
   const inTrash = useStore((s) => s.source.kind === "trash");
   const trashCount = useStore((s) => (s.source.kind === "trash" ? s.items.filter((i) => i.deletedAt !== null).length : 0));
   const setPrefs = useStore((s) => s.setPrefs);
@@ -93,6 +96,31 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
                 {t("All")}
               </button>
             </div>
+          )}
+          {source.kind === "similar" && (
+            <>
+              <div className="seg small inline tb-match" title={t("How alike two items must be to show up here")}>
+                {(
+                  [
+                    ["strict", t("Strict"), t("Only the same picture, at another size or in another format")],
+                    ["normal", t("Normal"), t("Also cropped, with bars around it, retouched or in black and white")],
+                    ["loose", t("Loose"), t("Also more cropped or more changed copies; some may just look alike")],
+                  ] as const
+                ).map(([level, label, hint]) => (
+                  <button key={level} className={dupLevel === level ? "on" : ""} onClick={() => useStore.getState().setDupLevel(level)} title={hint}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <button
+                className={`icon-btn tb-rescan ${dupScanning ? "busy" : ""}`}
+                disabled={dupScanning}
+                onClick={() => useStore.getState().rescanDuplicates()}
+                title={dupScanning ? t("Looking for duplicates…") : t("Look for duplicates again")}
+              >
+                <Rescan size={15} />
+              </button>
+            </>
           )}
         </div>
       </div>

@@ -255,7 +255,8 @@ impl Library {
              CREATE TABLE IF NOT EXISTS clocks(x TEXT, e TEXT, f TEXT, t INTEGER, d TEXT, s INTEGER,
                 PRIMARY KEY(x, e, f));
              CREATE TABLE IF NOT EXISTS purged(id TEXT PRIMARY KEY);
-             CREATE TABLE IF NOT EXISTS logpos(path TEXT PRIMARY KEY, size INTEGER, offset INTEGER);",
+             CREATE TABLE IF NOT EXISTS logpos(path TEXT PRIMARY KEY, size INTEGER, offset INTEGER);
+             CREATE TABLE IF NOT EXISTS dup_prints(id TEXT PRIMARY KEY, key TEXT, w INTEGER, h INTEGER, px BLOB);",
         )?;
         db.execute(
             "INSERT OR REPLACE INTO kv(k, v) VALUES('schema', ?1)",
@@ -723,7 +724,36 @@ impl Library {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// What the duplicate finder compares: hash, size, kind, brightness and thumbnail of each item.
+    /// Prints the duplicate finder made earlier (see `dups`), by item id: (key, print).
+    pub fn dup_prints(&self) -> Result<HashMap<String, (String, crate::dups::Print)>> {
+        let mut st = self.db.prepare("SELECT id, key, w, h, px FROM dup_prints")?;
+        let rows = st.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, u32>(2)?, r.get::<_, u32>(3)?, r.get::<_, Vec<u8>>(4)?))
+        })?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let (id, key, w, h, px) = row?;
+            if px.len() == (w * h) as usize {
+                out.insert(id, (key, crate::dups::Print { w, h, px }));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Keeps new prints (only in this computer's index: they are quick to make again).
+    pub fn save_dup_prints(&mut self, prints: &[(String, String, &crate::dups::Print)]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        {
+            let mut st = tx.prepare("INSERT OR REPLACE INTO dup_prints(id, key, w, h, px) VALUES(?1, ?2, ?3, ?4, ?5)")?;
+            for (id, key, p) in prints {
+                st.execute(params![id, key, p.w, p.h, p.px])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// What the duplicate finder compares: hash, proportions, kind and thumbnail of each item.
     pub fn dup_candidates(&self) -> Result<Vec<crate::dups::Candidate>> {
         let mut st = self.db.prepare(
             "SELECT id, phash, width, height, kind, media FROM items
@@ -751,7 +781,7 @@ impl Library {
                 hash,
                 aspect: if w > 0.0 && hh > 0.0 { Some(w / hh) } else { None },
                 video: kind.as_deref() == Some("video"),
-                lum: m["lum"].as_f64(),
+                key: format!("{h}.{}", m["thumb"].as_str().unwrap_or("")),
                 thumb,
                 id,
             });

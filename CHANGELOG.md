@@ -2,6 +2,33 @@
 
 Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.3.2 — 2026-12-06
+
+Possible Duplicates finds copies it used to miss, with a sensitivity you choose.
+
+### New
+- **Possible Duplicates finds more copies**: pictures with black bars or a frame around them, cropped ones, retouched ones and black-and-white copies of color pictures. Collector compares the shapes and edges in each picture, lining them up when one copy is cropped, instead of comparing whole pictures as they are.
+- **Sensitivity**, at the top of Possible Duplicates: **Strict** (only the same picture at another size or in another format), **Normal** (also cropped, with bars, retouched or in black and white) or **Loose** (also more cropped or more changed copies; some may just look alike, and "Not duplicates" puts them aside for good). Each computer remembers its choice.
+- **Look again**: the round-arrow button next to the sensitivity searches again right away. It turns while a search runs.
+- In a group with color and black-and-white copies, the black-and-white ones are marked **B&W**, and **Best quality** goes to the largest color one.
+
+The first search on each computer reads every thumbnail once (about half a minute for 2,000 items, in the background); after that a search takes about a second.
+
+---
+
+<!-- pt-BR -->
+**Em português**
+
+Possíveis duplicados acha cópias que antes ficavam de fora, com uma sensibilidade que você escolhe.
+
+### Novidades
+- **Possíveis duplicados acha mais cópias**: imagens com faixas pretas ou moldura em volta, cortadas, retocadas e cópias em preto e branco de imagens coloridas. O Collector compara as formas e os contornos de cada imagem, alinhando as duas quando uma cópia é cortada, em vez de comparar as imagens inteiras como estão.
+- **Sensibilidade**, no topo de Possíveis duplicados: **Rigorosa** (só a mesma imagem em outro tamanho ou formato), **Normal** (também cortada, com faixas, retocada ou em preto e branco) ou **Ampla** (também cópias mais cortadas ou mais alteradas; algumas podem só ser parecidas, e "Não são duplicados" as tira de vez). Cada computador lembra da sua escolha.
+- **Procurar de novo**: o botão com a seta redonda, ao lado da sensibilidade, procura de novo na hora. Ele gira enquanto a busca roda.
+- Num grupo com cópias coloridas e em preto e branco, as preto e branco ganham a etiqueta **P&B**, e a **Melhor qualidade** vai para a maior colorida.
+
+A primeira busca em cada computador lê todas as miniaturas uma vez (cerca de meio minuto para 2.000 itens, em segundo plano); depois disso uma busca leva cerca de um segundo.
+
 ## 0.3.1 — 2026-12-06
 
 A selection mode, Esc that goes back, several folders and tags at once, and a Look filter for brightness, contrast, saturation and color.

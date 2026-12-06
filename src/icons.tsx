@@ -61,6 +61,7 @@ export const SpeakerLow = wrap(P.SpeakerLow);
 export const SpeakerX = wrap(P.SpeakerX);
 export const Plus = wrap(P.Plus);
 export const RotateCcw = wrap(P.ArrowCounterClockwise);
+export const Rescan = wrap(P.ArrowClockwise);
 export const Search = wrap(P.MagnifyingGlass);
 export const SearchX = wrap(P.MagnifyingGlass);
 export const Settings = wrap(P.GearSix);

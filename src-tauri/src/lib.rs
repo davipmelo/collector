@@ -940,17 +940,51 @@ fn purge_items(state: State<AppState>, ids: Vec<String>) -> Res<()> {
     state.with_lib(|l| l.purge(&ids))
 }
 
-/// Groups of visually near-identical items (perceptual hash distance).
-/// Every member must be close to the group's first item: chaining "A looks like B,
-/// B looks like C" would otherwise pull unrelated images into one big group.
-/// Pairs the user marked as not duplicates are never grouped.
+/// Groups of items that are probably the same picture (see `dups`), at a sensitivity of
+/// "strict", "normal" or "loose". Pairs the user marked as not duplicates are never grouped.
+/// The first search on a computer reads every thumbnail once to make the items' prints; they
+/// are kept in the local index, so later searches only read new items'.
 #[tauri::command]
-async fn find_similar(app: AppHandle) -> Res<Vec<Vec<String>>> {
-    let (items, not_dup) = app.state::<AppState>().with_lib(|l| Ok((l.dup_candidates()?, l.not_dup_pairs()?)))?;
-    let not_dup: std::collections::HashSet<String> = not_dup.into_iter().collect();
-    tauri::async_runtime::spawn_blocking(move || dups::find(items, &not_dup))
-        .await
-        .map_err(err)
+async fn find_similar(app: AppHandle, level: Option<String>) -> Res<Vec<Vec<String>>> {
+    tauri::async_runtime::spawn_blocking(move || -> Res<Vec<Vec<String>>> {
+        let state = app.state::<AppState>();
+        let (lib_id, items, not_dup, mut known) =
+            state.with_lib(|l| Ok((l.id.clone(), l.dup_candidates()?, l.not_dup_pairs()?, l.dup_prints()?)))?;
+        let not_dup: std::collections::HashSet<String> = not_dup.into_iter().collect();
+        let mut prints = std::collections::HashMap::new();
+        let mut fresh: Vec<(String, String, dups::Print)> = Vec::new();
+        // New prints are saved every 100, so a first search over a large catalog keeps its work
+        // if the app closes halfway (the catalog is locked only for each save).
+        let save = |fresh: &mut Vec<(String, String, dups::Print)>, prints: &mut std::collections::HashMap<String, dups::Print>| -> Res<()> {
+            let rows: Vec<_> = fresh.iter().map(|(id, key, p)| (id.clone(), key.clone(), p)).collect();
+            state.with_lib(|l| if l.id == lib_id { l.save_dup_prints(&rows) } else { Ok(()) })?;
+            for (id, _, p) in fresh.drain(..) {
+                prints.insert(id, p);
+            }
+            Ok(())
+        };
+        for c in &items {
+            match known.remove(&c.id) {
+                Some((key, p)) if key == c.key => {
+                    prints.insert(c.id.clone(), p);
+                }
+                _ => {
+                    if let Some(p) = c.thumb.as_ref().and_then(dups::make_print) {
+                        fresh.push((c.id.clone(), c.key.clone(), p));
+                        if fresh.len() >= 100 {
+                            save(&mut fresh, &mut prints)?;
+                        }
+                    }
+                }
+            }
+        }
+        if !fresh.is_empty() {
+            save(&mut fresh, &mut prints)?;
+        }
+        Ok(dups::find(items, &prints, &not_dup, dups::Level::named(level.as_deref().unwrap_or("normal"))))
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]

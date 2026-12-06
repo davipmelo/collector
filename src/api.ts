@@ -182,7 +182,7 @@ export const api = {
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   emptyTrash: () => invoke<number>("empty_trash"),
   purgeItems: (ids: string[]) => invoke<void>("purge_items", { ids }),
-  findSimilar: () => invoke<string[][]>("find_similar"),
+  findSimilar: (level: string) => invoke<string[][]>("find_similar", { level }),
 };
 
 export function originalPath(lib: LibInfo, item: Pick<Item, "id" | "ext">) {

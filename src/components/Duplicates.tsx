@@ -8,7 +8,7 @@ import { ChevronLeft, ChevronRight, Star } from "../icons";
 import { originalUrl, thumbUrl, type Item } from "../api";
 import { dims, formatBytes } from "../filter";
 import { useStore } from "../store";
-import { bestOf, keepOne, notDuplicates } from "../duplicates";
+import { bestOf, keepOne, monoCopies, notDuplicates } from "../duplicates";
 import { itemMenu } from "./menus";
 import { t, tn } from "../i18n";
 
@@ -26,8 +26,17 @@ function useGroups(visible: Item[]): Item[][] {
 /** On the picture's corner, so a long name never pushes it out of sight. */
 function BestBadge() {
   return (
-    <span className="dup-best" title={t("The largest of the group: the most pixels, then the biggest file")}>
+    <span className="dup-best" title={t("The largest of the group: the most pixels, then the biggest file (in color, if some copies are black and white)")}>
       <Star size={11} weight="fill" /> {t("Best quality")}
+    </span>
+  );
+}
+
+/** On the other corner: this copy is black and white, the others are in color. */
+function MonoBadge() {
+  return (
+    <span className="dup-mono" title={t("A black-and-white copy: the others in the group are in color")}>
+      {t("B&W")}
     </span>
   );
 }
@@ -84,6 +93,7 @@ export function DuplicateList({ items }: { items: Item[] }) {
       </div>
       {groups.map((g, gi) => {
         const best = bestOf(g);
+        const mono = monoCopies(g);
         return (
           <section key={g.map((i) => i.id).join()} className="dup-group">
             <div className="dup-head">
@@ -109,6 +119,7 @@ export function DuplicateList({ items }: { items: Item[] }) {
                     >
                       {src ? <img src={src} alt="" draggable={false} /> : <span className="muted">{it.ext.toUpperCase()}</span>}
                       {it.id === best?.id && <BestBadge />}
+                      {mono.has(it.id) && <MonoBadge />}
                     </div>
                     <Facts item={it} />
                     <button className="primary-btn small" onClick={() => keepOne(g, it.id)}>
@@ -135,6 +146,7 @@ export function DuplicateCompare({ items }: { items: Item[] }) {
     return (
       <div className="viewer empty-note">
         <p>{t("No possible duplicates left.")}</p>
+        {useStore.getState().dupLevel !== "loose" && <p className="muted small">{t("To look further, choose Loose at the top.")}</p>}
       </div>
     );
   }
@@ -142,6 +154,7 @@ export function DuplicateCompare({ items }: { items: Item[] }) {
   if (gi < 0) gi = 0;
   const g = groups[gi];
   const best = bestOf(g);
+  const mono = monoCopies(g);
   const goGroup = (d: number) => {
     const next = groups[gi + d];
     if (next) useStore.getState().select([next[0].id], next[0].id, next[0].id);
@@ -168,6 +181,7 @@ export function DuplicateCompare({ items }: { items: Item[] }) {
               <div className="dup-compare-img" onClick={() => useStore.getState().select([it.id], it.id, it.id)}>
                 {src && <img src={src} alt="" draggable={false} />}
                 {it.id === best?.id && <BestBadge />}
+                {mono.has(it.id) && <MonoBadge />}
               </div>
               <Facts item={it} />
               <button className="primary-btn small" onClick={() => keepOne(g, it.id)}>

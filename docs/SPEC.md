@@ -81,7 +81,9 @@
 ## Possíveis duplicatas
 
 - Arquivos idênticos **são importados** (o app só avisa); quem decide é o usuário, nesta seção
-- Grupos por semelhança visual (dHash, até 5 bits de diferença), sempre comparando com o primeiro item do grupo, para não encadear imagens diferentes
+- Grupos por semelhança visual: cada item tem uma "impressão" (cópia cinza de 64 px da miniatura, sem faixas/molduras lisas nas bordas), guardada só no índice local (`dup_prints`). Duas impressões são comparadas pelas bordas (dois hashes de diferença de 256 bits) no melhor alinhamento: com proporções diferentes, a mais larga é cortada na proporção da outra em 9 posições. Por comparar em cinza, uma cópia P&B de uma imagem colorida também casa. Num grupo, todos casam com todos (não encadeia)
+- **Sensibilidade** no topo: Rigorosa (proporção até 4%, bordas até 7%), Normal (25%, 13%) ou Ampla (36%, 19%); fica guardada no computador. Botão para procurar de novo
+- Num grupo com cópias coloridas e P&B, as P&B levam a etiqueta **P&B** e a "Melhor qualidade" é escolhida só entre as coloridas
 - No mosaico: todos os grupos em linhas. Na imagem única: um grupo por vez, grande
 - **Keep this one**: os outros vão para a Lixeira e o item mantido herda tags, pastas, maior nota, notas, link de origem, flag e rótulo
 - **Not duplicates**: o par fica registrado no log (`x: "pair"`, campo `notDup`) e não é sugerido de novo
@@ -130,7 +132,7 @@ Só os itens visíveis na tela tocam, para manter o desempenho.
 ## Duplicatas
 
 - **Idênticas** (mesmo conteúdo binário): detectadas na importação, e o app avisa
-- **Quase iguais** (redimensionadas, recomprimidas): sinalizadas para revisão
+- **Quase iguais** (redimensionadas, recomprimidas, cortadas, com faixas, em P&B): sinalizadas para revisão em Possíveis duplicatas
 
 ## Segurança dos dados
 

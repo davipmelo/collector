@@ -91,6 +91,10 @@ interface State {
   backStack: { source: Source; focusId: string | null }[];
   filters: Filters;
   similarGroups: string[][] | null;
+  /** Sensitivity of Possible Duplicates (kept on this computer). */
+  dupLevel: DupLevel;
+  /** A duplicate search is running. */
+  dupScanning: boolean;
   view: "mosaic" | "single";
   selection: string[];
   anchor: string | null;
@@ -133,6 +137,9 @@ interface State {
   toggleExpanded(id: string, open?: boolean): void;
   setFocusMode(on: boolean): void;
   setSelectMode(on: boolean): void;
+  setDupLevel(level: DupLevel): void;
+  /** Look for possible duplicates again now. */
+  rescanDuplicates(): void;
   setTagLive(tag: string, live: boolean): Promise<void>;
   /** Folder new items go into: the folder being viewed, if any. */
   currentFolder(): string | null;
@@ -142,16 +149,27 @@ let dupTimer: number | undefined;
 let dupSig = "";
 let dupRun = 0;
 
+/** How alike two items must be to count as possible duplicates (see dups.rs). */
+export type DupLevel = "strict" | "normal" | "loose";
+const DUP_LEVEL_KEY = "collector.dupLevel";
+function loadDupLevel(): DupLevel {
+  const v = localStorage.getItem(DUP_LEVEL_KEY);
+  return v === "strict" || v === "loose" ? v : "normal";
+}
+
 /** Looks for possible duplicates in the background (the sidebar shows how many groups). */
 function refreshDuplicates(delay: number) {
   clearTimeout(dupTimer);
   dupTimer = window.setTimeout(async () => {
     const run = ++dupRun;
+    useStore.setState({ dupScanning: true });
     try {
-      const g = await api.findSimilar();
+      const g = await api.findSimilar(useStore.getState().dupLevel);
       if (run === dupRun && useStore.getState().lib) useStore.setState({ similarGroups: g });
     } catch (e) {
       console.warn("duplicate search failed", e);
+    } finally {
+      if (run === dupRun) useStore.setState({ dupScanning: false });
     }
   }, delay);
 }
@@ -217,6 +235,8 @@ export const useStore = create<State>((set, get) => ({
   backStack: [],
   filters: emptyFilters,
   similarGroups: null,
+  dupLevel: loadDupLevel(),
+  dupScanning: false,
   view: "mosaic",
   selection: [],
   anchor: null,
@@ -476,6 +496,16 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ expanded: { ...s.expanded, [id]: open ?? !s.expanded[id] } }));
     const lib = get().lib;
     if (lib) localStorage.setItem(EXPANDED_KEY(lib.id), JSON.stringify(get().expanded));
+  },
+
+  setDupLevel(dupLevel) {
+    localStorage.setItem(DUP_LEVEL_KEY, dupLevel);
+    set({ dupLevel });
+    refreshDuplicates(0);
+  },
+
+  rescanDuplicates() {
+    refreshDuplicates(0);
   },
 
   setSelectMode(selectMode) {
