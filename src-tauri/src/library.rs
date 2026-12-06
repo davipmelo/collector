@@ -27,7 +27,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub const FORMAT_VERSION: i64 = 1;
-const SCHEMA_VERSION: &str = "6";
+const SCHEMA_VERSION: &str = "8";
 const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 const SNAPSHOTS_KEPT: usize = 30;
 
@@ -101,6 +101,8 @@ pub struct ItemDto {
     pub flag: i64,
     pub label: Option<String>,
     pub note: Option<String>,
+    /// What a text item says (kind "text"); null for everything else.
+    pub text: Option<String>,
     pub deleted_at: Option<i64>,
     pub has_media: bool,
     pub media: Value,
@@ -220,6 +222,15 @@ impl Library {
                 let _ = fs::remove_file(format!("{}{}", db_path.display(), suffix));
             }
             db = Connection::open(&db_path)?;
+            // The file may not have gone away (still open somewhere, an antivirus scanning it):
+            // then empty it from the inside, or the old tables would stay under the new version.
+            let old: Vec<String> = db
+                .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for t in old {
+                db.execute_batch(&format!("DROP TABLE IF EXISTS \"{t}\";"))?;
+            }
         }
         db.execute_batch(
             "PRAGMA journal_mode=WAL;
@@ -230,7 +241,7 @@ impl Library {
                 imported_at INTEGER, created_at INTEGER, created_from TEXT, source_url TEXT,
                 width INTEGER, height INTEGER, duration REAL, phash TEXT, media TEXT,
                 rating INTEGER NOT NULL DEFAULT 0, flag INTEGER NOT NULL DEFAULT 0,
-                label TEXT, note TEXT, deleted_at INTEGER, has_media INTEGER NOT NULL DEFAULT 0);
+                label TEXT, note TEXT, deleted_at INTEGER, has_media INTEGER NOT NULL DEFAULT 0, text TEXT);
              CREATE INDEX IF NOT EXISTS items_hash ON items(hash);
              CREATE TABLE IF NOT EXISTS item_tags(item_id TEXT, tag TEXT, PRIMARY KEY(item_id, tag));
              CREATE TABLE IF NOT EXISTS item_folders(item_id TEXT, folder_id TEXT, PRIMARY KEY(item_id, folder_id));
@@ -513,7 +524,7 @@ impl Library {
         }
         let mut st = self.db.prepare(
             "SELECT id, name, ext, kind, size, width, height, duration, source_url, imported_at,
-                    created_at, rating, flag, label, note, deleted_at, has_media, media, created_from
+                    created_at, rating, flag, label, note, deleted_at, has_media, media, created_from, text
              FROM items WHERE ext IS NOT NULL",
         )?;
         let rows = st.query_map([], |r| {
@@ -535,6 +546,7 @@ impl Library {
                 flag: r.get(12)?,
                 label: r.get(13)?,
                 note: r.get(14)?,
+                text: r.get(19)?,
                 deleted_at: r.get(15)?,
                 has_media: r.get::<_, i64>(16)? != 0,
                 media: media
@@ -579,12 +591,24 @@ impl Library {
     pub fn export_list(&self, ids: &[String]) -> Result<Vec<(PathBuf, String)>> {
         let mut out = Vec::new();
         for id in ids {
-            let row: Option<(Option<String>, Option<String>)> = self
+            let row: Option<(Option<String>, Option<String>, Option<String>, Option<String>)> = self
                 .db
-                .query_row("SELECT name, ext FROM items WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .query_row("SELECT name, ext, kind, text FROM items WHERE id=?1", [id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
                 .optional()?;
-            let Some((name, Some(ext))) = row else { continue };
+            let Some((name, Some(ext), kind, text)) = row else { continue };
             let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| id.clone());
+            // A text item's original is what it said when it was saved; it may have been edited
+            // since. What goes out is what it says now, written to a temporary file.
+            if kind.as_deref() == Some("text") {
+                let dir = std::env::temp_dir().join("collector-text");
+                fs::create_dir_all(&dir)?;
+                let path = dir.join(format!("{id}.txt"));
+                fs::write(&path, text.unwrap_or_default())?;
+                out.push((path, format!("{name}.txt")));
+                continue;
+            }
             out.push((self.item_dir(id).join(format!("original.{ext}")), format!("{name}.{ext}")));
         }
         Ok(out)
@@ -653,7 +677,7 @@ impl Library {
             // (made before 0.1.0 on a solid background; those lack "pv"), and videos whose
             // preview is the first frame (before 0.1.4; often black), which lack "vf".
             .prepare(
-                "SELECT id, ext FROM items WHERE ext IS NOT NULL AND (has_media = 0 OR (
+                "SELECT id, ext FROM items WHERE ext IS NOT NULL AND kind IS NOT 'text' AND (has_media = 0 OR (
                     ext IN ('svg', 'avif', 'heic', 'heif') AND deleted_at IS NULL
                     AND json_extract(media, '$.thumb') = 'jpg' AND json_extract(media, '$.pv') IS NULL)
                   OR (kind = 'video' AND deleted_at IS NULL AND json_extract(media, '$.thumb') IS NOT NULL
@@ -917,7 +941,7 @@ fn apply(tx: &Transaction, op: &Op) -> Result<()> {
 
 pub const ITEM_FIELDS: &[&str] = &[
     "name", "rating", "flag", "label", "note", "sourceUrl", "deletedAt", "createdAt", "createdFrom",
-    "media",
+    "media", "text", "importedAt",
 ];
 
 pub const FOLDER_FIELDS: &[&str] = &["name", "parent", "color", "note", "cover", "coverPos", "deleted"];
@@ -959,6 +983,12 @@ fn set_item_field(tx: &Transaction, id: &str, f: &str, v: &Value) -> Result<()> 
         )?,
         "label" => tx.execute("UPDATE items SET label=?2 WHERE id=?1", params![id, v.as_str()])?,
         "note" => tx.execute("UPDATE items SET note=?2 WHERE id=?1", params![id, v.as_str()])?,
+        "text" => tx.execute("UPDATE items SET text=?2 WHERE id=?1", params![id, v.as_str()])?,
+        // Only changed when a larger version takes an item's place (it keeps the old date added).
+        "importedAt" => match v.as_i64() {
+            Some(t) => tx.execute("UPDATE items SET imported_at=?2 WHERE id=?1", params![id, t])?,
+            None => 0,
+        },
         "sourceUrl" => tx.execute("UPDATE items SET source_url=?2 WHERE id=?1", params![id, v.as_str()])?,
         "deletedAt" => tx.execute("UPDATE items SET deleted_at=?2 WHERE id=?1", params![id, v.as_i64()])?,
         "createdAt" => tx.execute("UPDATE items SET created_at=?2 WHERE id=?1", params![id, v.as_i64()])?,

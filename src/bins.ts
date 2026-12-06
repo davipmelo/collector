@@ -156,6 +156,8 @@ export const FIELDS: FieldDef[] = [
       { key: "image", get label() { return t("Image"); } },
       { key: "gif", get label() { return t("GIF"); } },
       { key: "video", get label() { return t("Video"); } },
+      { key: "youtube", get label() { return "YouTube"; } },
+      { key: "text", get label() { return t("Text"); } },
     ],
   },
   {

@@ -34,6 +34,9 @@
 - Botão **Importar** (arquivos e pastas)
 - **Arrastar e soltar** arquivos e imagens do navegador
 - A **URL de origem** é sempre guardada quando disponível
+- **Links do YouTube** colados ou arrastados viram itens: miniatura e título do vídeo, sem baixar o vídeo; no item único, o vídeo toca no player do YouTube
+- **Textos** colados ou arrastados (que não sejam links) viram cartões de texto, editáveis no item único; clique direito na galeria → **Novo texto**
+- **Origem** (painel direito, um item): **Buscar por imagem** no Google Lens, Bing, Yandex ou TinEye, e **Trocar por versão maior** (arquivo ou área de transferência), mantendo toda a organização
 - **Originais nunca são alterados**: nem recomprimidos, nem redimensionados
 
 ## Saída de conteúdo

@@ -1,11 +1,12 @@
 import { create } from "zustand";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
-import { api, errorText, originalPath, thumbPath, thumbUrl, type Item } from "./api";
+import { api, errorText, originalPath, thumbPath, thumbUrl, type Change, type ImportReport, type Item, type SearchEngine } from "./api";
 import { copyViaCanvas } from "./clientMedia";
 import { useStore } from "./store";
 import { t, tn } from "./i18n";
-import { undoGroup } from "./history";
+import { record, undoGroup } from "./history";
+import { dims } from "./filter";
 
 // ----- context menu & prompt ------------------------------------------------
 
@@ -77,6 +78,12 @@ export async function copyImage(item: Item) {
   const { lib, toast } = useStore.getState();
   if (!lib) return;
   try {
+    // A text item copies its text; a YouTube item, its link.
+    if (item.kind === "text" || item.kind === "youtube") {
+      await navigator.clipboard.writeText((item.kind === "text" ? item.text : item.sourceUrl) ?? "");
+      toast(item.kind === "text" ? t("Text copied") : t("Link copied"), "ok");
+      return;
+    }
     if (item.kind === "video") {
       await api.copyFiles([item.id]);
       toast(t("Video file copied"), "ok");
@@ -104,7 +111,7 @@ export async function copyFiles(ids: string[]) {
 export async function copySmart(ids: string[]) {
   const items = itemsByIds(ids);
   if (!items.length) return;
-  if (items.length === 1 && items[0].kind === "image") return copyImage(items[0]);
+  if (items.length === 1 && ["image", "text", "youtube"].includes(items[0].kind)) return copyImage(items[0]);
   return copyFiles(ids);
 }
 
@@ -243,21 +250,31 @@ const DRAG_ICON = 96;
 
 /** A thumbnail at most 96 pt on its longest side; with several items, a stack (and on Windows a count badge). */
 async function smallDragIcon(item: Item, count: number): Promise<string | null> {
-  const { lib } = useStore.getState();
-  const url = lib && thumbUrl(lib, item, item.media?.phash ?? 0);
-  if (!url) return null;
-  const img = new Image();
-  img.crossOrigin = "anonymous";
-  img.src = url;
-  await img.decode();
-  const k = DRAG_ICON / Math.max(img.naturalWidth, img.naturalHeight, 1);
-  const w = Math.max(1, Math.round(img.naturalWidth * k));
-  const h = Math.max(1, Math.round(img.naturalHeight * k));
   const mac = navigator.userAgent.includes("Mac");
   // On macOS the picture is drawn at screen density and marked so (see save_drag_icon); Windows
   // shows it one pixel per pixel. macOS draws its own count badge for several files.
   const dpr = mac ? Math.max(1, Math.round(window.devicePixelRatio || 1)) : 1;
-  const showBadge = count > 1 && !mac;
+  const canvas = await dragIconCanvas(item, count, dpr, count > 1 && !mac);
+  if (!canvas) return null;
+  const b64 = canvas.toDataURL("image/png").split(",")[1];
+  return api.saveDragIcon(b64, dpr);
+}
+
+async function dragIconCanvas(item: Item, count: number, dpr: number, showBadge: boolean): Promise<HTMLCanvasElement | null> {
+  const { lib } = useStore.getState();
+  // A text has no picture: a little card with its first words stands in for one.
+  let img: HTMLImageElement | null = null;
+  if (item.kind !== "text") {
+    const url = lib && thumbUrl(lib, item, item.media?.phash ?? 0);
+    if (!url) return null;
+    img = new Image();
+    img.crossOrigin = "anonymous";
+    img.src = url;
+    await img.decode();
+  }
+  const k = img ? DRAG_ICON / Math.max(img.naturalWidth, img.naturalHeight, 1) : 1;
+  const w = img ? Math.max(1, Math.round(img.naturalWidth * k)) : 72;
+  const h = img ? Math.max(1, Math.round(img.naturalHeight * k)) : DRAG_ICON;
   const stack = count > 1 ? 6 : 0;
   const badge = showBadge ? 13 : 0;
   const cw = w + stack + badge,
@@ -286,7 +303,26 @@ async function smallDragIcon(item: Item, count: number): Promise<string | null> 
   g.save();
   card(x0, y0);
   g.clip();
-  g.drawImage(img, x0, y0, w, h);
+  if (img) g.drawImage(img, x0, y0, w, h);
+  else {
+    g.fillStyle = "#2a2a2e";
+    g.fillRect(x0, y0, w, h);
+    g.fillStyle = "#d4d4d8";
+    g.font = "8px system-ui, sans-serif";
+    const words = (item.text ?? "").replace(/\s+/g, " ").trim().split(" ");
+    let line = "",
+      y = y0 + 13;
+    for (const word of words) {
+      if (y > y0 + h - 6) break;
+      const next = line ? `${line} ${word}` : word;
+      if (g.measureText(next).width > w - 12 && line) {
+        g.fillText(line, x0 + 6, y);
+        line = word;
+        y += 10;
+      } else line = next;
+    }
+    if (line && y <= y0 + h - 6) g.fillText(line, x0 + 6, y);
+  }
   g.restore();
   card(x0, y0);
   g.strokeStyle = "rgba(255,255,255,0.5)";
@@ -306,8 +342,20 @@ async function smallDragIcon(item: Item, count: number): Promise<string | null> 
     g.textBaseline = "middle";
     g.fillText(label, bx + bw / 2, by + 12.5);
   }
-  const b64 = canvas.toDataURL("image/png").split(",")[1];
-  return api.saveDragIcon(b64, dpr);
+  return canvas;
+}
+
+/** The picture that follows the pointer while items are dragged inside the window. */
+export async function inAppDragIcon(ids: string[]): Promise<HTMLCanvasElement | null> {
+  const items = itemsByIds(ids);
+  if (!items.length) return null;
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const canvas = await dragIconCanvas(items[0], items.length, dpr, items.length > 1).catch(() => null);
+  if (canvas) {
+    canvas.style.width = `${canvas.width / dpr}px`;
+    canvas.style.height = `${canvas.height / dpr}px`;
+  }
+  return canvas;
 }
 
 /** Drag originals out of the app (to Canva, a folder, another app...). */
@@ -481,4 +529,168 @@ export async function exportZip(ids: string[]) {
   } finally {
     useStore.setState({ progress: null });
   }
+}
+
+// ----- search by image, replace with a larger version -----------------------
+
+export const SEARCH_ENGINES: { key: SearchEngine; label: string }[] = [
+  { key: "google", label: "Google Lens" },
+  { key: "bing", label: "Bing" },
+  { key: "yandex", label: "Yandex" },
+  { key: "tineye", label: "TinEye" },
+];
+
+/** Opens the reverse image search results for the item in the browser. */
+export async function searchByImage(item: Item, engine: SearchEngine) {
+  const { toast } = useStore.getState();
+  const name = SEARCH_ENGINES.find((e) => e.key === engine)?.label ?? engine;
+  toast(t("Sending the picture to {site}…", { site: name }), "info");
+  try {
+    const r = await api.searchImage(item.id, engine);
+    if (r.pasted) toast(t("{site} didn't take the picture directly. It's copied: paste it there with {mod}V.", { site: name, mod: isMac ? "⌘" : "Ctrl+" }), "info");
+  } catch (e) {
+    toast(t("Could not search: {e}", { e: t(errorText(e)) }), "error");
+  }
+}
+
+const isMac = navigator.userAgent.includes("Mac");
+
+/**
+ * Puts a larger version of an item in its place, from a file or from the clipboard. The new file
+ * comes in as an item of its own and takes over everything about the old one (name, tags, folders,
+ * stars, favorite, label, notes, source, dates, folder covers); the old one goes to the Trash,
+ * so nothing is lost. One undo step puts everything back.
+ */
+export async function replaceWithLarger(old: Item, from: "file" | "clipboard") {
+  try {
+    await replaceWithLargerSteps(old, from);
+  } finally {
+    // The import shows its progress; take it away once done (or given up).
+    useStore.setState({ progress: null });
+  }
+}
+
+async function replaceWithLargerSteps(old: Item, from: "file" | "clipboard") {
+  const st = useStore.getState();
+  let report: ImportReport;
+  try {
+    if (from === "file") {
+      const picked = await open({
+        multiple: false,
+        title: t("Choose the larger version"),
+        filters: [{ name: t("Images and videos"), extensions: ["jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp", "tif", "tiff", "avif", "heic", "heif", "ico", "svg", "mp4", "m4v", "mov", "webm", "mkv", "avi"] }],
+      });
+      if (!picked || Array.isArray(picked)) return;
+      report = await api.importPaths([picked], null);
+    } else {
+      report = await api.pasteClipboard(null);
+    }
+  } catch (e) {
+    st.toast(errorText(e), "error");
+    return;
+  }
+  if (report.failed.length) {
+    st.toast(report.failed[0].error, "error");
+    return;
+  }
+  const newId = report.imported[0];
+  if (!newId) {
+    st.toast(t("Nothing to use. Copy an image or choose a file first."), "warn");
+    return;
+  }
+  await st.reload();
+  const fresh = useStore.getState().items.find((i) => i.id === newId);
+  if (!fresh || fresh.kind === "text" || fresh.kind === "youtube") {
+    // The clipboard had text or a link, not a picture: that item is not wanted.
+    await api.purgeItems([newId]).catch(() => {});
+    await useStore.getState().reload();
+    st.toast(t("The clipboard has no image. Copy the larger image first."), "warn");
+    return;
+  }
+  // Let the new preview (and its size) be made before comparing.
+  await new Promise((r) => setTimeout(r, 300));
+  const neu = useStore.getState().items.find((i) => i.id === newId) ?? fresh;
+
+  const [ow, oh] = dims(old);
+  const [nw, nh] = dims(neu);
+  if (ow && nw && nw * nh <= ow * oh) {
+    const ok = await ask(
+      t("The new picture ({new}) is not larger than the current one ({old}). Use it anyway?", { new: `${nw} × ${nh}`, old: `${ow} × ${oh}` }),
+      { title: t("Replace with larger version"), kind: "warning", okLabel: t("Replace"), cancelLabel: t("Cancel") },
+    );
+    if (!ok) {
+      await api.purgeItems([newId]).catch(() => {});
+      await useStore.getState().reload();
+      return;
+    }
+  }
+
+  const keep: Change[] = [];
+  const undo: Change[] = [];
+  const item = (f: string, v: unknown, prev: unknown) => {
+    keep.push({ x: "item", e: newId, f, v });
+    undo.push({ x: "item", e: newId, f, v: prev });
+  };
+  item("name", old.name, neu.name);
+  item("rating", old.rating, neu.rating);
+  item("flag", old.flag, neu.flag);
+  item("label", old.label, neu.label);
+  item("note", old.note, neu.note);
+  item("sourceUrl", old.sourceUrl ?? neu.sourceUrl, neu.sourceUrl);
+  item("importedAt", old.importedAt, neu.importedAt);
+  if (old.createdAt) {
+    item("createdAt", old.createdAt, neu.createdAt);
+    item("createdFrom", old.createdFrom, neu.createdFrom);
+  }
+  for (const tag of old.tags) item(`tag:${tag}`, true, false);
+  for (const f of old.folders) item(`folder:${f}`, true, neu.folders.includes(f));
+  for (const f of useStore.getState().folders.filter((f) => f.cover === old.id)) {
+    keep.push({ x: "folder", e: f.id, f: "cover", v: newId });
+    undo.push({ x: "folder", e: f.id, f: "cover", v: old.id });
+  }
+  for (const b of useStore.getState().bins.filter((b) => b.cover === old.id)) {
+    keep.push({ x: "bin", e: b.id, f: "cover", v: newId });
+    undo.push({ x: "bin", e: b.id, f: "cover", v: old.id });
+  }
+  // The new item in the Trash on undo, the old one back.
+  keep.push({ x: "item", e: old.id, f: "deletedAt", v: Date.now() });
+  undo.push({ x: "item", e: old.id, f: "deletedAt", v: null });
+  undo.push({ x: "item", e: newId, f: "deletedAt", v: Date.now() });
+  try {
+    await api.applyChanges(keep);
+    record("replace with larger version", undo, [...keep, { x: "item", e: newId, f: "deletedAt", v: null }]);
+    await useStore.getState().reload();
+    useStore.getState().select([newId], newId, newId);
+    st.toast(
+      nw && ow ? t("Replaced: {old} → {new}. The old file is in the Trash.", { old: `${ow} × ${oh}`, new: `${nw} × ${nh}` }) : t("Replaced. The old file is in the Trash."),
+      "ok",
+    );
+  } catch (e) {
+    st.toast(errorText(e), "error");
+  }
+}
+
+/** A new, empty text item, opened in the single view to write in. */
+export async function newText() {
+  const st = useStore.getState();
+  try {
+    const r = await api.addText("", st.currentFolder());
+    st.handleReport(r);
+    const id = r.imported[0];
+    if (!id) return;
+    await st.reload();
+    st.select([id], id, id);
+    st.setView("single");
+  } catch (e) {
+    st.toast(errorText(e), "error");
+  } finally {
+    useStore.setState({ progress: null });
+  }
+}
+
+/** A text item's automatic name: its first line, shortened (as the app names it when saved). */
+export function textName(text: string): string {
+  const first = text.split(/\r?\n/).map((l) => l.trim()).find((l) => l) ?? "Text";
+  const chars = Array.from(first);
+  return chars.length > 60 ? chars.slice(0, 60).join("").trimEnd() + "…" : first;
 }

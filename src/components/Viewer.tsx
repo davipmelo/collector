@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Camera, ChevronLeft, ChevronRight, Focus, Minus, Pause, Play, Plus, SpeakerHigh, SpeakerLow, SpeakerX } from "../icons";
-import { errorText, originalUrl, thumbUrl, type Item } from "../api";
+import { errorText, originalUrl, thumbUrl, youtubeId, type Item } from "../api";
 import { dims } from "../filter";
 import { useStore } from "../store";
-import { useUi } from "../actions";
+import { textName, useUi } from "../actions";
+import { undoGroup } from "../history";
 import { uploadFiles } from "../drop";
 import { backgroundMenu, itemMenu } from "./menus";
 import { isSpaceDown, isZoomWheel, onSpace } from "../platform";
@@ -69,7 +70,11 @@ export function Viewer({ items }: { items: Item[] }) {
           else backgroundMenu(e.clientX, e.clientY);
         }}
       >
-        {item.kind === "video" ? (
+        {item.kind === "youtube" ? (
+          <YouTubePlayer key={item.id} item={item} />
+        ) : item.kind === "text" ? (
+          <TextView key={item.id} item={item} />
+        ) : item.kind === "video" ? (
           <>
             {/* Our own controls: WebKit's built-in volume slider froze the page for ~200 ms while dragged. */}
             <video
@@ -107,6 +112,78 @@ export function Viewer({ items }: { items: Item[] }) {
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * A YouTube item plays in YouTube's own player (needs the internet; nothing is downloaded).
+ * The privacy-enhanced address keeps YouTube from setting cookies until the video plays.
+ */
+function YouTubePlayer({ item }: { item: Item }) {
+  const id = youtubeId(item);
+  if (!id) return <div className="viewer-note">{t("This YouTube link can't be played.")}</div>;
+  const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?autoplay=1&rel=0&playsinline=1`;
+  return (
+    <div className="viewer-youtube">
+      <iframe
+        src={src}
+        title={item.name}
+        allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+        allowFullScreen
+        referrerPolicy="strict-origin-when-cross-origin"
+      />
+    </div>
+  );
+}
+
+/** A text item, large and editable. Saved as you type (after a short pause) and when leaving. */
+function TextView({ item }: { item: Item }) {
+  const [value, setValue] = useState(item.text ?? "");
+  const saved = useRef(item.text ?? "");
+  const pending = useRef<number | undefined>(undefined);
+  const save = (v: string) => {
+    clearTimeout(pending.current);
+    if (v === saved.current) return;
+    const before = saved.current;
+    saved.current = v;
+    const st = useStore.getState();
+    // The name follows the first line, as long as it was the automatic one (not renamed by hand).
+    const cur = st.items.find((i) => i.id === item.id)?.name ?? item.name;
+    const rename = cur === textName(before) && textName(v) !== cur;
+    undoGroup(t("edit text"), async () => {
+      await st.change([item.id], "text", v);
+      if (rename) await st.change([item.id], "name", textName(v));
+    });
+  };
+  // Changes from another computer (or undo) show up unless the text is being edited here.
+  useEffect(() => {
+    if (document.activeElement?.classList.contains("viewer-text-area")) return;
+    saved.current = item.text ?? "";
+    setValue(item.text ?? "");
+  }, [item.text]);
+  useEffect(() => () => clearTimeout(pending.current), []);
+  return (
+    <div className="viewer-text">
+      <textarea
+        className="viewer-text-area"
+        value={value}
+        placeholder={t("Write something…")}
+        spellCheck={false}
+        autoFocus={!item.text}
+        onChange={(e) => {
+          const v = e.target.value;
+          setValue(v);
+          clearTimeout(pending.current);
+          pending.current = window.setTimeout(() => save(v), 800);
+        }}
+        onBlur={() => save(value)}
+        onKeyDown={(e) => {
+          // Esc leaves the text (and then the single view, as usual); arrows move the cursor.
+          if (e.key === "Escape") (e.target as HTMLTextAreaElement).blur();
+          e.stopPropagation();
+        }}
+      />
     </div>
   );
 }

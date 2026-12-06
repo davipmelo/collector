@@ -5,6 +5,7 @@ mod color;
 mod importer;
 mod library;
 mod media;
+mod search;
 mod storage;
 
 use base64::Engine;
@@ -439,7 +440,15 @@ async fn paste_clipboard(app: AppHandle, folder_id: Option<String>) -> Res<Impor
             return Ok((vec![Incoming::bytes(png, name).url(source_url)], report));
         }
         if let Some(text) = clip.text {
-            if text.starts_with("http://") || text.starts_with("https://") {
+            let one_link = (text.starts_with("http://") || text.starts_with("https://")) && !text.contains(char::is_whitespace);
+            if let Some(id) = one_link.then(|| clip::youtube_id(&text)).flatten() {
+                return Ok((vec![youtube_incoming(&id)?], report));
+            }
+            if !one_link {
+                // Any other text: saved as a text item.
+                return Ok((vec![Incoming::text(text.clone(), text_name(&text))], report));
+            }
+            {
                 for cand in clip::candidates(&text) {
                     if let Ok((data, name, modified)) = clip::download(&cand) {
                         return Ok((vec![Incoming::bytes(data, name).url(Some(cand)).created(modified, "web")], report));
@@ -454,6 +463,105 @@ async fn paste_clipboard(app: AppHandle, folder_id: Option<String>) -> Res<Impor
     .map_err(err)?
     .map_err(anyerr)?;
     run_import(app, gathered.0, folder_id, gathered.1).await
+}
+
+/// A YouTube video as an item: its thumbnail is the picture, the link is its source.
+fn youtube_incoming(id: &str) -> anyhow::Result<Incoming> {
+    let yt = clip::youtube(id)?;
+    let name = yt.title.unwrap_or_else(|| format!("YouTube {}", yt.id));
+    let mut inc = Incoming::bytes(yt.thumb, name).url(Some(format!("https://www.youtube.com/watch?v={}", yt.id)));
+    inc.kind = Some("youtube");
+    Ok(inc)
+}
+
+/// A text item's name: its first line, shortened.
+fn text_name(text: &str) -> String {
+    let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Text");
+    let mut name: String = first.chars().take(60).collect();
+    if first.chars().count() > 60 {
+        name = format!("{}…", name.trim_end());
+    }
+    name
+}
+
+/// A text typed or dropped in the app, saved as an item.
+#[tauri::command]
+async fn add_text(app: AppHandle, text: String, folder_id: Option<String>) -> Res<ImportReport> {
+    let text = text.trim().to_string();
+    // An empty one is a new text, written in the single view.
+    let name = text_name(&text);
+    run_import(app, vec![Incoming::text(text, name)], folder_id, ImportReport::default()).await
+}
+
+/// A YouTube link (dropped, or typed) saved as an item.
+#[tauri::command]
+async fn add_youtube(app: AppHandle, url: String, folder_id: Option<String>) -> Res<ImportReport> {
+    let id = clip::youtube_id(&url).ok_or("That is not a YouTube video link")?;
+    let inc = tauri::async_runtime::spawn_blocking(move || youtube_incoming(&id))
+        .await
+        .map_err(err)?
+        .map_err(anyerr)?;
+    run_import(app, vec![inc], folder_id, ImportReport::default()).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchResult {
+    /// The search could not be sent: the picture was copied and the site opened, to paste it there.
+    pasted: bool,
+}
+
+/// Search by image: opens the results for the item's picture in the browser.
+#[tauri::command]
+async fn search_image(app: AppHandle, id: String, engine: String) -> Res<SearchResult> {
+    let (orig, dir) = app.state::<AppState>().with_lib(|l| Ok((l.original_path(&id)?, l.item_dir(&id))))?;
+    let engine2 = engine.clone();
+    let outcome = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<(Option<String>, Vec<u8>)> {
+        // Videos, and pictures Rust cannot read: their preview.
+        let ext = orig.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let path = if media::is_decodable(&ext) {
+            orig
+        } else {
+            ["thumb.jpg", "thumb.png"].iter().map(|n| dir.join(n)).find(|p| p.exists()).ok_or_else(|| anyhow::anyhow!("This item has no picture to search with"))?
+        };
+        let jpeg = search::search_jpeg(&path)?;
+        if engine2 == "google" {
+            // Google: the browser uploads it (see browser_upload_page).
+            let page = search::browser_upload_page(&jpeg)?;
+            return Ok((Some(page.to_string_lossy().to_string()), jpeg));
+        }
+        match search::upload(&engine2, &jpeg) {
+            Ok(url) => Ok((Some(url), jpeg)),
+            Err(e) => {
+                eprintln!("search by image ({engine2}) failed: {e:#}");
+                Ok((None, jpeg))
+            }
+        }
+    })
+    .await
+    .map_err(err)?
+    .map_err(anyerr)?;
+    match outcome {
+        (Some(url), _) if url.starts_with("https://") => {
+            app.opener().open_url(url, None::<&str>).map_err(err)?;
+            Ok(SearchResult { pasted: false })
+        }
+        (Some(page), _) => {
+            app.opener().open_path(page, None::<&str>).map_err(err)?;
+            Ok(SearchResult { pasted: false })
+        }
+        (None, jpeg) => {
+            let png = {
+                let img = image::load_from_memory(&jpeg).map_err(err)?;
+                let mut out = Vec::new();
+                img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(err)?;
+                out
+            };
+            clip::copy_image_png(&png).map_err(anyerr)?;
+            app.opener().open_url(search::engine_home(&engine), None::<&str>).map_err(err)?;
+            Ok(SearchResult { pasted: true })
+        }
+    }
 }
 
 /// Download an image or video from a link (an image dragged in from a browser).
@@ -724,8 +832,12 @@ fn named_copies(state: &AppState, ids: &[String]) -> Res<Vec<String>> {
 }
 
 #[tauri::command]
-fn drag_paths(state: State<AppState>, ids: Vec<String>) -> Res<Vec<String>> {
-    named_copies(&state, &ids)
+async fn drag_paths(app: AppHandle, ids: Vec<String>) -> Res<Vec<String>> {
+    // Copying many big originals takes a while: off the main thread, so the window keeps
+    // drawing meanwhile (a plain command would freeze it until every copy is done).
+    tauri::async_runtime::spawn_blocking(move || named_copies(&app.state::<AppState>(), &ids))
+        .await
+        .map_err(err)?
 }
 
 #[tauri::command]
@@ -895,6 +1007,9 @@ pub fn run() {
             create_folder,
             import_paths,
             paste_clipboard,
+            add_text,
+            add_youtube,
+            search_image,
             import_urls,
             upload_begin,
             upload_chunk,

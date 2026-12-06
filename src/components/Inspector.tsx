@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Copy, ExternalLink, Pencil, SlidersHorizontal, FolderOpen, FolderPlus, RotateCcw, Trash2, Upload, X } from "../icons";
+import { ArrowsOut, Copy, ExternalLink, Pencil, SlidersHorizontal, FolderOpen, FolderPlus, RotateCcw, Trash2, Upload, X } from "../icons";
 import { api, thumbUrl, type CatalogStats, type Folder, type Item, type Provider } from "../api";
 import { useStore } from "../store";
 import { aspectLabel, dims, formatBytes, formatDuration, hostOf } from "../filter";
-import { copyImage, copyFiles, exportZip, openSource, restore, reveal, trash } from "../actions";
+import { SEARCH_ENGINES, copyImage, copyFiles, exportZip, openSource, replaceWithLarger, restore, reveal, searchByImage, trash } from "../actions";
 import { FOLDER_COLORS, folderColor } from "../folderColor";
 import { binMatcher, changeBin, describeRules, folderTree, parseRules } from "../bins";
 import { useUi } from "../actions";
@@ -91,7 +91,7 @@ function LibrarySummary() {
     const out = {
       n: 0,
       size: 0,
-      kinds: { image: { n: 0, size: 0 }, gif: { n: 0, size: 0 }, video: { n: 0, size: 0 } },
+      kinds: { image: { n: 0, size: 0 }, gif: { n: 0, size: 0 }, video: { n: 0, size: 0 }, youtube: { n: 0, size: 0 }, text: { n: 0, size: 0 } },
       fav: 0,
       rated: 0,
       stars: [0, 0, 0, 0, 0, 0],
@@ -112,7 +112,7 @@ function LibrarySummary() {
       }
       out.n++;
       out.size += it.size;
-      const k = out.kinds[it.kind as "image" | "gif" | "video"] ?? out.kinds.image;
+      const k = out.kinds[it.kind] ?? out.kinds.image;
       k.n++;
       k.size += it.size;
       if (it.flag === 1) out.fav++;
@@ -133,7 +133,9 @@ function LibrarySummary() {
     { key: "image", label: t("Images"), cls: "k-image", ...st.kinds.image },
     { key: "gif", label: t("GIFs"), cls: "k-gif", ...st.kinds.gif },
     { key: "video", label: t("Videos"), cls: "k-video", ...st.kinds.video },
-  ];
+    { key: "youtube", label: "YouTube", cls: "k-youtube", ...st.kinds.youtube },
+    { key: "text", label: t("Texts"), cls: "k-text", ...st.kinds.text },
+  ].filter((k) => k.n > 0 || k.key === "image");
   const maxStars = Math.max(1, ...st.stars.slice(1));
   const provider = meta?.provider ?? offline?.provider ?? "local";
   const go = (source: Parameters<ReturnType<typeof useStore.getState>["setSource"]>[0]) => useStore.getState().setSource(source);
@@ -458,6 +460,54 @@ function Marks({ items }: { items: Item[] }) {
   );
 }
 
+/**
+ * Under Source: search the web for the same picture (to find it larger), and put a larger
+ * version in the item's place.
+ */
+function FindLarger({ item }: { item: Item }) {
+  const [open, setOpen] = useState(false);
+  const canReplace = item.kind !== "youtube" && item.deletedAt === null;
+  return (
+    <div className="find-larger">
+      <div className="find-label muted small">{t("Search by image")}</div>
+      <div className="find-engines">
+        {SEARCH_ENGINES.map((e) => (
+          <button key={e.key} className="ghost-btn small" onClick={() => searchByImage(item, e.key)} title={t("Look for this picture on {site}", { site: e.label })}>
+            {e.label}
+          </button>
+        ))}
+      </div>
+      {canReplace && (
+        <div className="pop-anchor">
+          <button className="ghost-btn small find-replace" onClick={() => setOpen((o) => !o)} title={t("Keeps the name, tags, folders, stars, notes and everything else; the old file goes to the Trash")}>
+            <ArrowsOut size={13} /> {t("Replace with larger version")}
+          </button>
+          <Popover open={open} onClose={() => setOpen(false)} className="menu-pop">
+            <button
+              className="pop-row"
+              onClick={() => {
+                setOpen(false);
+                replaceWithLarger(item, "file");
+              }}
+            >
+              {t("Choose a file…")}
+            </button>
+            <button
+              className="pop-row"
+              onClick={() => {
+                setOpen(false);
+                replaceWithLarger(item, "clipboard");
+              }}
+            >
+              {t("Paste from the clipboard")}
+            </button>
+          </Popover>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Single({ item }: { item: Item }) {
   const change = useStore((s) => s.change);
   const setFilters = useStore((s) => s.setFilters);
@@ -470,7 +520,7 @@ function Single({ item }: { item: Item }) {
       <div className="insp-title">
         <TextField value={item.name} placeholder={t("Name")} onCommit={(v) => v.trim() && change([item.id], "name", v.trim())} />
         <div className="muted small">
-          {item.ext.toUpperCase()} · {formatBytes(item.size)}
+          {item.kind === "youtube" ? "YouTube" : item.ext.toUpperCase()} · {formatBytes(item.size)}
           {w ? ` · ${w} × ${h}` : ""}
           {item.createdAt ? (
             <span title={t("Created {when}", { when: new Date(item.createdAt).toLocaleString() }) + fromText(item.createdFrom)}>
@@ -550,14 +600,19 @@ function Single({ item }: { item: Item }) {
           onCommit={(v) => change([item.id], "sourceUrl", v.trim() || null)}
         />
         {item.sourceUrl && <div className="muted small">{hostOf(item.sourceUrl)}</div>}
+        {item.kind !== "text" && <FindLarger item={item} />}
       </Section>
 
       <Section title={t("Information")}>
         <dl className="info">
-          <dt>{t("Dimensions")}</dt>
-          <dd>{w ? `${w} × ${h}` : "—"}</dd>
-          <dt>{t("Aspect")}</dt>
-          <dd>{aspectLabel(w, h)}</dd>
+          {item.kind !== "text" && (
+            <>
+              <dt>{t("Dimensions")}</dt>
+              <dd>{w ? `${w} × ${h}` : "—"}</dd>
+              <dt>{t("Aspect")}</dt>
+              <dd>{aspectLabel(w, h)}</dd>
+            </>
+          )}
           {item.kind === "video" && (
             <>
               <dt>{t("Duration")}</dt>
@@ -566,7 +621,7 @@ function Single({ item }: { item: Item }) {
           )}
           <dt>{t("Type")}</dt>
           <dd>
-            {item.kind === "video" ? t("Video") : item.kind === "gif" ? "GIF" : t("Image")} ({item.ext.toUpperCase()})
+            {item.kind === "video" ? t("Video") : item.kind === "gif" ? "GIF" : item.kind === "youtube" ? "YouTube" : item.kind === "text" ? t("Text") : t("Image")} ({item.ext.toUpperCase()})
           </dd>
           <dt>{t("File size")}</dt>
           <dd>{formatBytes(item.size)}</dd>

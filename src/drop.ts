@@ -6,8 +6,8 @@
 // Explorer/Finder arrive as file contents (no path), so they are streamed to
 // the app in chunks and imported from a temporary copy.
 
-import { api, errorText, type ImportReport, type UploadMeta } from "./api";
-import { draggedIds, isDraggingOut } from "./actions";
+import { api, errorText, isYoutubeLink, type ImportReport, type UploadMeta } from "./api";
+import { draggedIds, dragOut, inAppDragIcon, isDraggingOut } from "./actions";
 import { useDrop } from "./components/dropState";
 import { useStore } from "./store";
 import { t, tn } from "./i18n";
@@ -42,7 +42,7 @@ async function fileInto(ids: string[], target: string) {
 function hasPayload(dt: DataTransfer | null) {
   if (!dt) return false;
   const t = Array.from(dt.types);
-  return t.includes("Files") || t.includes("text/uri-list") || t.includes("text/html");
+  return t.includes("Files") || t.includes("text/uri-list") || t.includes("text/html") || t.includes("text/plain");
 }
 
 /** Image links offered by a browser drag, best first. */
@@ -156,10 +156,16 @@ async function importDrop(dt: DataTransfer, target: string | null) {
     if (target && !folderId && r.imported.length) fileInto(r.imported, target);
   };
   const { urls, page } = linksFrom(dt);
+  const plain = dt.getData("text/plain").trim();
+  // A YouTube video (its link, or its thumbnail dragged from YouTube): saved as a video link.
+  const yt = [page, ...dt.getData("text/uri-list").split(/\r?\n/), plain].find((u) => u && isYoutubeLink(u));
   const files = await filesFrom(dt);
   st.setFocusMode(false);
   useStore.setState({ progress: { done: 0, total: 0 } });
   try {
+    if (yt) return handle(await api.addYoutube(yt, folder));
+    // Text dragged from anywhere (no picture, no link): saved as a text item.
+    if (!urls.length && !files.length && plain) return handle(await api.addText(plain, folder));
     // From a browser: download the original from its link (better than the
     // on-screen copy the browser hands over), falling back to that copy.
     if (urls.length) {
@@ -185,6 +191,77 @@ async function importDrop(dt: DataTransfer, target: string | null) {
   }
 }
 
+// ----- dragging items from the gallery ---------------------------------------------
+
+/**
+ * Dragging items from the gallery. Inside the window it is the app's own light drag: nothing is
+ * copied, and letting go on a folder, a tag or Favorites files the items there. Only when the
+ * pointer reaches the edge of the window does it become a real drag of files (dragOut), which
+ * needs a copy of every original: with many big files that takes a while, so it happens only
+ * when the items are really leaving the app.
+ */
+let inApp = false;
+export function dragItems(ids: string[], x: number, y: number) {
+  if (inApp || isDraggingOut() || !ids.length) return;
+  inApp = true;
+  const drop = useDrop.getState();
+  const ghost = document.createElement("div");
+  ghost.className = "drag-ghost";
+  const place = (px: number, py: number) => (ghost.style.transform = `translate(${px + 14}px, ${py + 10}px)`);
+  place(x, y);
+  document.body.appendChild(ghost);
+  document.body.classList.add("dragging-items");
+  inAppDragIcon(ids).then((c) => c && inApp && ghost.appendChild(c));
+
+  const end = () => {
+    inApp = false;
+    ghost.remove();
+    document.body.classList.remove("dragging-items");
+    drop.set({ external: false, target: null });
+    window.removeEventListener("pointermove", onMove, true);
+    window.removeEventListener("pointerup", onUp, true);
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("blur", onCancel);
+  };
+  // Letting go elsewhere than where the drag began would count as a click there (on the gallery,
+  // that clears the selection): swallow that one click.
+  const swallowClick = () => {
+    const stop = (e: Event) => e.stopPropagation();
+    window.addEventListener("click", stop, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener("click", stop, true), 0);
+  };
+  const onMove = (e: PointerEvent) => {
+    if (!(e.buttons & 1)) return onUp(e);
+    place(e.clientX, e.clientY);
+    const edge = 3;
+    if (e.clientX <= edge || e.clientY <= edge || e.clientX >= window.innerWidth - edge || e.clientY >= window.innerHeight - edge) {
+      // Leaving the window: from here on it is a drag of files, to Explorer, Finder or other apps.
+      end();
+      dragOut(ids);
+      return;
+    }
+    const tg = targetAt(document.elementFromPoint(e.clientX, e.clientY));
+    if (useDrop.getState().target !== tg) drop.set({ external: false, target: tg });
+  };
+  const onUp = (e: PointerEvent) => {
+    const tg = targetAt(document.elementFromPoint(e.clientX, e.clientY));
+    end();
+    swallowClick();
+    if (tg) fileInto(ids, tg);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    end();
+  };
+  const onCancel = () => end();
+  window.addEventListener("pointermove", onMove, true);
+  window.addEventListener("pointerup", onUp, true);
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("blur", onCancel);
+}
+
 /** Install the window-wide drop handling. Returns a cleanup function. */
 export function installDrop(): () => void {
   let depth = 0;
@@ -207,7 +284,13 @@ export function installDrop(): () => void {
     depth = Math.max(0, depth - 1);
     if (depth === 0) drop.set({ external: false, target: null });
   };
+  /** Text dragged into a text field goes into the field, as usual. */
+  const intoField = (e: DragEvent) => {
+    const el = e.target as HTMLElement | null;
+    return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+  };
   const onDrop = (e: DragEvent) => {
+    if (intoField(e) && !e.dataTransfer?.types.includes("Files")) return;
     e.preventDefault();
     depth = 0;
     drop.set({ external: false, target: null });

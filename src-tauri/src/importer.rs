@@ -27,11 +27,16 @@ pub struct Incoming {
     pub folders: Vec<String>,
     /// The source is a temporary file that should be deleted afterwards.
     pub temp: bool,
+    /// Not a media file: "text" (a note saved from the clipboard; the bytes are its text) or
+    /// "youtube" (a video link; the bytes are the video's thumbnail).
+    pub kind: Option<&'static str>,
+    /// A text item's text.
+    pub text: Option<String>,
 }
 
 impl Incoming {
     pub fn path(p: PathBuf) -> Self {
-        Incoming { source: Source::Path(p), source_url: None, name: None, created: None, folders: Vec::new(), temp: false }
+        Incoming { source: Source::Path(p), source_url: None, name: None, created: None, folders: Vec::new(), temp: false, kind: None, text: None }
     }
     pub fn bytes(data: Vec<u8>, name: String) -> Self {
         Incoming {
@@ -41,7 +46,16 @@ impl Incoming {
             created: None,
             folders: Vec::new(),
             temp: false,
+            kind: None,
+            text: None,
         }
+    }
+    /// A text saved as an item of its own.
+    pub fn text(text: String, name: String) -> Self {
+        let mut inc = Incoming::bytes(text.clone().into_bytes(), name);
+        inc.kind = Some("text");
+        inc.text = Some(text);
+        inc
     }
     pub fn url(mut self, url: Option<String>) -> Self {
         self.source_url = url;
@@ -188,7 +202,11 @@ fn import_one(app: &AppHandle, inc: Incoming, folder: Option<&str>, report: &mut
             (ext, name, size, hash, mtime)
         }
         Source::Bytes { data, name } => {
-            let ext = media::sniff(data).ok_or_else(|| anyhow!("Unknown file type"))?.to_string();
+            let ext = if inc.kind == Some("text") {
+                "txt".to_string()
+            } else {
+                media::sniff(data).ok_or_else(|| anyhow!("Unknown file type"))?.to_string()
+            };
             (ext, name.clone(), data.len() as u64, hex::encode(Sha256::digest(data)), None)
         }
     };
@@ -196,7 +214,9 @@ fn import_one(app: &AppHandle, inc: Incoming, folder: Option<&str>, report: &mut
     let root = {
         let guard = state.lib.lock().unwrap_or_else(|e| e.into_inner());
         let lib = guard.as_ref().ok_or_else(|| anyhow!("No catalog is open"))?;
-        if let Some((existing_id, in_trash)) = lib.find_by_hash(&hash)? {
+        // (New empty texts are all alike; that doesn't make them duplicates.)
+        let empty_text = inc.text.as_deref().is_some_and(|t| t.is_empty());
+        if let Some((existing_id, in_trash)) = lib.find_by_hash(&hash)?.filter(|_| !empty_text) {
             report.duplicates.push(Dup { name: name.clone(), existing_id, in_trash });
         }
         lib.root.clone()
@@ -224,7 +244,7 @@ fn import_one(app: &AppHandle, inc: Incoming, folder: Option<&str>, report: &mut
         return Err(e);
     }
 
-    let media = if media::is_decodable(&ext) {
+    let media = if inc.kind != Some("text") && media::is_decodable(&ext) {
         let exif = if matches!(ext.as_str(), "jpg" | "tif" | "tiff" | "png" | "webp") {
             media::read_exif(&orig)
         } else {
@@ -257,11 +277,14 @@ fn import_one(app: &AppHandle, inc: Incoming, folder: Option<&str>, report: &mut
         &id,
         None,
         json!({
-            "ext": ext, "kind": media::kind_of(&ext), "hash": hash,
+            "ext": ext, "kind": inc.kind.unwrap_or(media::kind_of(&ext)), "hash": hash,
             "size": size, "importedAt": crate::library::now_ms(),
         }),
     )];
     ops.push(lib.op("set", "item", &id, Some("name"), json!(name)));
+    if let Some(text) = &inc.text {
+        ops.push(lib.op("set", "item", &id, Some("text"), json!(text)));
+    }
     if let Some(url) = &inc.source_url {
         ops.push(lib.op("set", "item", &id, Some("sourceUrl"), json!(url)));
     }
@@ -284,7 +307,7 @@ fn import_one(app: &AppHandle, inc: Incoming, folder: Option<&str>, report: &mut
     }
     lib.commit(ops)?;
     report.imported.push(id.clone());
-    if !has_media {
+    if !has_media && inc.kind.is_none() {
         report.needs_client.push(id);
     }
     Ok(())

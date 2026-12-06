@@ -225,9 +225,98 @@ pub fn download(url: &str) -> Result<(Vec<u8>, String, Option<i64>)> {
     Ok((bytes, name, modified))
 }
 
+/// The video id in a YouTube link (watch, youtu.be, shorts, embed, live), if it is one.
+pub fn youtube_id(link: &str) -> Option<String> {
+    let u = url::Url::parse(link.trim()).ok()?;
+    let host = u.host_str()?.trim_start_matches("www.").trim_start_matches("m.").to_ascii_lowercase();
+    let segs: Vec<&str> = u.path_segments().map(|s| s.filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+    let id = match host.as_str() {
+        "youtu.be" => segs.first().map(|s| s.to_string()),
+        "youtube.com" | "music.youtube.com" | "youtube-nocookie.com" => match segs.first().copied() {
+            Some("watch") => u.query_pairs().find(|(k, _)| k == "v").map(|(_, v)| v.to_string()),
+            Some("shorts" | "embed" | "live" | "v") => segs.get(1).map(|s| s.to_string()),
+            _ => None,
+        },
+        _ => None,
+    }?;
+    let ok = id.len() == 11 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    ok.then_some(id)
+}
+
+pub struct YouTube {
+    pub id: String,
+    pub title: Option<String>,
+    /// The largest thumbnail YouTube has for the video (a JPEG).
+    pub thumb: Vec<u8>,
+}
+
+/// Title, channel and thumbnail of a YouTube video. The video itself is never downloaded.
+pub fn youtube(id: &str) -> Result<YouTube> {
+    let client = reqwest::blocking::Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+        .timeout(Duration::from_secs(30))
+        .build()?;
+    let watch = format!("https://www.youtube.com/watch?v={id}");
+    // oEmbed: public, no key. It fails for private or removed videos; the thumbnail may still exist.
+    let meta: Option<serde_json::Value> = client
+        .get("https://www.youtube.com/oembed")
+        .query(&[("url", watch.as_str()), ("format", "json")])
+        .send()
+        .ok()
+        .filter(|r| r.status().is_success())
+        .and_then(|r| r.text().ok())
+        .and_then(|t| serde_json::from_str(&t).ok());
+    let text = |k: &str| meta.as_ref().and_then(|m| m[k].as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let mut thumb = None;
+    // maxresdefault is missing for some videos; YouTube then answers 404 (or a 120 px placeholder).
+    for name in ["maxresdefault", "sddefault", "hqdefault", "0"] {
+        let Ok(r) = client.get(format!("https://i.ytimg.com/vi/{id}/{name}.jpg")).send() else { continue };
+        if !r.status().is_success() {
+            continue;
+        }
+        let Ok(bytes) = r.bytes() else { continue };
+        if bytes.len() > 2000 && crate::media::sniff(&bytes).is_some() {
+            thumb = Some(bytes.to_vec());
+            break;
+        }
+    }
+    let Some(thumb) = thumb else {
+        bail!("Could not reach YouTube for this video. Check the link and your connection.")
+    };
+    Ok(YouTube { id: id.to_string(), title: text("title"), thumb })
+}
+
 fn urlencoding_decode(s: &str) -> String {
     url::form_urlencoded::parse(format!("x={s}").as_bytes())
         .next()
         .map(|(_, v)| v.to_string())
         .unwrap_or_else(|| s.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn youtube_links() {
+        let id = Some("dQw4w9WgXcQ".to_string());
+        assert_eq!(youtube_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s"), id);
+        assert_eq!(youtube_id("https://youtu.be/dQw4w9WgXcQ?si=abc"), id);
+        assert_eq!(youtube_id("https://m.youtube.com/watch?v=dQw4w9WgXcQ"), id);
+        assert_eq!(youtube_id("https://www.youtube.com/shorts/dQw4w9WgXcQ"), id);
+        assert_eq!(youtube_id("https://www.youtube.com/live/dQw4w9WgXcQ"), id);
+        assert_eq!(youtube_id("https://www.youtube.com/embed/dQw4w9WgXcQ"), id);
+        assert_eq!(youtube_id("https://www.youtube.com/@somechannel"), None);
+        assert_eq!(youtube_id("https://example.com/watch?v=dQw4w9WgXcQ"), None);
+        assert_eq!(youtube_id("not a link"), None);
+    }
+
+    #[test]
+    #[ignore = "needs the internet"]
+    fn youtube_fetch() {
+        let yt = youtube("dQw4w9WgXcQ").unwrap();
+        assert!(yt.title.is_some());
+        assert!(yt.thumb.len() > 10_000);
+        println!("title: {:?}, thumb {} bytes", yt.title, yt.thumb.len());
+    }
 }

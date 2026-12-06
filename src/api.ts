@@ -1,6 +1,9 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
-export type Kind = "image" | "video" | "gif";
+/** "youtube": a video link (its picture is the video's thumbnail); "text": a saved text. */
+export type Kind = "image" | "video" | "gif" | "youtube" | "text";
+
+export type SearchEngine = "google" | "bing" | "yandex" | "tineye";
 
 export interface Media {
   w?: number;
@@ -33,6 +36,8 @@ export interface Item {
   flag: number;
   label: string | null;
   note: string | null;
+  /** What a text item says. */
+  text: string | null;
   deletedAt: number | null;
   hasMedia: boolean;
   media: Media | null;
@@ -143,6 +148,10 @@ export const api = {
   createFolder: (name: string, parent: string | null) => invoke<Folder>("create_folder", { name, parent }),
   importPaths: (paths: string[], folderId: string | null) => invoke<ImportReport>("import_paths", { paths, folderId }),
   pasteClipboard: (folderId: string | null) => invoke<ImportReport>("paste_clipboard", { folderId }),
+  addText: (text: string, folderId: string | null) => invoke<ImportReport>("add_text", { text, folderId }),
+  addYoutube: (url: string, folderId: string | null) => invoke<ImportReport>("add_youtube", { url, folderId }),
+  /** Opens the results in the browser. pasted: the site couldn't take the picture directly; it was copied to paste there. */
+  searchImage: (id: string, engine: SearchEngine) => invoke<{ pasted: boolean }>("search_image", { id, engine }),
   importUrls: (urls: string[], pageUrl: string | null, folderId: string | null) =>
     invoke<ImportReport>("import_urls", { urls, pageUrl, folderId }),
   uploadBegin: () => invoke<string>("upload_begin"),
@@ -179,6 +188,21 @@ export function thumbPath(lib: LibInfo, item: Item) {
 export const fileUrl = (p: string) => convertFileSrc(p);
 
 export const originalUrl = (lib: LibInfo, item: Pick<Item, "id" | "ext">) => fileUrl(originalPath(lib, item));
+
+/** The video id of a YouTube item. */
+export function youtubeId(item: Pick<Item, "kind" | "sourceUrl">): string | null {
+  if (item.kind !== "youtube" || !item.sourceUrl) return null;
+  try {
+    return new URL(item.sourceUrl).searchParams.get("v");
+  } catch {
+    return null;
+  }
+}
+
+/** A YouTube link in some text (watch, youtu.be, shorts, embed, live), or null. */
+export function isYoutubeLink(s: string): boolean {
+  return /^https?:\/\/(www\.|m\.|music\.)?(youtube\.com\/(watch\?|shorts\/|embed\/|live\/)|youtu\.be\/)/i.test(s.trim());
+}
 
 export const thumbUrl = (lib: LibInfo, item: Item, version: string | number = 0) =>
   item.media?.thumb ? `${fileUrl(thumbPath(lib, item))}?v=${version}` : null;

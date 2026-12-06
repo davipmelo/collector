@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Heart, Palette, Search, Shapes, Star, Tag, Tags, X, Film, SlidersHorizontal } from "../icons";
 import { useStore } from "../store";
-import { FAMILIES, LABELS, activeFilterCount, type Filters, type Orientation, type Tone } from "../filter";
+import { FAMILIES, LABELS, activeFilterCount, kindLabel, type Filters, type Orientation, type Tone } from "../filter";
 import { Popover, StarIcon, StepSlider } from "./common";
 import { ColorPicker } from "./ColorPicker";
 import { t } from "../i18n";
@@ -206,13 +206,13 @@ export function FilterBar() {
         icon={<Film size={13} />}
         label={t("Type")}
         active={f.kinds.length > 0}
-        summary={f.kinds.map((k) => (k === "image" ? t("Images") : k === "gif" ? t("GIFs") : t("Videos"))).join(", ")}
+        summary={f.kinds.map(kindLabel).join(", ")}
       >
         <div className="pop-title">{t("Type")}</div>
-        {(["image", "gif", "video"] as const).map((k) => (
+        {(["image", "gif", "video", "youtube", "text"] as const).map((k) => (
           <label key={k} className={`check-row ${f.kinds.includes(k) ? "on" : ""}`}>
             <input type="checkbox" checked={f.kinds.includes(k)} onChange={() => up({ kinds: toggle(f.kinds, k) })} />
-            {k === "image" ? t("Images") : k === "gif" ? t("GIFs") : t("Videos")}
+            {kindLabel(k)}
           </label>
         ))}
       </Chip>

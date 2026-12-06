@@ -18,6 +18,8 @@ function wrap(I: PhosphorIcon) {
 export const SortDesc = wrap(P.SortAscending);
 export const SortAsc = wrap(P.SortDescending);
 export const Camera = wrap(P.Camera);
+export const ArrowsOut = wrap(P.ArrowsOut);
+export const TextT = wrap(P.TextT);
 export const ChevronDown = wrap(P.CaretDown);
 export const ChevronLeft = wrap(P.CaretLeft);
 export const ChevronRight = wrap(P.CaretRight);

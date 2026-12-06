@@ -3,7 +3,8 @@ import { Heart, ImageOff, Play, Tag } from "../icons";
 import { originalUrl, thumbUrl, type Item, type LibInfo } from "../api";
 import { aspectLabel, dims, formatBytes, formatDuration } from "../filter";
 import { useStore, type Playback } from "../store";
-import { dragOut, targetIds } from "../actions";
+import { targetIds } from "../actions";
+import { dragItems } from "../drop";
 import { itemMenu } from "./menus";
 import { StarIcon, labelColor } from "./common";
 import { ZOOM_STEPS } from "./Toolbar";
@@ -23,6 +24,59 @@ function captionLevel(info: boolean, colW: number) {
 
 /** Where each source (folder, tag, All Items…) was scrolled to, so going back lands there. */
 const savedScroll = new Map<string, number>();
+
+/**
+ * How tall a text card is in the mosaic: just enough for its text at that width (in the grid it is
+ * a square). Measured with the card's own style, so it follows the theme's typeface. The cache is
+ * keyed by the typeface actually in use: the theme reaches the page a moment after the gallery is
+ * laid out, and fonts load late, so a key by theme name could keep a height measured in the old
+ * typeface (a long text then left empty space under it). See useTypeface.
+ */
+/** How much of a text a card shows: more than fits in the tallest card at the largest size. */
+const TEXT_PREVIEW = 10000;
+const textHeights = new Map<string, number>();
+let measurer: HTMLDivElement | null = null;
+function textCardHeight(text: string, width: number): number {
+  if (!measurer || !measurer.isConnected) {
+    measurer = document.createElement("div");
+    measurer.className = "tile-text fit";
+    measurer.style.cssText = "position:absolute;visibility:hidden;left:-9999px;top:0;height:auto";
+    measurer.appendChild(document.createElement("p"));
+    document.body.appendChild(measurer);
+  }
+  const cs = getComputedStyle(measurer.firstElementChild!);
+  const key = `${cs.fontFamily}|${cs.fontSize}|${cs.lineHeight}|${Math.round(width)}|${text.slice(0, TEXT_PREVIEW)}`;
+  const known = textHeights.get(key);
+  if (known !== undefined) return known;
+  measurer.style.width = `${width}px`;
+  measurer.firstElementChild!.textContent = text.slice(0, TEXT_PREVIEW) || t("Empty text");
+  // Not taller than a tall picture would be; longer texts fade out at the bottom, as in the grid.
+  const h = Math.min(Math.ceil(measurer.getBoundingClientRect().height), width * 3);
+  if (textHeights.size > 2000) textHeights.clear();
+  textHeights.set(key, h);
+  return h;
+}
+/**
+ * Changes whenever the page's typeface may have changed: a new theme on the page, or a font
+ * that finished loading. The mosaic lays out again then, so text cards get measured anew.
+ */
+function useTypeface(): number {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const bump = () => {
+      textHeights.clear();
+      setN((v) => v + 1);
+    };
+    const mo = new MutationObserver(bump);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    document.fonts.addEventListener("loadingdone", bump);
+    return () => {
+      mo.disconnect();
+      document.fonts.removeEventListener("loadingdone", bump);
+    };
+  }, []);
+  return n;
+}
 /** How far around the screen thumbnails are fetched ahead, px. */
 const WARM_AHEAD = 3000;
 
@@ -48,6 +102,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
   const GAP = useStore((s) => s.prefs.tileGap);
   const radius = useStore((s) => s.prefs.tileRadius);
   const square = useStore((s) => s.prefs.gallery === "grid");
+  const typeface = useTypeface();
   const infoOn = useStore((s) => s.prefs.gallery === "grid" && s.prefs.gridInfo > 0);
   const lib = useStore((s) => s.lib)!;
   const playback = useStore((s) => s.prefs.playback);
@@ -115,7 +170,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
     const pos = items.map((it) => {
       const [w, h] = dims(it);
       const ratio = w && h ? Math.min(3, Math.max(0.3, h / w)) : 1;
-      const hh = colW * ratio;
+      const hh = it.kind === "text" ? textCardHeight(it.text ?? "", colW) : colW * ratio;
       let c = 0;
       for (let i = 1; i < cols; i++) if (heights[i] < heights[c] - 0.5) c = i;
       const p = { x: c * (colW + GAP), y: heights[c], w: colW, h: hh };
@@ -123,7 +178,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
       return p;
     });
     return { pos, total: Math.max(0, ...heights) };
-  }, [items, width, zoom, GAP, square, info]);
+  }, [items, width, zoom, GAP, square, info, typeface]);
 
   zoomRef.current = { zoom, total: layout.total + PAD * 2 };
 
@@ -281,6 +336,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
               onClick={onTileClick}
               onOpen={onOpen}
               info={info}
+              square={square}
             />
           );
         })}
@@ -289,6 +345,27 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
   );
 }
 
+/**
+ * After a press on a tile: once the pointer has moved a few pixels with the button held, the
+ * press becomes a drag of the item (with the rest of the selection, if it is selected). Watched
+ * on the whole window, so a quick flick that leaves the tile at once still starts the drag.
+ */
+function watchDrag(id: string, x: number, y: number) {
+  const move = (e: PointerEvent) => {
+    if (!(e.buttons & 1)) return stop();
+    if (Math.hypot(e.clientX - x, e.clientY - y) <= 8) return;
+    stop();
+    const s = useStore.getState();
+    if (!s.selection.includes(id)) s.select([id], id, id);
+    dragItems(targetIds(id), e.clientX, e.clientY);
+  };
+  const stop = () => {
+    window.removeEventListener("pointermove", move, true);
+    window.removeEventListener("pointerup", stop, true);
+  };
+  window.addEventListener("pointermove", move, true);
+  window.addEventListener("pointerup", stop, true);
+}
 interface TileProps {
   onScreen: boolean;
   item: Item;
@@ -302,21 +379,30 @@ interface TileProps {
   onOpen: (id: string) => void;
   /** Grid caption: 0 none, 1 name, 2 name and details. */
   info: number;
+  /** In the grid (squares), not the mosaic. */
+  square: boolean;
 }
 
-const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, focused, thumbVersion, onClick, onOpen, info }: TileProps) {
+const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, focused, thumbVersion, onClick, onOpen, info, square }: TileProps) {
   const [hover, setHover] = useState(false);
   const [failed, setFailed] = useState(false);
-  const down = useRef<{ x: number; y: number } | null>(null);
   useEffect(() => setFailed(false), [thumbVersion]);
 
   const thumb = thumbUrl(lib, item, item.media?.phash ?? 0);
   const shownThumb = useThumbSrc(thumb);
-  const animated = item.kind !== "image" && onScreen && (playback === "always" || hover);
+  const animated = (item.kind === "video" || item.kind === "gif") && onScreen && (playback === "always" || hover);
   const label = labelColor(item.label);
 
   let content: React.ReactNode;
-  if (animated && item.kind === "video") {
+  if (item.kind === "text") {
+    // In the mosaic the card is as tall as its text (no fade), unless it was cut at the tallest size.
+    const fit = !square && pos.h < pos.w * 3 - 1;
+    content = (
+      <div className={`tile-text ${fit ? "fit" : ""}`}>
+        <p>{(item.text ?? "").slice(0, TEXT_PREVIEW) || t("Empty text")}</p>
+      </div>
+    );
+  } else if (animated && item.kind === "video") {
     content = <TileVideo src={originalUrl(lib, item)} poster={thumb ? thumbSrc(thumb) : undefined} />;
   } else if (animated && item.kind === "gif") {
     content = <img src={thumbSrc(originalUrl(lib, item))} draggable={false} alt="" />;
@@ -336,24 +422,10 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
       className={`tile ${selected ? "selected" : ""} ${focused ? "focused" : ""} ${info ? "with-info" : ""}`}
       style={{ transform: `translate(${pos.x + PAD}px, ${pos.y + PAD}px)`, width: pos.w, height: pos.h }}
       onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => {
-        setHover(false);
-        down.current = null;
-      }}
+      onMouseLeave={() => setHover(false)}
       onPointerDown={(e) => {
-        if (e.button === 0) down.current = { x: e.clientX, y: e.clientY };
+        if (e.button === 0) watchDrag(item.id, e.clientX, e.clientY);
       }}
-      onPointerMove={(e) => {
-        const d = down.current;
-        if (!d || !(e.buttons & 1)) return;
-        if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) {
-          down.current = null;
-          const s = useStore.getState();
-          if (!s.selection.includes(item.id)) s.select([item.id], item.id, item.id);
-          dragOut(targetIds(item.id));
-        }
-      }}
-      onPointerUp={() => (down.current = null)}
       onClick={(e) => onClick(e, item.id)}
       onDoubleClick={() => onOpen(item.id)}
       onContextMenu={(e) => {
@@ -372,6 +444,11 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
           </span>
         )}
         {item.kind === "gif" && <span className="badge">GIF</span>}
+        {item.kind === "youtube" && (
+          <span className="badge">
+            <Play size={10} fill="currentColor" /> YouTube
+          </span>
+        )}
       </div>
       <div className="tile-marks">
         {item.flag === 1 && (
@@ -425,7 +502,7 @@ function Caption({ item, level }: { item: Item; level: number }) {
         {item.name}
       </div>
       <div className="cap-meta">
-        {level > 1 && <span className="cap-ext">{item.ext.toUpperCase()}</span>}
+        {level > 1 && <span className="cap-ext">{item.kind === "youtube" ? "YouTube" : item.ext.toUpperCase()}</span>}
         {size && <span>{size}</span>}
         {level > 2 && size && <span className="cap-dim">{aspectLabel(w, h)}</span>}
         {level > 1 && <span className="cap-size">{formatBytes(item.size)}</span>}

@@ -118,6 +118,7 @@ export function changeLabel(field: string, value: unknown, n: number): string {
     name: "rename",
     note: "note",
     sourceUrl: "source link",
+    text: "edit text",
     createdAt: "date",
     deletedAt: value ? "move to Trash" : "restore",
   };

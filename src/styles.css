@@ -1652,7 +1652,11 @@ input[type="range"]::-webkit-slider-thumb {
 .mosaic {
   position: absolute;
   inset: 0;
-  overflow-y: auto;
+  /* Always room for the scrollbar: if it came and went, the gallery's width would change,
+     the squares would get taller or shorter, and the scrollbar would flip back, every frame
+     (seen with a grid just as tall as the window). With nothing to scroll it's invisible. */
+  overflow-y: scroll;
+  scrollbar-gutter: stable;
   overflow-x: hidden;
 }
 .mosaic-inner {
@@ -2908,6 +2912,8 @@ input[type="range"]::-webkit-slider-thumb {
   --k-image: var(--accent);
   --k-gif: #a78bfa;
   --k-video: #38bdf8;
+  --k-youtube: #f87171;
+  --k-text: #a3a3a3;
 }
 .cat-hero {
   padding: 16px 0 14px;
@@ -3039,6 +3045,12 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .k-video {
   background: var(--k-video);
+}
+.k-youtube {
+  background: var(--k-youtube);
+}
+.k-text {
+  background: var(--k-text);
 }
 .cat-legend {
   display: flex;
@@ -4347,4 +4359,105 @@ button.cat-row:hover {
   font-size: 11.5px;
   color: var(--text);
   background: var(--bg-3);
+}
+/* ----- text items ----- */
+.tile-text {
+  width: 100%;
+  height: 100%;
+  padding: 12px 13px;
+  background: var(--bg-3);
+  color: var(--text-2);
+  overflow: hidden;
+  /* Fades the last lines out instead of cutting a line in half. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 70%, transparent 100%);
+}
+.tile-text p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.viewer-text {
+  width: min(760px, calc(100% - 96px));
+  height: calc(100% - 48px);
+  display: flex;
+}
+.viewer-text-area {
+  flex: 1;
+  resize: none;
+  padding: 28px 32px;
+  border-radius: 12px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.65;
+  outline: none;
+}
+.viewer-text-area:focus {
+  border-color: var(--line-3);
+}
+
+/* ----- YouTube items ----- */
+.viewer-youtube {
+  width: calc(100% - 96px);
+  max-height: calc(100% - 48px);
+  aspect-ratio: 16 / 9;
+  max-width: calc((100vh - 140px) * 16 / 9);
+}
+.viewer-youtube iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 10px;
+  background: #000;
+}
+.viewer-note {
+  color: var(--text-3);
+}
+
+/* ----- Source: search by image, replace with larger ----- */
+.find-larger {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.find-engines {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+.find-engines .ghost-btn {
+  justify-content: center;
+}
+.find-replace {
+  width: 100%;
+  justify-content: center;
+}
+/* In the mosaic a text card fits its text: nothing to fade out. */
+.tile-text.fit {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+/* ----- dragging items inside the window (see dragItems in drop.ts) ----- */
+.drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 10000;
+  pointer-events: none;
+  opacity: 0.92;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45));
+}
+.drag-ghost canvas {
+  display: block;
+}
+body.dragging-items,
+body.dragging-items * {
+  cursor: grabbing !important;
 }

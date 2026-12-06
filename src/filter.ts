@@ -1,4 +1,4 @@
-import type { Item } from "./api";
+import type { Item, Kind } from "./api";
 import { t } from "./i18n";
 
 export const FAMILIES: { key: string; label: string; color: string }[] = [
@@ -49,7 +49,7 @@ export interface Filters {
   /** Only items marked as favorite. */
   favorites: boolean;
   labels: string[];
-  kinds: ("image" | "video" | "gif")[];
+  kinds: Kind[];
   orientations: Orientation[];
   colors: string[];
   colorHex: string | null;
@@ -102,6 +102,11 @@ export type SortKey = "imported" | "created" | "rating" | "name" | "size" | "ran
 export interface Sort {
   key: SortKey;
   desc: boolean;
+}
+
+/** What a type is called in the interface. */
+export function kindLabel(k: Kind): string {
+  return k === "image" ? t("Images") : k === "gif" ? t("GIFs") : k === "video" ? t("Videos") : k === "youtube" ? "YouTube" : t("Texts");
 }
 
 export function dims(it: Item): [number, number] {
@@ -211,7 +216,7 @@ export function inSource(it: Item, src: Source, similar: Set<string> | null, now
 export function matches(it: Item, f: Filters): boolean {
   const text = f.text.trim().toLowerCase();
   if (text) {
-    const hay = `${it.name} ${it.tags.join(" ")} ${it.note ?? ""} ${it.sourceUrl ?? ""} ${it.ext}`.toLowerCase();
+    const hay = `${it.name} ${it.tags.join(" ")} ${it.note ?? ""} ${it.sourceUrl ?? ""} ${it.ext} ${it.text ?? ""} ${it.kind === "youtube" ? "youtube" : ""}`.toLowerCase();
     for (const word of text.split(/\s+/)) if (!hay.includes(word)) return false;
   }
   if (f.rating !== null) {

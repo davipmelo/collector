@@ -743,4 +743,38 @@ export const PT: Record<string, string> = {
   "Favorite (U removes it)": "Favorito (U remove)",
   "Color labels": "Rótulos de cor",
   "Only the pictures (Tab hides the panels)": "Só as imagens (Tab oculta os painéis)",
+
+  // 0.3.0: text items, YouTube links, search by image
+  "This YouTube link can't be played.": "Não dá para tocar este link do YouTube.",
+  "Write something…": "Escreva alguma coisa…",
+  "Empty text": "Texto vazio",
+  Texts: "Textos",
+  "Text copied": "Texto copiado",
+  "Link copied": "Link copiado",
+  "New Text": "Novo texto",
+  "edit text": "editar texto",
+  "Search by image": "Buscar por imagem",
+  "Look for this picture on {site}": "Procurar esta imagem no {site}",
+  "Replace with larger version": "Trocar por versão maior",
+  "Keeps the name, tags, folders, stars, notes and everything else; the old file goes to the Trash":
+    "Mantém o nome, as etiquetas, as pastas, as estrelas, as notas e todo o resto; o arquivo antigo vai para a Lixeira",
+  "Choose a file…": "Escolher arquivo…",
+  "Paste from the clipboard": "Colar da área de transferência",
+  "Sending the picture to {site}…": "Enviando a imagem para o {site}…",
+  "{site} didn't take the picture directly. It's copied: paste it there with {mod}V.":
+    "O {site} não aceitou a imagem direto. Ela foi copiada: cole lá com {mod}V.",
+  "Could not search: {e}": "Não foi possível buscar: {e}",
+  "Choose the larger version": "Escolha a versão maior",
+  "Nothing to use. Copy an image or choose a file first.": "Nada para usar. Copie uma imagem ou escolha um arquivo antes.",
+  "The clipboard has no image. Copy the larger image first.": "Não há imagem na área de transferência. Copie a imagem maior antes.",
+  "The new picture ({new}) is not larger than the current one ({old}). Use it anyway?":
+    "A imagem nova ({new}) não é maior que a atual ({old}). Usar mesmo assim?",
+  Replace: "Trocar",
+  "replace with larger version": "trocar por versão maior",
+  "Replaced: {old} → {new}. The old file is in the Trash.": "Trocado: {old} → {new}. O arquivo antigo está na Lixeira.",
+  "Replaced. The old file is in the Trash.": "Trocado. O arquivo antigo está na Lixeira.",
+  "That is not a YouTube video link": "Isso não é um link de vídeo do YouTube",
+  "Could not reach YouTube for this video. Check the link and your connection.":
+    "Não foi possível acessar o YouTube para este vídeo. Confira o link e a sua conexão.",
+  "This item has no picture to search with": "Este item não tem imagem para buscar",
 };

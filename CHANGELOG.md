@@ -2,6 +2,47 @@
 
 Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.3.0 — 2026-12-06
+
+Find a larger version of a picture, save YouTube videos and texts, and a grid that no longer shakes.
+
+### New
+- **Search by image**: under **Source**, in the right panel, with one item selected: **Google Lens**, **Bing**, **Yandex** and **TinEye**. Collector sends a smaller copy of the picture to the site and opens the results in your browser, ready (for Google Lens, your browser sends it: Google only shows results to whoever sent the picture). TinEye lists the largest copies first. If a site doesn't take the picture, it's copied and the site opens, to paste it there with Ctrl+V (⌘V).
+- **Replace with larger version**, right below: choose a file, or paste an image you copied in the browser. The new picture takes the old one's place and keeps everything: name, tags, folders, stars, favorite, color label, notes, source, date added and folder covers. The old file goes to the Trash, so nothing is lost, and Ctrl+Z puts everything back. If the new picture isn't larger, Collector asks first.
+- **YouTube videos**: paste (or drop) a YouTube link and it becomes an item with the video's thumbnail and title, like a picture. Nothing is downloaded. In the single view the video plays in YouTube's player (it needs the internet). The thumbnail is kept, so the grid and the mosaic show it offline too. Watch, youtu.be, Shorts and live links all work.
+- **Texts**: paste any text that isn't a link (a quote, a prompt, an idea) and it becomes a card in the gallery, with tags, folders, stars and everything else. In the mosaic the card is just as tall as its text; in the grid it's a square like the rest. In the single view it's shown large and you can edit it; it's saved as you type. **New Text** in the gallery's right-click menu starts an empty one. Text dropped from another app also becomes a card. Copy (Ctrl+C) copies the text; dragging it out gives a .txt file.
+- The **Type** filter, Smart Bins and the catalog overview know the two new types: **YouTube** and **Texts**. The search box also finds words inside texts.
+
+### Fixed
+- **The grid shook at the smallest thumbnail size** in some folders: when the grid was just about as tall as the window, the scrollbar came and went every frame, and every square moved with it. The gallery now always keeps room for the scrollbar.
+- **Dragging many items no longer freezes the app.** Dragging onto a folder, a tag or Favorites is now Collector's own drag: it starts at once, however many items are selected, and copies nothing. Only when the pointer reaches the edge of the window does it become a drag of files, to Explorer, Finder or another app, and only then are the originals copied (without freezing the window meanwhile). Esc cancels a drag.
+
+### Compatibility
+- Update every computer that opens the catalog: older versions show texts as broken pictures and YouTube items as plain pictures.
+- The catalog's index is rebuilt once when 0.3.0 first opens it (it may take a moment on a large catalog).
+
+---
+
+<!-- pt-BR -->
+**Em português**
+
+Encontre uma versão maior de uma imagem, guarde vídeos do YouTube e textos, e uma grade que não treme mais.
+
+### Novidades
+- **Buscar por imagem**: em **Origem**, no painel da direita, com um item selecionado: **Google Lens**, **Bing**, **Yandex** e **TinEye**. O Collector envia uma cópia menor da imagem para o site e abre os resultados no seu navegador, já prontos (no Google Lens quem envia é o seu navegador: o Google só mostra os resultados para quem enviou a imagem). O TinEye mostra as maiores cópias primeiro. Se um site não aceitar a imagem, ela é copiada e o site abre, para você colar lá com Ctrl+V (⌘V).
+- **Trocar por versão maior**, logo abaixo: escolha um arquivo, ou cole uma imagem que você copiou no navegador. A imagem nova fica no lugar da antiga e mantém tudo: nome, etiquetas, pastas, estrelas, favorito, rótulo de cor, notas, origem, data em que foi adicionada e capas de pastas. O arquivo antigo vai para a Lixeira, então nada se perde, e Ctrl+Z volta tudo. Se a imagem nova não for maior, o Collector pergunta antes.
+- **Vídeos do YouTube**: cole (ou arraste) um link do YouTube e ele vira um item com a miniatura e o título do vídeo, como uma imagem. Nada é baixado. No item único, o vídeo toca no player do YouTube (precisa de internet). A miniatura fica guardada, então a grade e o mosaico a mostram mesmo sem internet. Funcionam links normais, youtu.be, Shorts e lives.
+- **Textos**: cole qualquer texto que não seja um link (uma citação, um prompt, uma ideia) e ele vira um cartão na galeria, com etiquetas, pastas, estrelas e todo o resto. No mosaico o cartão tem só a altura do texto; na grade ele é quadrado como os outros. No item único ele aparece grande e dá para editar; é salvo enquanto você digita. **Novo texto**, no menu do botão direito da galeria, começa um vazio. Texto arrastado de outro programa também vira cartão. Copiar (Ctrl+C) copia o texto; arrastar para fora gera um arquivo .txt.
+- O filtro **Tipo**, as pastas inteligentes e o resumo do catálogo conhecem os dois tipos novos: **YouTube** e **Textos**. A busca também encontra palavras dentro dos textos.
+
+### Correções
+- **A grade tremia no menor tamanho de miniatura** em algumas pastas: quando a grade ficava quase da altura da janela, a barra de rolagem aparecia e sumia a cada quadro, e todos os quadrados se mexiam junto. Agora a galeria sempre reserva o espaço da barra.
+- **Arrastar muitos itens não trava mais o programa.** Arrastar para uma pasta, uma etiqueta ou Favoritos agora é um arrasto do próprio Collector: começa na hora, não importa quantos itens estejam selecionados, e não copia nada. Só quando o ponteiro chega na borda da janela ele vira um arrasto de arquivos, para o Explorer, o Finder ou outro programa, e só então os originais são copiados (sem travar a janela enquanto isso). Esc cancela o arrasto.
+
+### Compatibilidade
+- Atualize todos os computadores que abrem o catálogo: versões anteriores mostram os textos como imagens quebradas e os itens do YouTube como imagens comuns.
+- O índice do catálogo é refeito uma vez quando a 0.3.0 o abre pela primeira vez (pode levar um momento num catálogo grande).
+
 ## 0.2.3 — 2026-12-06
 
 Shorter tag lists, folder counts that add up, and G for the grid.
