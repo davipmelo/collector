@@ -9,6 +9,7 @@ import {
   Mosaic,
   PanelLeft,
   PanelRight,
+  SelectMode,
   SortAsc,
   SortDesc,
   Square,
@@ -40,6 +41,9 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
   const prefs = useStore((s) => s.prefs);
   const focusId = useStore((s) => s.focusId);
   const nSelected = useStore((s) => s.selection.length);
+  const selectMode = useStore((s) => s.selectMode);
+  const source = useStore((s) => s.source);
+  const multi = source.kind === "multi" ? source : null;
   const inTrash = useStore((s) => s.source.kind === "trash");
   const trashCount = useStore((s) => (s.source.kind === "trash" ? s.items.filter((i) => i.deletedAt !== null).length : 0));
   const setPrefs = useStore((s) => s.setPrefs);
@@ -72,6 +76,24 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
         <div className="tb-title" data-tauri-drag-region>
           <h1 data-tauri-drag-region>{title}</h1>
           <span className="tb-count">{tn(count, "{n} item", "{n} items")}</span>
+          {multi && (
+            <div className="seg small inline tb-match" title={t("Several folders and tags are open (Ctrl or Shift+click in the left panel)")}>
+              <button
+                className={multi.mode === "any" ? "on" : ""}
+                onClick={() => useStore.getState().setSource({ ...multi, mode: "any" })}
+                title={t("Items in any of them")}
+              >
+                {t("Any")}
+              </button>
+              <button
+                className={multi.mode === "all" ? "on" : ""}
+                onClick={() => useStore.getState().setSource({ ...multi, mode: "all" })}
+                title={t("Only items in all of them")}
+              >
+                {t("All")}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -100,6 +122,14 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
             <Square size={15} />
           </button>
         </div>
+
+        <button
+          className={`icon-btn ${selectMode ? "on" : ""}`}
+          onClick={() => useStore.getState().setSelectMode(!selectMode)}
+          title={selectMode ? t("Leave selection mode (X)") : t("Selection mode (X): click items to select them, then act on all of them")}
+        >
+          <SelectMode size={16} />
+        </button>
 
         {view === "mosaic" && (
           <StepSlider

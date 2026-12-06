@@ -11,6 +11,8 @@ import { draggedIds, dragOut, inAppDragIcon, isDraggingOut } from "./actions";
 import { useDrop } from "./components/dropState";
 import { useStore } from "./store";
 import { t, tn } from "./i18n";
+import { undoGroup } from "./history";
+import { subtree } from "./source";
 
 const CHUNK = 8 * 1024 * 1024;
 
@@ -20,8 +22,42 @@ function targetAt(target: EventTarget | null): string | null {
   return el?.closest?.<HTMLElement>("[data-drop]")?.dataset.drop ?? null;
 }
 
-/** File items in a sidebar target: a folder, a tag or Favorites. */
-async function fileInto(ids: string[], target: string) {
+/**
+ * The folder items are being dragged out of, when Shift can move them: the folder that is open,
+ * dropped on another folder. With subfolders shown, the items leave whichever of those holds them.
+ */
+function moveSource(target: string | null): string | null {
+  const src = useStore.getState().source;
+  if (src.kind !== "folder" || !target?.startsWith("folder:") || target.slice(7) === src.id) return null;
+  return src.id;
+}
+
+/** What letting go here would do, shown next to the pointer. */
+function dropHint(target: string | null, shift: boolean): string | null {
+  if (!target) return null;
+  const st = useStore.getState();
+  if (target === "favorites") return t("Add to Favorites");
+  if (target.startsWith("tag:")) return t("Tag “{tag}”", { tag: target.slice(4) });
+  const name = st.folders.find((f) => f.id === target.slice(7))?.name ?? "";
+  if (st.source.kind === "folder" && st.source.id === target.slice(7)) return t("Already in “{name}”", { name });
+  if (!moveSource(target)) return t("Add to “{name}”", { name });
+  return shift ? t("Move to “{name}”", { name }) : t("Add to “{name}” · Shift moves", { name });
+}
+
+/** Take items out of the open folder after moving them elsewhere (see moveSource). */
+async function leaveFolder(ids: string[], from: string) {
+  const st = useStore.getState();
+  const tree = st.prefs.includeSubfolders ? subtree(from, st.folders) : new Set([from]);
+  const byFolder = new Map<string, string[]>();
+  for (const it of st.items) {
+    if (!ids.includes(it.id)) continue;
+    for (const f of it.folders) if (tree.has(f)) byFolder.set(f, [...(byFolder.get(f) ?? []), it.id]);
+  }
+  for (const [f, list] of byFolder) await st.change(list, `folder:${f}`, false);
+}
+
+/** File items in a sidebar target: a folder, a tag or Favorites. With move, they also leave the open folder. */
+async function fileInto(ids: string[], target: string, move = false) {
   const st = useStore.getState();
   const n = ids.length;
   if (target === "favorites") {
@@ -34,8 +70,18 @@ async function fileInto(ids: string[], target: string) {
   } else if (target.startsWith("folder:")) {
     const id = target.slice(7);
     const folder = st.folders.find((f) => f.id === id);
-    await st.change(ids, `folder:${id}`, true);
-    st.toast(tn(n, "Added the item to “{name}”", "Added {n} items to “{name}”", { name: folder?.name ?? "" }), "ok");
+    const from = move ? moveSource(target) : null;
+    if (st.source.kind === "folder" && st.source.id === id) return;
+    if (from) {
+      await undoGroup("move to folder", async () => {
+        await st.change(ids, `folder:${id}`, true);
+        await leaveFolder(ids, from);
+      });
+      st.toast(tn(n, "Moved the item to “{name}”", "Moved {n} items to “{name}”", { name: folder?.name ?? "" }), "ok");
+    } else {
+      await st.change(ids, `folder:${id}`, true);
+      st.toast(tn(n, "Added the item to “{name}”", "Added {n} items to “{name}”", { name: folder?.name ?? "" }), "ok");
+    }
   }
 }
 
@@ -207,11 +253,24 @@ export function dragItems(ids: string[], x: number, y: number) {
   const drop = useDrop.getState();
   const ghost = document.createElement("div");
   ghost.className = "drag-ghost";
+  // What letting go would do: add, move (Shift), tag…
+  const hint = document.createElement("div");
+  hint.className = "drag-hint";
+  ghost.appendChild(hint);
+  let shift = false;
+  let over: string | null = null;
+  const showHint = () => {
+    const text = dropHint(over, shift);
+    hint.textContent = text ?? "";
+    hint.style.display = text ? "" : "none";
+    hint.classList.toggle("move", !!text && shift && !!moveSource(over));
+  };
+  showHint();
   const place = (px: number, py: number) => (ghost.style.transform = `translate(${px + 14}px, ${py + 10}px)`);
   place(x, y);
   document.body.appendChild(ghost);
   document.body.classList.add("dragging-items");
-  inAppDragIcon(ids).then((c) => c && inApp && ghost.appendChild(c));
+  inAppDragIcon(ids).then((c) => c && inApp && ghost.insertBefore(c, hint));
 
   const end = () => {
     inApp = false;
@@ -221,6 +280,7 @@ export function dragItems(ids: string[], x: number, y: number) {
     window.removeEventListener("pointermove", onMove, true);
     window.removeEventListener("pointerup", onUp, true);
     window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", onKeyUp, true);
     window.removeEventListener("blur", onCancel);
   };
   // Letting go elsewhere than where the drag began would count as a click there (on the gallery,
@@ -242,23 +302,39 @@ export function dragItems(ids: string[], x: number, y: number) {
     }
     const tg = targetAt(document.elementFromPoint(e.clientX, e.clientY));
     if (useDrop.getState().target !== tg) drop.set({ external: false, target: tg });
+    if (tg !== over || e.shiftKey !== shift) {
+      over = tg;
+      shift = e.shiftKey;
+      showHint();
+    }
   };
   const onUp = (e: PointerEvent) => {
     const tg = targetAt(document.elementFromPoint(e.clientX, e.clientY));
     end();
     swallowClick();
-    if (tg) fileInto(ids, tg);
+    if (tg) fileInto(ids, tg, e.shiftKey);
   };
   const onKey = (e: KeyboardEvent) => {
+    if (e.key === "Shift") {
+      shift = true;
+      showHint();
+      return;
+    }
     if (e.key !== "Escape") return;
     e.preventDefault();
     e.stopPropagation();
     end();
   };
+  const onKeyUp = (e: KeyboardEvent) => {
+    if (e.key !== "Shift") return;
+    shift = false;
+    showHint();
+  };
   const onCancel = () => end();
   window.addEventListener("pointermove", onMove, true);
   window.addEventListener("pointerup", onUp, true);
   window.addEventListener("keydown", onKey, true);
+  window.addEventListener("keyup", onKeyUp, true);
   window.addEventListener("blur", onCancel);
 }
 

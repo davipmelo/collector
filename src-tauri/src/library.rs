@@ -687,6 +687,34 @@ impl Library {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+/// Items whose colors were analyzed by an older version (see `color::COLOR_VERSION`) and that
+    /// have a thumbnail to analyze again: (id, media), at most `limit`.
+    pub fn stale_colors(&self, limit: usize) -> Result<Vec<(String, Value)>> {
+        let mut st = self.db.prepare(
+            "SELECT id, media FROM items WHERE ext IS NOT NULL AND has_media = 1
+               AND json_extract(media, '$.thumb') IS NOT NULL
+               AND IFNULL(json_extract(media, '$.cv'), 0) < ?1 LIMIT ?2",
+        )?;
+        let rows = st.query_map(params![crate::color::COLOR_VERSION, limit as i64], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, m) = row?;
+            if let Ok(v) = serde_json::from_str(&m) {
+                out.push((id, v));
+            }
+        }
+        Ok(out)
+    }
+
+    /// An item's media record as it is now.
+    pub fn media_of(&self, id: &str) -> Result<Option<Value>> {
+        let m: Option<Option<String>> =
+            self.db.query_row("SELECT media FROM items WHERE id=?1", [id], |r| r.get(0)).optional()?;
+        Ok(m.flatten().and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
     pub fn trashed_ids(&self) -> Result<Vec<String>> {
         let mut st = self
             .db

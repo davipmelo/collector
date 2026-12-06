@@ -87,6 +87,8 @@ interface State {
   /** Smart bins (see bins.ts). */
   bins: Bin[];
   source: Source;
+  /** Places visited before the open one, latest last: Esc goes back through them. */
+  backStack: { source: Source; focusId: string | null }[];
   filters: Filters;
   similarGroups: string[][] | null;
   view: "mosaic" | "single";
@@ -102,6 +104,8 @@ interface State {
   expanded: Record<string, boolean>;
   /** F: only the gallery or image is shown. */
   focusMode: boolean;
+  /** Selection mode (X): a click marks or unmarks an item, and a bar acts on the marked ones. */
+  selectMode: boolean;
   /** Whether the open catalog's files are on this computer or only in the cloud. */
   offline: OfflineCheck | null;
   /** Show the "make the folder available offline" notice. */
@@ -111,6 +115,8 @@ interface State {
   setLib(lib: LibInfo | null): Promise<void>;
   reload(): Promise<void>;
   setSource(s: Source): void;
+  /** Back to the place visited before (and the item that was focused there); false if none. */
+  goBack(): boolean;
   setFilters(p: Partial<Filters>): void;
   resetFilters(): void;
   setPrefs(p: Partial<Prefs>): void;
@@ -126,6 +132,7 @@ interface State {
   setSettings(open: boolean): void;
   toggleExpanded(id: string, open?: boolean): void;
   setFocusMode(on: boolean): void;
+  setSelectMode(on: boolean): void;
   setTagLive(tag: string, live: boolean): Promise<void>;
   /** Folder new items go into: the folder being viewed, if any. */
   currentFolder(): string | null;
@@ -173,6 +180,16 @@ export function dismissOfflineWarning(forever: boolean) {
   useStore.setState({ offlineWarning: false });
 }
 
+/** Which folders are open in the left panel, kept per catalog on this computer, so the app reopens as it was left. */
+const EXPANDED_KEY = (libId: string) => `collector.expanded.${libId}`;
+function loadExpanded(libId: string): Record<string, boolean> {
+  try {
+    return JSON.parse(localStorage.getItem(EXPANDED_KEY(libId)) ?? "{}");
+  } catch {
+    return {};
+  }
+}
+
 function applyLocal(item: Item, field: string, value: unknown): Item {
   const it = { ...item };
   if (field.startsWith("tag:")) {
@@ -197,6 +214,7 @@ export const useStore = create<State>((set, get) => ({
   tagList: [],
   bins: [],
   source: { kind: "all" },
+  backStack: [],
   filters: emptyFilters,
   similarGroups: null,
   view: "mosaic",
@@ -211,6 +229,7 @@ export const useStore = create<State>((set, get) => ({
   settingsOpen: false,
   expanded: {},
   focusMode: false,
+  selectMode: false,
   offline: null,
   offlineWarning: false,
 
@@ -225,7 +244,7 @@ export const useStore = create<State>((set, get) => ({
       clearThumbCache();
       clearHistory();
     }
-    set({ lib, items: [], folders: [], bins: [], selection: [], focusId: null, source: { kind: "all" }, similarGroups: null, offline: null });
+    set({ lib, items: [], folders: [], bins: [], selection: [], focusId: null, source: { kind: "all" }, backStack: [], similarGroups: null, offline: null, expanded: lib ? loadExpanded(lib.id) : {} });
     if (lib) {
       await get().reload();
       processPending();
@@ -266,8 +285,36 @@ export const useStore = create<State>((set, get) => ({
   },
 
   setSource(source) {
-    set({ source, selection: [], focusId: null, anchor: null, view: "mosaic" });
+    const s = get();
+    const same = JSON.stringify(s.source) === JSON.stringify(source);
+    // Remember where we were, so Esc can come back here. A place already in the trail is
+    // cut back to (going round in circles doesn't make the way back longer).
+    let backStack = s.backStack;
+    if (!same) {
+      const key = JSON.stringify(source);
+      const at = backStack.findIndex((b) => JSON.stringify(b.source) === key);
+      backStack = at >= 0 ? backStack.slice(0, at) : [...backStack, { source: s.source, focusId: s.focusId }].slice(-50);
+    }
+    // In selection mode the marks are kept from place to place (so items from several folders
+    // can be gathered); otherwise a new place starts with nothing selected.
+    const keep = s.selectMode ? {} : { selection: [], anchor: null };
+    set({ source, backStack, ...keep, focusId: null, view: "mosaic" });
     if (source.kind === "similar") refreshDuplicates(0);
+  },
+
+  goBack() {
+    const s = get();
+    const prev = s.backStack[s.backStack.length - 1];
+    if (!prev) {
+      if (s.source.kind === "all") return false;
+      set({ source: { kind: "all" }, ...(s.selectMode ? {} : { selection: [] }), focusId: null, anchor: null, view: "mosaic" });
+      return true;
+    }
+    // The item that was focused there comes back focused, but not selected: the next Esc goes on back.
+    const alive = prev.focusId && s.items.some((i) => i.id === prev.focusId) ? prev.focusId : null;
+    set({ source: prev.source, backStack: s.backStack.slice(0, -1), ...(s.selectMode ? {} : { selection: [] }), focusId: alive, anchor: alive, view: "mosaic" });
+    if (prev.source.kind === "similar") refreshDuplicates(0);
+    return true;
   },
 
   setFilters(p) {
@@ -287,7 +334,8 @@ export const useStore = create<State>((set, get) => ({
   setView(view) {
     const s = get();
     if (view === "single" && !s.focusId) return;
-    set({ view });
+    // Opening an item large ends selection mode (its marks stay).
+    set(view === "single" ? { view, selectMode: false } : { view });
   },
 
   select(ids, focus, anchor) {
@@ -408,7 +456,8 @@ export const useStore = create<State>((set, get) => ({
     get()
       .reload()
       .then(() => {
-        if (r.imported.length) get().select(r.imported.slice(-1));
+        // New items get selected, except in selection mode, where the marks are left alone.
+        if (r.imported.length && !get().selectMode) get().select(r.imported.slice(-1));
         if (r.needsClient.length) processPending();
       });
   },
@@ -425,6 +474,13 @@ export const useStore = create<State>((set, get) => ({
 
   toggleExpanded(id, open) {
     set((s) => ({ expanded: { ...s.expanded, [id]: open ?? !s.expanded[id] } }));
+    const lib = get().lib;
+    if (lib) localStorage.setItem(EXPANDED_KEY(lib.id), JSON.stringify(get().expanded));
+  },
+
+  setSelectMode(selectMode) {
+    // Marking happens in the gallery: leave the single view for it.
+    set(selectMode ? { selectMode, view: "mosaic" } : { selectMode });
   },
 
   setFocusMode(focusMode) {

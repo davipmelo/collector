@@ -175,6 +175,25 @@ fn write_thumb(thumb: &DynamicImage, dir: &Path) -> Result<&'static str> {
     Ok(ext)
 }
 
+/// Copies the fields of `from` (an object) into `into` (an object).
+pub fn merge_fields(into: &mut Value, from: Value) {
+    if let (Some(o), Value::Object(f)) = (into.as_object_mut(), from) {
+        o.extend(f);
+    }
+}
+
+/// The colors of an item analyzed again from its thumbnail (the analysis works on the thumbnail
+/// and a small copy of it, so the original isn't needed). Returns the
+/// media record with the new color fields.
+pub fn reanalyze_colors(thumb: &Path, media: &Value) -> Result<Value> {
+    let img = image::open(thumb).context("reading thumbnail")?;
+    // Videos keep their color strip only at first analysis; their thumbnail is one good frame.
+    let small = if media.get("dur").map_or(false, |d| !d.is_null()) { img.thumbnail(192, 96) } else { img.thumbnail(96, 96) };
+    let mut v = media.clone();
+    merge_fields(&mut v, color::analyze(&small.to_rgba8(), &img.to_rgba8()).fields());
+    Ok(v)
+}
+
 /// Full analysis of a decoded image: writes the thumbnail into `dir` and
 /// returns the media record (dimensions, palette, families, hash...).
 pub fn analyze(img: &DynamicImage, dir: &Path, exif: Value) -> Result<Value> {
@@ -182,14 +201,14 @@ pub fn analyze(img: &DynamicImage, dir: &Path, exif: Value) -> Result<Value> {
     let thumb = make_thumb(img);
     let thumb_ext = write_thumb(&thumb, dir)?;
     let small = thumb.thumbnail(96, 96).to_rgba8();
-    let (palette, fam, lum) = color::analyze(&small);
-    Ok(json!({
+    let mut v = json!({
         "w": w, "h": h,
         "thumb": thumb_ext,
-        "palette": palette, "fam": fam, "lum": lum,
         "phash": dhash(&thumb),
         "exif": exif,
-    }))
+    });
+    merge_fields(&mut v, color::analyze(&small, &thumb.to_rgba8()).fields());
+    Ok(v)
 }
 
 /// Media record from a preview made by the webview (videos, AVIF, HEIC, SVG).
@@ -203,14 +222,13 @@ pub fn analyze_client_thumb(bytes: &[u8], colors: Option<&[u8]>, w: u32, h: u32,
     write_atomic(&dir.join(format!("thumb.{ext}")), bytes)?;
     let _ = fs::remove_file(dir.join(format!("thumb.{other}")));
     let small = strip.as_ref().unwrap_or(&img).thumbnail(192, 96).to_rgba8();
-    let (palette, fam, lum) = color::analyze(&small);
     let mut v = json!({
         "w": w, "h": h, "dur": dur,
         "thumb": ext,
         "pv": 2, // preview version: 2 = keeps transparency
-        "palette": palette, "fam": fam, "lum": lum,
         "phash": dhash(&img),
     });
+    merge_fields(&mut v, color::analyze(&small, &img.to_rgba8()).fields());
     if strip.is_some() {
         v["vf"] = json!(1); // video frames: picked from several, not the first one
     }

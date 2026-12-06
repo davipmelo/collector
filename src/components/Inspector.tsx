@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowsOut, Copy, ExternalLink, Pencil, SlidersHorizontal, FolderOpen, FolderPlus, RotateCcw, Trash2, Upload, X } from "../icons";
+import { thumbSrc } from "../thumbCache";
 import { api, thumbUrl, type CatalogStats, type Folder, type Item, type Provider } from "../api";
 import { useStore } from "../store";
-import { aspectLabel, dims, formatBytes, formatDuration, hostOf } from "../filter";
+import { lookFor, aspectLabel, brightnessOf, colorContrastOf, contrastOf, dims, formatBytes, formatDuration, hostOf, saturationOf } from "../filter";
 import { SEARCH_ENGINES, copyImage, copyFiles, exportZip, openSource, replaceWithLarger, restore, reveal, searchByImage, trash } from "../actions";
 import { FOLDER_COLORS, folderColor } from "../folderColor";
 import { binMatcher, changeBin, describeRules, folderTree, parseRules } from "../bins";
@@ -517,6 +518,7 @@ function Single({ item }: { item: Item }) {
 
   return (
     <>
+      <Preview items={[item]} />
       <div className="insp-title">
         <TextField value={item.name} placeholder={t("Name")} onCommit={(v) => v.trim() && change([item.id], "name", v.trim())} />
         <div className="muted small">
@@ -562,7 +564,7 @@ function Single({ item }: { item: Item }) {
                 style={{ background: hex, flexGrow: Math.max(share, 0.04) }}
                 title={t("{hex} · {p}% — click to find similar colors", { hex, p: (share * 100).toFixed(0) })}
                 onClick={() => {
-                  setFilters({ colorHex: hex });
+                  setFilters(lookFor(hex));
                   // The results are in the mosaic: leave the single view to show them.
                   useStore.getState().setView("mosaic");
                 }}
@@ -625,6 +627,16 @@ function Single({ item }: { item: Item }) {
           </dd>
           <dt>{t("File size")}</dt>
           <dd>{formatBytes(item.size)}</dd>
+          {brightnessOf(item) !== null && (
+            <>
+              <dt>{t("Look")}</dt>
+              <dd title={t("The values the Look filter uses, from 0 to 100")}>
+                {t("Brightness {b} · Saturation {s}", { b: brightnessOf(item)!, s: saturationOf(item) ?? "—" })}
+                <br />
+                {t("Contrast: light {c} · color {cc}", { c: contrastOf(item) ?? "—", cc: colorContrastOf(item) ?? "—" })}
+              </dd>
+            </>
+          )}
           <dt>{t("Added")}</dt>
           <dd>{new Date(item.importedAt).toLocaleString()}</dd>
           {item.createdAt && (
@@ -666,6 +678,7 @@ function Multi({ items }: { items: Item[] }) {
   const totalSize = items.reduce((a, b) => a + b.size, 0);
   return (
     <>
+      <Preview items={items} />
       <div className="insp-title">
         <div className="multi-title">{t("{n} items selected", { n: items.length })}</div>
         <div className="muted small">{t("{size} total", { size: formatBytes(totalSize) })}</div>
@@ -697,6 +710,61 @@ function Multi({ items }: { items: Item[] }) {
       <div className="insp-hint">{t("Changes here apply to all selected items.")}</div>
     </>
   );
+}
+
+/**
+ * The picture being edited, at the top of the panel: whole (never cropped), and small, so the
+ * panel's fields stay in reach. Several items show as a fanned stack of the first few.
+ * A click opens the item large.
+ */
+function Preview({ items }: { items: Item[] }) {
+  const lib = useStore((s) => s.lib)!;
+  const shown = items.slice(0, 4);
+  const srcs = shown.map((it) => {
+    const u = thumbUrl(lib, it, it.media?.phash ?? 0);
+    return u ? thumbSrc(u) : null;
+  });
+  if (items.length === 1) {
+    const it = items[0];
+    if (it.kind === "text") {
+      return (
+        <div className="insp-preview text" onClick={() => openLarge(it.id)} title={t("Open large (E)")}>
+          <p>{(it.text ?? "").slice(0, 400) || t("Empty text")}</p>
+        </div>
+      );
+    }
+    if (!srcs[0]) return null;
+    return (
+      <div className="insp-preview" onClick={() => openLarge(it.id)} title={t("Open large (E)")}>
+        <img src={srcs[0]} alt="" draggable={false} />
+      </div>
+    );
+  }
+  const pics = srcs.filter((x): x is string => !!x);
+  if (!pics.length) return null;
+  // Back to front, so the first item is on top.
+  return (
+    <div className="insp-preview stack">
+      {pics
+        .map((src, i) => (
+          <img
+            key={src}
+            src={src}
+            alt=""
+            draggable={false}
+            style={{ transform: `translateX(${(i - (pics.length - 1) / 2) * 22}px) rotate(${(i - (pics.length - 1) / 2) * 5}deg)`, zIndex: pics.length - i }}
+          />
+        ))
+        .reverse()}
+      <span className="insp-preview-count">{items.length}</span>
+    </div>
+  );
+}
+
+function openLarge(id: string) {
+  const s = useStore.getState();
+  s.select([id], id, id);
+  s.setView("single");
 }
 
 function formatDay(t: number) {

@@ -2,6 +2,63 @@
 
 Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.3.1 — 2026-12-06
+
+A selection mode, Esc that goes back, several folders and tags at once, and a Look filter for brightness, contrast, saturation and color.
+
+### New
+- **Selection mode**: the new button at the top of the gallery, or **X**. Each click marks or unmarks one item, and the others stay marked, so a slip of the mouse no longer loses a long selection. A bar along the bottom shows how many are marked and acts on all of them: **Tag…**, **Folder…**, Favorite, a menu with rating, color label, copy and export, and Trash. **Select all** marks everything shown, **Select none** clears the marks. **Done**, X or Esc leaves the mode; the items stay selected. Ctrl+click and Shift+click still work as before outside the mode.
+  - Nothing else unmarks an item: not dragging, not a right-click, not a click on empty space, not adding new items. The marks even stay as you go from folder to folder, so you can gather items from several places and act on them all at once.
+  - In the **grid**, press and drag to draw a box: everything it touches gets marked (a box only adds). The gallery scrolls on its own near the top and bottom edges. In the mosaic there is no box; there, dragging a marked item takes all the marked ones to a folder or tag.
+  - The arrow keys move without marking; **Space** marks or unmarks. A double-click doesn't open the item while the mode is on.
+- **Esc goes back** to where you were: open a tag from a folder and Esc returns to that folder (with the item you were on), then to wherever you came from before it, until All Items. As before, Esc first leaves the single view, focus mode and the selection. The mouse's Back button does the same.
+- **Several folders and tags at once**: Ctrl+click (⌘-click on a Mac) in the left panel adds or removes a folder or tag, and Shift+click takes a run of them. The gallery shows the items in **any** of them; the **Any / All** buttons next to the item count switch to only the items that are in **all** of them (for example, "Cars" and "Akira").
+- **Look** (the filter that was called Color) searches the picture itself, with sections that add up (dark *and* high-contrast *and* blue, for example). Each section shows what it's set to and has a × to reset it:
+  - **Color**: a rainbow strip where you pick a hue, with a **Tolerance** (how far around it still counts, shown as a band on the strip) and the **Amount in the image** (any amount up to 100%). Both light up once a color is picked.
+  - **Contrast**, with two sliders: **Lightness** (how far apart the darkest and lightest parts are) and **Color** (how far apart the colors are: a yellow poster with red letters has strong color contrast even if its lightness is even).
+  - **Brightness** (dark to light) and **Saturation** (soft to vivid).
+  - Brightness, Saturation and both contrasts are spans between two handles; drag the middle to move the whole span. Black, white and gray are found with Brightness and low Saturation.
+  - Clicking a color in the right panel's palette sets this filter to find similar pictures. The old Tone buttons and color swatches are gone: the sliders cover them.
+- **Shift moves** when you drag items from a folder onto another folder: they leave the open folder (without Shift they're added and stay where they were, as before). A label next to the pointer says what letting go will do ("Add to…", "Move to…", "Tag…"), and changes the moment you press Shift. Ctrl+Z undoes a move in one step.
+- The right panel shows the **picture you're editing** at the top: small and whole, never cropped. With several items selected it shows a little stack of them with the count. A click opens the item large.
+- The right panel's Information shows each picture's **brightness, saturation and both contrasts**, the values the Look filter uses.
+- **Sharper palettes**: a small, vivid detail (a red button on a white page, say) now gets its own color in the palette, instead of being lost among the big areas, so the Color filter finds it too. **Lightness contrast** is the distance between the darkest and the lightest parts of the picture, measured on the thumbnail so a thin bright line (lightning on a black sky, a lit sign) counts, and **Saturation** looks at every pixel. Pictures already in the catalog are analyzed again once, in the background, from their thumbnails: the app stays usable meanwhile, and the results sync to your other computers, which don't redo the work.
+- **The app reopens as you left it**: folders you opened (or closed) in the left panel, and the Smart Bins group, stay that way after closing and opening Collector. Each computer remembers its own, per catalog.
+
+### Fixed
+- **Possible Duplicates: "Best quality" was cut off, or missing**, next to a long name. It now sits on the picture's corner.
+- **The arrow keys skipped columns in the mosaic.** Left and right now go to the item beside the current one, in the next column at the same height, instead of the next one in the list (which could be in any column).
+
+---
+
+<!-- pt-BR -->
+**Em português**
+
+Um modo de seleção, Esc que volta, várias pastas e etiquetas de uma vez, e um filtro Aparência com brilho, contraste, saturação e cor.
+
+### Novidades
+- **Modo de seleção**: o botão novo no topo da galeria, ou **X**. Cada clique marca ou desmarca um item, e os outros continuam marcados, então um deslize do mouse não perde mais uma seleção grande. Uma barra embaixo mostra quantos estão marcados e age em todos: **Etiqueta…**, **Pasta…**, Favorito, um menu com nota, rótulo de cor, copiar e exportar, e Lixeira. **Selecionar tudo** marca tudo o que está na tela, **Desmarcar tudo** limpa as marcas. **Concluído**, X ou Esc sai do modo; os itens continuam selecionados. Ctrl+clique e Shift+clique funcionam como antes fora do modo.
+  - Nada mais desmarca um item: nem arrastar, nem clique direito, nem clique num espaço vazio, nem adicionar itens novos. As marcas continuam até quando você vai de uma pasta para outra, então dá para juntar itens de vários lugares e agir em todos de uma vez.
+  - Na **grade**, clique e arraste para desenhar uma caixa: tudo o que ela toca fica marcado (a caixa só adiciona). A galeria rola sozinha perto das bordas de cima e de baixo. No mosaico não há caixa; lá, arrastar um item marcado leva todos os marcados para uma pasta ou etiqueta.
+  - As setas andam sem marcar; **Espaço** marca ou desmarca. Duplo clique não abre o item enquanto o modo está ligado.
+- **Esc volta** para onde você estava: abra uma etiqueta a partir de uma pasta e o Esc volta para essa pasta (no item em que você estava), depois para onde você estava antes dela, até Todos os itens. Como antes, o Esc primeiro sai do item único, do modo foco e da seleção. O botão Voltar do mouse faz o mesmo.
+- **Várias pastas e etiquetas de uma vez**: Ctrl+clique (⌘-clique no Mac) no painel da esquerda soma ou tira uma pasta ou etiqueta, e Shift+clique pega uma sequência. A galeria mostra os itens de **qualquer** uma delas; os botões **Qualquer / Todas**, ao lado da contagem de itens, trocam para só os itens que estão em **todas** (por exemplo, "Carros" e "Akira").
+- **Aparência** (o filtro que se chamava Cor) busca na própria imagem, com seções que se somam (escura *e* com muito contraste *e* azul, por exemplo). Cada seção mostra como está ajustada e tem um × para voltar ao padrão:
+  - **Cor**: uma faixa de arco-íris onde você escolhe o matiz, com **Tolerância** (até onde ainda conta, mostrada como uma moldura na faixa) e **Quantidade na imagem** (de qualquer quantidade até 100%). Os dois acendem quando você escolhe uma cor.
+  - **Contraste**, com dois controles: **Luz** (o quanto as partes mais escuras e as mais claras se afastam) e **Cor** (o quanto as cores se afastam: um cartaz amarelo com letras vermelhas tem contraste de cor alto mesmo com a luz por igual).
+  - **Brilho** (escura a clara) e **Saturação** (suave a viva).
+  - Brilho, Saturação e os dois contrastes são faixas entre dois controles; arraste o meio para mover a faixa inteira. Preto, branco e cinza se acham com o Brilho e pouca Saturação.
+  - Clicar numa cor da paleta, no painel da direita, ajusta este filtro para achar imagens parecidas. Os antigos botões de Tom e as amostras de cor saíram: os controles cobrem tudo isso.
+- **Shift move** quando você arrasta itens de uma pasta para outra: eles saem da pasta aberta (sem Shift eles são adicionados e continuam onde estavam, como antes). Uma etiqueta ao lado do ponteiro diz o que vai acontecer ao soltar ("Adicionar a…", "Mover para…", "Etiquetar…") e muda na hora em que você aperta o Shift. Ctrl+Z desfaz uma movida de uma vez.
+- O painel da direita mostra a **imagem que você está editando** no topo: pequena e inteira, sem corte. Com vários itens selecionados, mostra uma pilhinha deles com a contagem. Um clique abre o item grande.
+- As Informações do painel da direita mostram o **brilho, a saturação e os dois contrastes** de cada imagem, os valores que o filtro Aparência usa.
+- **Paletas mais certeiras**: um detalhe pequeno e vivo (um botão vermelho numa página branca, por exemplo) agora ganha sua própria cor na paleta, em vez de se perder entre as áreas grandes, e o filtro de Cor também o encontra. O **Contraste de luz** é a distância entre as partes mais escuras e as mais claras da imagem, medida na miniatura para que uma linha fina e clara (um raio num céu preto, um letreiro aceso) conte, e a **Saturação** olha cada pixel. As imagens que já estão no catálogo são analisadas de novo uma vez, em segundo plano, a partir das miniaturas: o programa continua usável enquanto isso, e o resultado vai para os seus outros computadores, que não refazem o trabalho.
+- **O programa abre como você deixou**: as pastas que você abriu (ou fechou) no painel da esquerda, e o grupo de pastas inteligentes, continuam assim depois de fechar e abrir o Collector. Cada computador lembra do seu, por catálogo.
+
+### Correções
+- **Possíveis duplicatas: "Melhor qualidade" aparecia cortado, ou nem aparecia**, ao lado de um nome comprido. Agora fica no canto da imagem.
+- **As setas pulavam colunas no mosaico.** Esquerda e direita agora vão para o item ao lado, na coluna vizinha e na mesma altura, em vez do próximo da lista (que podia estar em qualquer coluna).
+
 ## 0.3.0 — 2026-12-06
 
 Find a larger version of a picture, save YouTube videos and texts, and a grid that no longer shakes.

@@ -50,7 +50,7 @@
 ## Marcações
 
 - **Estrelas** de 1 a 5 (teclas 1–5, 0 remove)
-- **Escolhida / Rejeitada** (teclas P / X, U remove)
+- **Favorito** (tecla P, U remove)
 - **Rótulos de cor** (vermelho, amarelo, verde, azul, roxo)
 - **Tags** (podem ser criadas antes de usar, pelo + na barra lateral), **notas** e **URL de origem**
 - **Data de criação** real: câmera (EXIF) → site (Last-Modified) → arquivo
@@ -61,6 +61,21 @@
 - A capa ocupa toda a largura no topo do painel. Rolar sobre a capa dá zoom e arrastar escolhe o enquadramento (guardado na pasta como `coverPos`: "x% y% zoom"); duplo clique volta ao padrão
 - Na barra lateral, uma linha vertical liga a pasta às suas subpastas
 - **Uncategorized** mostra os itens que não estão em nenhuma pasta
+- **Várias pastas e tags de uma vez**: Ctrl/Cmd+clique soma ou tira uma; Shift+clique pega uma sequência. A galeria mostra os itens de **qualquer** uma ou só os que estão em **todas** (botões ao lado da contagem, no topo)
+- Arrastar itens para uma pasta **adiciona** (o item continua onde estava). Com **Shift**, dentro de uma pasta, **move** (sai da pasta aberta). Ao lado do ponteiro aparece o que vai acontecer
+
+## Navegação
+
+- **Esc** volta uma camada por vez: item único → modo foco → modo de seleção → seleção → **o lugar visitado antes** (uma tag aberta a partir de uma pasta volta para a pasta), até Todos os itens. O botão Voltar do mouse faz o mesmo
+- **Setas / WASD**: na grade, o item ao lado e o de cima/baixo; no mosaico, o vizinho **na tela** (a coluna ao lado, na mesma altura), não a ordem da lista
+
+## Modo de seleção
+
+- Botão no topo ou tecla **X**. Clicar marca ou desmarca um item, sem perder os outros (Ctrl/Shift+clique continuam funcionando fora do modo)
+- Só um clique no item desmarca: arrastar, clique direito, clique no vazio, importar e trocar de pasta não mexem nas marcas (dá para juntar itens de várias pastas)
+- Na **grade**, arrastar desenha uma caixa que marca tudo o que toca (só adiciona); a galeria rola sozinha perto das bordas. No mosaico não há caixa
+- Setas movem sem marcar; **Espaço** marca. Duplo clique não abre o item
+- Barra embaixo: quantos estão marcados, selecionar tudo/nada, **Etiqueta…**, **Pasta…**, Favorito, mais ações (nota, rótulo, copiar, exportar), Lixeira e **Concluído** (os itens continuam selecionados)
 - 7 cores (as do Effector). Subpastas sem cor própria usam um tom mais claro da cor da pasta-mãe
 
 ## Possíveis duplicatas
@@ -90,7 +105,7 @@ Combinação livre de filtros:
 - Tipo de arquivo (imagem, vídeo, GIF, formato)
 - **Proporção**: retrato, paisagem, quadrado, panorâmica, ou faixa customizada
 - Resolução
-- **Cor predominante**: famílias de cor, P&B, quente/fria, clara/escura
+- **Aparência** (*Look*): **brilho**, **contraste de luz** (distância entre o L* mais escuro e o mais claro da miniatura, sem 0,05% de cada ponta, ao quadrado), **contraste de cor** (distância média em a*b* entre as cores da paleta, ponderada pelas partes; raiz de d/40) e **saturação** em faixas de 0 a 100 (dois controles; arrastar o meio move a faixa) e **cor** por matiz (faixa de arco-íris, tolerância em graus, quantidade na imagem); tudo se soma. Brilho = luminância média; saturação = croma médio dos pixels (raiz de C/40); cor = soma das partes da paleta com croma ≥ 12 dentro do matiz ± tolerância (qualquer quantidade = ≥ 0,4%). A paleta guarda as cores principais (≥ 2%) e até 3 destaques pequenos e vivos; itens analisados antes (sem `cv: 2`) são reanalisados uma vez a partir da miniatura
 - **Cor exata**: seletor de cor próprio do app, tolerância e **quantidade** na imagem (qualquer, pouco 10%, algum 25%, metade 50%, maioria 75%), calculada pela paleta de cada item
 - Data de importação e data de criação
 - Site de origem

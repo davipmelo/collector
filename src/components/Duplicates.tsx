@@ -4,7 +4,7 @@
 // folders and notes), or the group can be marked as not duplicates.
 
 import { useMemo } from "react";
-import { ChevronLeft, ChevronRight } from "../icons";
+import { ChevronLeft, ChevronRight, Star } from "../icons";
 import { originalUrl, thumbUrl, type Item } from "../api";
 import { dims, formatBytes } from "../filter";
 import { useStore } from "../store";
@@ -23,13 +23,21 @@ function useGroups(visible: Item[]): Item[][] {
   }, [groups, visible]);
 }
 
-function Facts({ item, best }: { item: Item; best: boolean }) {
+/** On the picture's corner, so a long name never pushes it out of sight. */
+function BestBadge() {
+  return (
+    <span className="dup-best" title={t("The largest of the group: the most pixels, then the biggest file")}>
+      <Star size={11} weight="fill" /> {t("Best quality")}
+    </span>
+  );
+}
+
+function Facts({ item }: { item: Item }) {
   const [w, h] = dims(item);
   return (
     <div className="dup-facts">
       <div className="dup-name" title={item.name}>
         {item.name}
-        {best && <span className="dup-best">{t("Best quality")}</span>}
       </div>
       <div className="muted small">
         {w && h ? `${w} × ${h}` : t("Size unknown")} · {formatBytes(item.size)} · {item.ext.toUpperCase()}
@@ -45,6 +53,14 @@ function GroupActions({ group }: { group: Item[] }) {
       {t("Not duplicates")}
     </button>
   );
+}
+
+/** A click on a picture: selects it, or in selection mode marks/unmarks it and keeps the rest. */
+function clickItem(id: string) {
+  const s = useStore.getState();
+  if (!s.selectMode) return s.select([id], id, id);
+  const has = s.selection.includes(id);
+  s.select(has ? s.selection.filter((x) => x !== id) : [...s.selection, id], id, id);
 }
 
 function openItem(id: string) {
@@ -83,17 +99,18 @@ export function DuplicateList({ items }: { items: Item[] }) {
                   <div key={it.id} className={`dup-card ${selection.includes(it.id) ? "selected" : ""}`}>
                     <div
                       className="dup-thumb"
-                      onClick={() => useStore.getState().select([it.id], it.id, it.id)}
-                      onDoubleClick={() => openItem(it.id)}
+                      onClick={() => clickItem(it.id)}
+                      onDoubleClick={() => !useStore.getState().selectMode && openItem(it.id)}
                       onContextMenu={(e) => {
                         e.preventDefault();
-                        useStore.getState().select([it.id], it.id, it.id);
+                        if (!useStore.getState().selectMode) useStore.getState().select([it.id], it.id, it.id);
                         itemMenu(e.clientX, e.clientY, it.id);
                       }}
                     >
                       {src ? <img src={src} alt="" draggable={false} /> : <span className="muted">{it.ext.toUpperCase()}</span>}
+                      {it.id === best?.id && <BestBadge />}
                     </div>
-                    <Facts item={it} best={it.id === best?.id} />
+                    <Facts item={it} />
                     <button className="primary-btn small" onClick={() => keepOne(g, it.id)}>
                       {t("Keep this one")}
                     </button>
@@ -150,8 +167,9 @@ export function DuplicateCompare({ items }: { items: Item[] }) {
             <div key={it.id} className={`dup-compare-card ${it.id === focusId ? "focused" : ""}`}>
               <div className="dup-compare-img" onClick={() => useStore.getState().select([it.id], it.id, it.id)}>
                 {src && <img src={src} alt="" draggable={false} />}
+                {it.id === best?.id && <BestBadge />}
               </div>
-              <Facts item={it} best={it.id === best?.id} />
+              <Facts item={it} />
               <button className="primary-btn small" onClick={() => keepOne(g, it.id)}>
                 {t("Keep this one")}
               </button>

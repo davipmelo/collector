@@ -24,6 +24,7 @@ import { Viewer } from "./components/Viewer";
 import { ContextMenu, DropOverlay, OfflineNotice, Prompt, Settings, TagDialog, Toasts, UpdatePrompt, Welcome } from "./components/Overlays";
 import { useTheme, useWindowTitle } from "./theme";
 import { BinEditor } from "./components/BinEditor";
+import { SelectBar } from "./components/SelectBar";
 import { autoHide, useLayout } from "./layout";
 
 function sourceTitle(src: Source, folders: { id: string; name: string }[], bins: { id: string; name: string }[]) {
@@ -48,6 +49,10 @@ function sourceTitle(src: Source, folders: { id: string; name: string }[], bins:
       return `#${src.tag}`;
     case "bin":
       return bins.find((b) => b.id === src.id)?.name ?? t("Smart Bin");
+    case "multi":
+      return [...src.folders.map((id) => folders.find((f) => f.id === id)?.name ?? t("Folder")), ...src.tags.map((tag) => `#${tag}`)].join(
+        src.mode === "all" ? " & " : " + ",
+      );
   }
 }
 
@@ -174,7 +179,9 @@ function Main() {
       }
       if (mod && k === "a") {
         e.preventDefault();
-        s.select(vis.map((i) => i.id), s.focusId ?? vis[0]?.id ?? null);
+        // In selection mode marks from other places (gathered across folders) are kept.
+        const all = vis.map((i) => i.id);
+        s.select(s.selectMode ? [...new Set([...sel, ...all])] : all, s.focusId ?? vis[0]?.id ?? null);
         return;
       }
       if (mod && k === "z") {
@@ -222,20 +229,32 @@ function Main() {
         s.setPrefs({ showLeft: hidden, showRight: hidden });
         return;
       }
-      // Esc steps back one layer at a time: single view → focus mode → selection → All Items.
-      // (Menus, dialogs, dropdowns, Settings and the cover editor close themselves first.)
+      // Esc steps back one layer at a time: single view → focus mode → selection → the place
+      // visited before (a tag opened from a folder goes back to that folder), and so on up to
+      // All Items. (Menus, dialogs, dropdowns, Settings and the cover editor close themselves first.)
       if (e.key === "Escape") {
         const lay = useLayout.getState();
         if (lay.pinned.left || lay.pinned.right) return lay.unpinAll();
         if (s.view === "single") s.setView("mosaic");
         else if (s.focusMode) s.setFocusMode(false);
+        else if (s.selectMode) s.setSelectMode(false);
         else if (s.selection.length) s.select([], null, null);
-        else if (s.source.kind !== "all") s.setSource({ kind: "all" });
+        else s.goBack();
+        return;
+      }
+      // X: selection mode on or off.
+      if (k === "x") {
+        s.setSelectMode(!s.selectMode);
         return;
       }
       // Space is for panning a zoomed image (held), not for switching views: that is G and E.
+      // In selection mode it marks or unmarks the item the arrows are on.
       if (e.key === " ") {
         e.preventDefault();
+        if (s.selectMode && s.view === "mosaic" && s.focusId) {
+          const id = s.focusId;
+          s.select(sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id], id, id);
+        }
         return;
       }
       if (k === "f") return s.setFocusMode(!s.focusMode);
@@ -264,10 +283,11 @@ function Main() {
         if (!vis.length) return;
         const d = dirKey === "ArrowRight" || dirKey === "ArrowDown" ? 1 : -1;
         const i = vis.findIndex((it) => it.id === s.focusId);
-        const vertical = dirKey === "ArrowUp" || dirKey === "ArrowDown";
         let next = vis[i < 0 ? 0 : Math.min(vis.length - 1, Math.max(0, i + d))];
-        if (vertical && i >= 0 && s.view !== "single" && galleryNav.vertical) {
-          const id = galleryNav.vertical(vis[i].id, d as 1 | -1);
+        // In the gallery, the item that is that way on screen; in the single view, list order.
+        if (i >= 0 && s.view !== "single" && galleryNav.move) {
+          const dir = ({ ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" } as const)[dirKey];
+          const id = galleryNav.move(vis[i].id, dir);
           if (!id) return;
           next = vis.find((it) => it.id === id) ?? next;
         }
@@ -275,7 +295,11 @@ function Main() {
           const order = vis.map((x) => x.id);
           const a = order.indexOf(s.anchor),
             b = order.indexOf(next.id);
-          s.select(order.slice(Math.min(a, b), Math.max(a, b) + 1), next.id, s.anchor);
+          const range = order.slice(Math.min(a, b), Math.max(a, b) + 1);
+          s.select(s.selectMode ? [...new Set([...sel, ...range])] : range, next.id, s.anchor);
+        } else if (s.selectMode && s.view === "mosaic") {
+          // Selection mode: the arrows only move; Space marks.
+          useStore.setState({ focusId: next.id, anchor: next.id });
         } else s.select([next.id], next.id, next.id);
         return;
       }
@@ -298,7 +322,19 @@ function Main() {
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // The mouse's Back button goes back too: out of the single view, then to the place before.
+    const onMouseBack = (e: MouseEvent) => {
+      if (e.button !== 3) return;
+      e.preventDefault();
+      const s = useStore.getState();
+      if (s.view === "single") s.setView("mosaic");
+      else s.goBack();
+    };
+    window.addEventListener("mouseup", onMouseBack);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mouseup", onMouseBack);
+    };
   }, []);
 
   const focusMode = useStore((s) => s.focusMode);
@@ -397,6 +433,7 @@ function Main() {
               }
             />
           )}
+          <SelectBar />
         </div>
         <DropOverlay />
       </main>

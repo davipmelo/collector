@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Heart, ImageOff, Play, Tag } from "../icons";
+import { CheckCircle, Heart, ImageOff, Play, Tag } from "../icons";
 import { originalUrl, thumbUrl, type Item, type LibInfo } from "../api";
 import { aspectLabel, dims, formatBytes, formatDuration } from "../filter";
 import { useStore, type Playback } from "../store";
@@ -88,11 +88,14 @@ interface Pos {
 }
 
 /**
- * Moving up and down with the keyboard: the item right above or below one, as laid out on
- * screen (in the grid, the same column one row away; in the mosaic, the neighbour in the same
- * column). The gallery fills this in; null when there is none that way.
+ * Moving with the keyboard, by what is on screen. Up/down: the item right above or below (in the
+ * grid, the same column one row away; in the mosaic, the neighbour in the same column).
+ * Left/right: in the grid, the previous/next item; in the mosaic, the item beside it in the next
+ * column, at the same height (list order would hop between columns, since each item goes into
+ * whichever column is shortest). The gallery fills this in; null when there is none that way.
  */
-export const galleryNav: { vertical: ((id: string, dir: 1 | -1) => string | null) | null } = { vertical: null };
+export type NavDir = "up" | "down" | "left" | "right";
+export const galleryNav: { move: ((id: string, dir: NavDir) => string | null) | null } = { move: null };
 
 export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -110,6 +113,8 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
   const focusId = useStore((s) => s.focusId);
   const thumbVersion = useStore((s) => s.thumbVersion);
   const selected = useMemo(() => new Set(selection), [selection]);
+  const selectMode = useStore((s) => s.selectMode);
+  const [marquee, setMarquee] = useState<Pos | null>(null);
   const source = useStore((s) => s.source);
   const scrollKey = JSON.stringify(source);
   const restoredKey = useRef<string | null>(null);
@@ -184,16 +189,37 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
 
   useEffect(() => {
     if (hidden) return;
-    galleryNav.vertical = (id, dir) => {
+    galleryNav.move = (id, dir) => {
       const i = items.findIndex((it) => it.id === id);
       const p = layout.pos[i];
       if (!p) return null;
+      if (dir === "left" || dir === "right") {
+        const d = dir === "right" ? 1 : -1;
+        if (square) return items[i + d]?.id ?? null;
+        // The column beside this one; there, the item covering this one's middle height,
+        // or failing that the nearest one.
+        const step = p.w + GAP;
+        const x = p.x + d * step;
+        const cy = p.y + p.h / 2;
+        let best = -1;
+        let bestD = Infinity;
+        layout.pos.forEach((q, j) => {
+          if (Math.abs(q.x - x) > step / 2) return;
+          const dist = cy >= q.y && cy <= q.y + q.h ? 0 : Math.min(Math.abs(q.y - cy), Math.abs(q.y + q.h - cy));
+          if (dist < bestD) {
+            bestD = dist;
+            best = j;
+          }
+        });
+        return best >= 0 ? items[best].id : null;
+      }
+      const vd = dir === "down" ? 1 : -1;
       const cx = p.x + p.w / 2;
       let best = -1;
       let bestD = Infinity;
       layout.pos.forEach((q, j) => {
         if (j === i || cx < q.x - 1 || cx > q.x + q.w + 1) return;
-        const d = dir === 1 ? q.y - (p.y + p.h) : p.y - (q.y + q.h);
+        const d = vd === 1 ? q.y - (p.y + p.h) : p.y - (q.y + q.h);
         if (d > -2 && d < bestD) {
           bestD = d;
           best = j;
@@ -202,9 +228,9 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
       return best >= 0 ? items[best].id : null;
     };
     return () => {
-      galleryNav.vertical = null;
+      galleryNav.move = null;
     };
-  }, [items, layout, hidden]);
+  }, [items, layout, hidden, square, GAP]);
   useLayoutEffect(() => {
     const el = ref.current;
     const a = anchor.current;
@@ -279,13 +305,16 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
     (e: React.MouseEvent, id: string) => {
       const s = useStore.getState();
       const order = items.map((i) => i.id);
+      // In selection mode a plain click works like Ctrl+click: it marks or unmarks one item, and
+      // the others stay marked (a slip of the mouse can't lose them).
+      const adding = e.ctrlKey || e.metaKey || s.selectMode;
       if (e.shiftKey && s.anchor && order.includes(s.anchor)) {
         const a = order.indexOf(s.anchor),
           b = order.indexOf(id);
         const range = order.slice(Math.min(a, b), Math.max(a, b) + 1);
-        const base = e.ctrlKey || e.metaKey ? s.selection.filter((x) => !range.includes(x)) : [];
+        const base = adding ? s.selection.filter((x) => !range.includes(x)) : [];
         s.select([...base, ...range], id, s.anchor);
-      } else if (e.ctrlKey || e.metaKey) {
+      } else if (adding) {
         const has = s.selection.includes(id);
         const next = has ? s.selection.filter((x) => x !== id) : [...s.selection, id];
         s.select(next, has ? (next[next.length - 1] ?? null) : id, id);
@@ -298,22 +327,100 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
 
   const onOpen = useCallback((id: string) => {
     const s = useStore.getState();
+    // A double click in selection mode is just two clicks (mark, unmark), not "open".
+    if (s.selectMode) return;
     s.select([id], id, id);
     s.setView("single");
   }, []);
+
+  /**
+   * Selection mode in the grid: pressing and dragging draws a box, and every square it touches
+   * gets marked. It only ever adds: unmarking is a click on the item, so a box can't lose marks.
+   * Near the top or bottom edge the gallery scrolls on its own. A press that doesn't move is an
+   * ordinary click.
+   */
+  const live = useRef({ items, layout });
+  live.current = { items, layout };
+  // Stable (it reads the layout through `live`), so the memoized tiles don't redraw while a box is drawn.
+  const startMarquee = useCallback((e: React.PointerEvent, fromId: string | null) => {
+    const el = ref.current;
+    if (!el) return;
+    const s0 = useStore.getState();
+    const base = new Set(s0.selection);
+    const at = (cx: number, cy: number) => {
+      const r = el.getBoundingClientRect();
+      return { x: cx - r.left - PAD + el.scrollLeft, y: cy - r.top - PAD + el.scrollTop };
+    };
+    const start = at(e.clientX, e.clientY);
+    let last = { x: e.clientX, y: e.clientY };
+    let moved = false;
+    let raf = 0;
+    const update = () => {
+      const p = at(last.x, last.y);
+      const box = { x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) };
+      setMarquee(box);
+      const { items: its, layout: lay } = live.current;
+      const next = new Set(base);
+      lay.pos.forEach((q, i) => {
+        if (q.x > box.x + box.w || q.x + q.w < box.x || q.y > box.y + box.h || q.y + q.h < box.y) return;
+        next.add(its[i].id);
+      });
+      const st = useStore.getState();
+      st.select([...next], fromId ?? st.focusId, fromId ?? st.anchor);
+    };
+    const tick = () => {
+      raf = 0;
+      if (!moved) return;
+      const r = el.getBoundingClientRect();
+      const edge = 48;
+      const dy = last.y < r.top + edge ? -(r.top + edge - last.y) : last.y > r.bottom - edge ? last.y - (r.bottom - edge) : 0;
+      if (dy) {
+        el.scrollTop += Math.max(-30, Math.min(30, dy / 2));
+        update();
+        raf = requestAnimationFrame(tick);
+      }
+    };
+    const move = (ev: PointerEvent) => {
+      last = { x: ev.clientX, y: ev.clientY };
+      if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 6) return;
+      moved = true;
+      update();
+      if (!raf) raf = requestAnimationFrame(tick);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      cancelAnimationFrame(raf);
+      setMarquee(null);
+      if (moved) {
+        // The press ended a box, not a click: the click that follows must not toggle a square.
+        const stop = (ev: Event) => ev.stopPropagation();
+        window.addEventListener("click", stop, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener("click", stop, true), 0);
+      }
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+  }, []);
+  const boxSelect = selectMode && square;
 
   if (!items.length) return null;
 
   return (
     <div
-      className={`mosaic ${hidden ? "under" : ""} ${square ? "grid" : ""}`}
+      className={`mosaic ${hidden ? "under" : ""} ${square ? "grid" : ""} ${selectMode ? "select-mode" : ""}`}
       ref={ref}
       aria-hidden={hidden || undefined}
       style={{ "--tile-radius": `${radius}px` } as React.CSSProperties}
       onScroll={onScroll}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains("mosaic-inner"))
-          useStore.getState().select([], null, null);
+        const empty = e.target === e.currentTarget || (e.target as HTMLElement).classList.contains("mosaic-inner");
+        // In selection mode a click on empty space keeps the marks.
+        if (empty && !useStore.getState().selectMode) useStore.getState().select([], null, null);
+      }}
+      onPointerDown={(e) => {
+        const empty = e.target === e.currentTarget || (e.target as HTMLElement).classList.contains("mosaic-inner");
+        if (boxSelect && empty && e.button === 0) startMarquee(e, null);
       }}
     >
       <div className="mosaic-inner" style={{ height: layout.total + PAD * 2 }}>
@@ -337,9 +444,14 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
               onOpen={onOpen}
               info={info}
               square={square}
+              selectMode={selectMode}
+              onPress={boxSelect ? startMarquee : undefined}
             />
           );
         })}
+        {marquee && (
+          <div className="marquee" style={{ transform: `translate(${marquee.x + PAD}px, ${marquee.y + PAD}px)`, width: marquee.w, height: marquee.h }} />
+        )}
       </div>
     </div>
   );
@@ -356,7 +468,9 @@ function watchDrag(id: string, x: number, y: number) {
     if (Math.hypot(e.clientX - x, e.clientY - y) <= 8) return;
     stop();
     const s = useStore.getState();
-    if (!s.selection.includes(id)) s.select([id], id, id);
+    // In selection mode dragging never changes the marks: a marked item takes the others along,
+    // an unmarked one goes alone.
+    if (!s.selectMode && !s.selection.includes(id)) s.select([id], id, id);
     dragItems(targetIds(id), e.clientX, e.clientY);
   };
   const stop = () => {
@@ -381,9 +495,13 @@ interface TileProps {
   info: number;
   /** In the grid (squares), not the mosaic. */
   square: boolean;
+  /** Selection mode: every tile shows a check circle. */
+  selectMode: boolean;
+  /** Pressing the tile starts a selection box instead of a drag (selection mode, grid). */
+  onPress?: (e: React.PointerEvent, id: string) => void;
 }
 
-const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, focused, thumbVersion, onClick, onOpen, info, square }: TileProps) {
+const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, focused, thumbVersion, onClick, onOpen, info, square, selectMode, onPress }: TileProps) {
   const [hover, setHover] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [thumbVersion]);
@@ -424,19 +542,25 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       onPointerDown={(e) => {
-        if (e.button === 0) watchDrag(item.id, e.clientX, e.clientY);
+        if (e.button !== 0) return;
+        if (onPress) onPress(e, item.id);
+        else watchDrag(item.id, e.clientX, e.clientY);
       }}
       onClick={(e) => onClick(e, item.id)}
       onDoubleClick={() => onOpen(item.id)}
       onContextMenu={(e) => {
         e.preventDefault();
         const s = useStore.getState();
-        if (!s.selection.includes(item.id)) s.select([item.id], item.id, item.id);
+        // In selection mode the menu acts on the clicked item alone (if unmarked) without touching the marks.
+        if (!s.selectMode && !s.selection.includes(item.id)) s.select([item.id], item.id, item.id);
         itemMenu(e.clientX, e.clientY, item.id);
       }}
     >
       <div className="tile-media" style={info ? { height: pos.w } : undefined}>
       {content}
+      {selectMode && (
+        <span className={`tile-check ${selected ? "on" : ""}`}>{selected && <CheckCircle size={22} weight="fill" />}</span>
+      )}
       <div className="tile-badges">
         {item.kind === "video" && (
           <span className="badge">

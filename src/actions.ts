@@ -30,7 +30,8 @@ export interface MenuEntry {
 }
 
 interface UiState {
-  menu: { x: number; y: number; entries: MenuEntry[] } | null;
+  /** above: the menu ends at y instead of starting there (menus opened from a bar at the bottom). */
+  menu: { x: number; y: number; entries: MenuEntry[]; above?: boolean } | null;
   prompt: { title: string; value: string; confirm: string; onSubmit: (v: string) => void; suggest?: () => string[] } | null;
   openMenu(x: number, y: number, entries: MenuEntry[]): void;
   closeMenu(): void;
@@ -45,10 +46,21 @@ interface UiState {
   openBinEditor(v: { id: string | null } | null): void;
 }
 
+let menuAbove = false;
+/** Menus opened while `fn` runs end at the given point instead of starting there. */
+export function openingAbove(fn: () => void) {
+  menuAbove = true;
+  try {
+    fn();
+  } finally {
+    menuAbove = false;
+  }
+}
+
 export const useUi = create<UiState>((set) => ({
   menu: null,
   prompt: null,
-  openMenu: (x, y, entries) => set({ menu: { x, y, entries } }),
+  openMenu: (x, y, entries) => set({ menu: { x, y, entries, above: menuAbove } }),
   closeMenu: () => set({ menu: null }),
   askText: (title, value, confirm, onSubmit, suggest) => set({ prompt: { title, value, confirm, onSubmit, suggest } }),
   closePrompt: () => set({ prompt: null }),
@@ -119,6 +131,9 @@ export async function copySmart(ids: string[]) {
 let visibleOrder: string[] = [];
 export function setVisibleOrder(ids: string[]) {
   visibleOrder = ids;
+}
+export function getVisibleOrder() {
+  return visibleOrder;
 }
 
 /**

@@ -45,6 +45,15 @@ export function useInSource(): (it: Item) => boolean {
       const tree = subtree(source.id, folders);
       return (it) => it.deletedAt === null && it.folders.some((f) => tree.has(f));
     }
+    // Several folders and tags: with subfolders shown, each folder counts with everything under it.
+    if (source.kind === "multi" && withSubfolders && source.folders.length) {
+      const trees = source.folders.map((id) => subtree(id, folders));
+      return (it) => {
+        if (it.deletedAt !== null) return false;
+        const tests = [...trees.map((tr) => it.folders.some((f) => tr.has(f))), ...source.tags.map((tag) => it.tags.includes(tag))];
+        return source.mode === "all" ? tests.every(Boolean) : tests.some(Boolean);
+      };
+    }
     return (it) => inSource(it, source, null, now);
   }, [source, groups, withSubfolders, folders, bins]);
 }

@@ -723,6 +723,72 @@ async fn set_client_media(
     .map_err(err)?
 }
 
+/// Analyze again, from their thumbnails, the colors of items analyzed by an older version, a
+/// batch at a time: the catalog is locked only to list a batch and to save it, never while
+/// images are read. The new values go into the log, so other computers get them without
+/// redoing the work. Returns how many items were updated.
+#[tauri::command]
+async fn refresh_colors(app: AppHandle) -> Res<usize> {
+    tauri::async_runtime::spawn_blocking(move || -> Res<usize> {
+        let state = app.state::<AppState>();
+        let lib_id = state.with_lib(|l| Ok(l.id.clone()))?;
+        let mut done = 0;
+        // Items whose thumbnail could not be read: skipped until the next start.
+        let mut failed: std::collections::HashSet<String> = Default::default();
+        loop {
+            let batch = state.with_lib(|l| {
+                if l.id != lib_id {
+                    return Ok(None);
+                }
+                Ok(Some(l.stale_colors(failed.len() + 40)?))
+            })?;
+            let Some(batch) = batch else { break };
+            let batch: Vec<_> = batch.into_iter().filter(|(id, _)| !failed.contains(id)).collect();
+            if batch.is_empty() {
+                break;
+            }
+            let failed_before = failed.len();
+            let mut fresh = Vec::new();
+            for (id, m) in batch {
+                let dir = state.with_lib(|l| Ok(l.item_dir(&id)))?;
+                let thumb = dir.join(format!("thumb.{}", m["thumb"].as_str().unwrap_or("jpg")));
+                match media::reanalyze_colors(&thumb, &m) {
+                    Ok(v) => fresh.push((id, m, v)),
+                    Err(_) => {
+                        failed.insert(id);
+                    }
+                }
+            }
+            let n = state.with_lib(|l| {
+                if l.id != lib_id {
+                    return Ok(0);
+                }
+                let mut ops = Vec::new();
+                for (id, before, after) in fresh {
+                    // Changed meanwhile (replaced with a larger file, say): leave it to the next round.
+                    if l.media_of(&id)?.as_ref() != Some(&before) {
+                        continue;
+                    }
+                    ops.push(l.op("set", "item", &id, Some("media"), after));
+                }
+                let n = ops.len();
+                l.commit(ops)?;
+                Ok(n)
+            })?;
+            done += n;
+            if n == 0 && failed.len() == failed_before {
+                // Nothing could be saved (all changed meanwhile, or another catalog is open):
+                // the rest waits for the next start.
+                break;
+            }
+            let _ = app.emit("colors-progress", done);
+        }
+        Ok(done)
+    })
+    .await
+    .map_err(err)?
+}
+
 #[tauri::command]
 async fn copy_image(app: AppHandle, id: String) -> Res<()> {
     tauri::async_runtime::spawn_blocking(move || -> Res<()> {
@@ -1017,6 +1083,7 @@ pub fn run() {
             export_zip,
             pending_media,
             set_client_media,
+            refresh_colors,
             copy_image,
             copy_png,
             save_drag_icon,

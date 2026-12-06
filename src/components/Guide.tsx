@@ -147,6 +147,10 @@ function pages(): Page[] {
           <span>{t("Favorite (U removes it)")}</span>
           <Keys k={["6", "–", "9"]} />
           <span>{t("Color labels")}</span>
+          <Keys k={["X"]} />
+          <span>{t("Selection mode")}</span>
+          <Keys k={["Esc"]} />
+          <span>{t("Back to where you were")}</span>
           <Keys k={["F"]} />
           <span>{t("Only the pictures (Tab hides the panels)")}</span>
           <Keys k={[mod, "F"]} />

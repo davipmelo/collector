@@ -175,11 +175,33 @@ async function processOne(lib: LibInfo, id: string, ext: string) {
 /** Previews that could not be redone this session: not tried again until the next start. */
 const failed = new Set<string>();
 
-/** Make previews for every item that still lacks one. */
+/** Make previews for every item that still lacks one, then bring old color analyses up to date. */
 export async function processPending() {
   if (running) return;
   running = true;
   try {
+    await makePreviews();
+    await refreshColors();
+  } finally {
+    running = false;
+  }
+}
+
+/** Colors analyzed by an older version are analyzed again, once, from the thumbnails (in the
+ * background, a batch at a time); the results sync to the other computers through the log. */
+async function refreshColors() {
+  const lib = useStore.getState().lib;
+  if (!lib) return;
+  try {
+    const n = await api.refreshColors();
+    if (n && useStore.getState().lib?.id === lib.id) await useStore.getState().reload();
+  } catch (e) {
+    console.warn("color refresh", e);
+  }
+}
+
+async function makePreviews() {
+  {
     for (let round = 0; round < 3; round++) {
       const lib = useStore.getState().lib;
       if (!lib) return;
@@ -191,8 +213,6 @@ export async function processPending() {
       }
       await useStore.getState().reload();
     }
-  } finally {
-    running = false;
   }
 }
 

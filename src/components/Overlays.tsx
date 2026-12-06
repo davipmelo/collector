@@ -41,7 +41,7 @@ export function ContextMenu() {
     const r = ref.current.getBoundingClientRect();
     setPos({
       x: Math.min(menu.x, window.innerWidth - r.width - 8),
-      y: Math.min(menu.y, window.innerHeight - r.height - 8),
+      y: Math.max(8, menu.above ? menu.y - r.height : Math.min(menu.y, window.innerHeight - r.height - 8)),
     });
   }, [menu]);
 

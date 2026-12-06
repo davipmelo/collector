@@ -13,6 +13,13 @@ export interface Media {
   palette?: [string, number][];
   fam?: Record<string, number>;
   lum?: number;
+  /** Lightness of the darkest and lightest parts (3rd and 97th percentile), 0–1. */
+  lo?: number;
+  hi?: number;
+  /** Average chroma of all pixels (Lab units). */
+  chroma?: number;
+  /** Version of the color analysis (2 = the fields above). */
+  cv?: number;
   phash?: string;
   exif?: Record<string, string> | null;
   error?: boolean;
@@ -161,6 +168,7 @@ export const api = {
     invoke<ImportReport>("upload_finish", { files, folderId }),
   exportZip: (ids: string[], dest: string) => invoke<number>("export_zip", { ids, dest }),
   pendingMedia: () => invoke<[string, string][]>("pending_media"),
+  refreshColors: () => invoke<number>("refresh_colors"),
   setClientMedia: (id: string, thumb: string | null, width: number, height: number, duration: number | null, colors: string | null = null) =>
     invoke<void>("set_client_media", { id, thumb, colors, width, height, duration }),
   copyImage: (id: string) => invoke<void>("copy_image", { id }),

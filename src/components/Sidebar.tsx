@@ -29,6 +29,57 @@ import { FOLDER_COLORS, folderColor } from "../folderColor";
 import { useDrop } from "./dropState";
 import { t } from "../i18n";
 
+// ----- picking several folders and tags (Ctrl/Cmd adds or removes one, Shift a run) -----
+
+type Pick = { type: "folder"; id: string } | { type: "tag"; tag: string };
+const samePick = (a: Pick, b: Pick) => (a.type === "folder" ? b.type === "folder" && a.id === b.id : b.type === "tag" && a.tag === b.tag);
+/** The folders and tags making up the open place. */
+function picksOf(src: Source): Pick[] {
+  if (src.kind === "folder") return [{ type: "folder", id: src.id }];
+  if (src.kind === "tag") return [{ type: "tag", tag: src.tag }];
+  if (src.kind === "multi") return [...src.folders.map((id) => ({ type: "folder" as const, id })), ...src.tags.map((tag) => ({ type: "tag" as const, tag }))];
+  return [];
+}
+function sourceOf(picks: Pick[], mode: "any" | "all"): Source {
+  if (!picks.length) return { kind: "all" };
+  if (picks.length === 1) return picks[0].type === "folder" ? { kind: "folder", id: picks[0].id } : { kind: "tag", tag: picks[0].tag };
+  return {
+    kind: "multi",
+    folders: picks.flatMap((p) => (p.type === "folder" ? [p.id] : [])),
+    tags: picks.flatMap((p) => (p.type === "tag" ? [p.tag] : [])),
+    mode,
+  };
+}
+/** The last folder or tag clicked: where a Shift+click run starts. */
+let pickAnchor: Pick | null = null;
+/** Folders and tags in the order the left panel shows them (Shift+click takes the ones between). */
+const shownOrder: { folder: Pick[]; tag: Pick[] } = { folder: [], tag: [] };
+
+function pickClick(e: React.MouseEvent, p: Pick) {
+  const s = useStore.getState();
+  const mode = s.source.kind === "multi" ? s.source.mode : "any";
+  const cur = picksOf(s.source);
+  if (e.ctrlKey || e.metaKey) {
+    const next = cur.some((x) => samePick(x, p)) ? cur.filter((x) => !samePick(x, p)) : [...cur, p];
+    pickAnchor = p;
+    s.setSource(sourceOf(next, mode));
+    return;
+  }
+  if (e.shiftKey && pickAnchor && pickAnchor.type === p.type) {
+    const order = shownOrder[p.type];
+    const a = order.findIndex((x) => samePick(x, pickAnchor!));
+    const b = order.findIndex((x) => samePick(x, p));
+    if (a >= 0 && b >= 0) {
+      const run = order.slice(Math.min(a, b), Math.max(a, b) + 1);
+      // The run replaces the picks of its kind; picks of the other kind stay.
+      s.setSource(sourceOf([...cur.filter((x) => x.type !== p.type), ...run], mode));
+      return;
+    }
+  }
+  pickAnchor = p;
+  s.setSource(sourceOf([p], mode));
+}
+
 function same(a: Source, b: Source) {
   if (a.kind !== b.kind) return false;
   if (a.kind === "folder" && b.kind === "folder") return a.id === b.id;
@@ -45,6 +96,7 @@ function NavItem({
   extra,
   drop,
   hint,
+  pick,
 }: {
   icon: React.ReactNode;
   label: string;
@@ -55,16 +107,18 @@ function NavItem({
   drop?: string;
   /** What this list holds, shown on hover. */
   hint?: string;
+  /** A tag: Ctrl/Shift+click picks several. */
+  pick?: Pick;
 }) {
   const current = useStore((s) => s.source);
   const dropOn = useDrop((s) => (drop ? s.target === drop : false));
-  const active = same(current, source);
+  const active = pick ? picksOf(current).some((x) => samePick(x, pick)) : same(current, source);
   return (
     <div
       className={`nav-item ${active ? "active" : ""} ${dropOn ? "drop" : ""}`}
       data-drop={drop}
       title={hint}
-      onClick={() => useStore.getState().setSource(source)}
+      onClick={(e) => (pick ? pickClick(e, pick) : useStore.getState().setSource(source))}
     >
       <span className="nav-icon">{icon}</span>
       <span className="nav-label">{label}</span>
@@ -161,6 +215,19 @@ export function Sidebar() {
       .sort((a, b) => a[0].localeCompare(b[0]));
   }, [counts.tags, declaredTags, tagQuery]);
   const tagTotal = new Set([...counts.tags.keys(), ...declaredTags]).size;
+
+  // What Shift+click runs over: the folders as shown (open ones with their subfolders), and the tags.
+  const expandedMap = useStore((s) => s.expanded);
+  const flat: Pick[] = [];
+  const walk = (parent: string | null) => {
+    for (const f of children.tree.get(parent) ?? []) {
+      flat.push({ type: "folder", id: f.id });
+      if (expandedMap[f.id]) walk(f.id);
+    }
+  };
+  walk(null);
+  shownOrder.folder = flat;
+  shownOrder.tag = tagList.map(([tag]) => ({ type: "tag", tag }));
 
   return (
     <aside className="sidebar left">
@@ -293,7 +360,7 @@ export function Sidebar() {
                 tagMenu(e.clientX, e.clientY, t);
               }}
             >
-              <NavItem icon={<Tag size={14} />} label={t} count={n} source={{ kind: "tag", tag: t }} drop={`tag:${t}`} />
+              <NavItem icon={<Tag size={14} />} label={t} count={n} source={{ kind: "tag", tag: t }} drop={`tag:${t}`} pick={{ type: "tag", tag: t }} />
             </div>
           ))}
           {!tagTotal && <div className="side-note">{t("Tags you add to items show up here. Use + to create one now.")}</div>}
@@ -388,14 +455,14 @@ function FolderRow({
   const current = useStore((s) => s.source);
   const dropOn = useDrop((s) => s.target === `folder:${folder.id}`);
   const kids = tree.get(folder.id) ?? [];
-  const active = current.kind === "folder" && current.id === folder.id;
+  const active = (current.kind === "folder" && current.id === folder.id) || (current.kind === "multi" && current.folders.includes(folder.id));
   return (
     <>
       <div
         className={`nav-item folder ${active ? "active" : ""} ${dropOn ? "drop" : ""}`}
         style={{ paddingLeft: 10 + depth * 14 }}
         data-drop={`folder:${folder.id}`}
-        onClick={() => useStore.getState().setSource({ kind: "folder", id: folder.id })}
+        onClick={(e) => pickClick(e, { type: "folder", id: folder.id })}
         onContextMenu={(e) => {
           e.preventDefault();
           folderMenu(e.clientX, e.clientY, folder.id, folder.name);

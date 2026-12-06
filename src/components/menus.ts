@@ -168,6 +168,28 @@ export function itemMenu(x: number, y: number, clickedId: string) {
   useUi.getState().openMenu(x, y, entries);
 }
 
+/** "Add to folder" for several items at once (the selection bar's Folder button). */
+export function folderPickMenu(x: number, y: number, ids: string[]) {
+  const s = useStore.getState();
+  const items = itemsByIds(ids);
+  const inAll = (fid: string) => items.every((it) => it.folders.includes(fid));
+  useUi.getState().openMenu(x, y, [
+    { label: t("New Folder with Selection…"), onClick: () => newFolderWith(ids) },
+    ...(s.folders.length ? [{ divider: true } as MenuEntry] : []),
+    ...folderEntries((fid) => {
+      const name = s.folders.find((f) => f.id === fid)?.name ?? "";
+      const on = !inAll(fid);
+      s.change(ids, `folder:${fid}`, on);
+      s.toast(
+        on
+          ? tn(ids.length, "Added the item to “{name}”", "Added {n} items to “{name}”", { name })
+          : tn(ids.length, "Removed the item from “{name}”", "Removed {n} items from “{name}”", { name }),
+        "ok",
+      );
+    }, inAll),
+  ]);
+}
+
 function newFolderWith(ids: string[]) {
   useUi.getState().askText(t("New folder with selection"), "", t("Create"), async (name) => {
     const s = useStore.getState();

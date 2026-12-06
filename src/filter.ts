@@ -16,9 +16,6 @@ export const FAMILIES: { key: string; label: string; color: string }[] = [
   { key: "white", get label() { return t("White"); }, color: "#f4f4f5" },
 ];
 
-const HUES = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown"];
-const WARM = ["red", "orange", "yellow", "brown", "pink"];
-const COOL = ["green", "teal", "blue", "purple"];
 
 export const LABELS: { key: string; label: string; color: string }[] = [
   { key: "red", get label() { return t("Red"); }, color: "#ef4444" },
@@ -29,7 +26,6 @@ export const LABELS: { key: string; label: string; color: string }[] = [
 ];
 
 export type Orientation = "portrait" | "landscape" | "square" | "panorama";
-export type Tone = "bw" | "color" | "warm" | "cool" | "light" | "dark";
 export type Source =
   | { kind: "all" }
   | { kind: "uncategorized" }
@@ -40,7 +36,9 @@ export type Source =
   | { kind: "trash" }
   | { kind: "folder"; id: string }
   | { kind: "tag"; tag: string }
-  | { kind: "bin"; id: string };
+  | { kind: "bin"; id: string }
+  /** Several folders and tags picked with Ctrl/Shift in the left panel: items in any of them, or in all. */
+  | { kind: "multi"; folders: string[]; tags: string[]; mode: "any" | "all" };
 
 export interface Filters {
   text: string;
@@ -51,12 +49,20 @@ export interface Filters {
   labels: string[];
   kinds: Kind[];
   orientations: Orientation[];
-  colors: string[];
-  colorHex: string | null;
-  colorTolerance: number;
-  /** Minimum share of the image (0-1) the exact color must cover; 0 = any amount. */
+  /** Look: a color by its hue, 0–360 (red 0, yellow 60, green 120, blue 240…); null = any color. */
+  hue: number | null;
+  /** How far from that hue still counts, in degrees either side. */
+  hueRange: number;
+  /** Minimum share of the image (0-1) that color must cover; 0 = it just has to be there. */
   colorAmount: number;
-  tones: Tone[];
+  /** Look: how light the image is, as a span of 0 (black) to 100 (white). [0, 100] = any. */
+  brightness: [number, number];
+  /** Look: how colorful the image is, 0 (gray) to 100 (vivid). [0, 100] = any. */
+  saturation: [number, number];
+  /** Look: how far apart its darks and lights are, 0 (flat) to 100 (strong). [0, 100] = any. */
+  contrast: [number, number];
+  /** Look: how far apart its colors are, 0 (one color, or none) to 100 (strong). [0, 100] = any. */
+  colorContrast: [number, number];
   tags: string[];
   tagMode: "any" | "all";
   minWidth: number | null;
@@ -71,11 +77,13 @@ export const emptyFilters: Filters = {
   labels: [],
   kinds: [],
   orientations: [],
-  colors: [],
-  colorHex: null,
-  colorTolerance: 20,
+  hue: null,
+  hueRange: 20,
   colorAmount: 0,
-  tones: [],
+  brightness: [0, 100],
+  saturation: [0, 100],
+  contrast: [0, 100],
+  colorContrast: [0, 100],
   tags: [],
   tagMode: "any",
   minWidth: null,
@@ -90,12 +98,20 @@ export function activeFilterCount(f: Filters) {
   if (f.labels.length) n++;
   if (f.kinds.length) n++;
   if (f.orientations.length) n++;
-  if (f.colors.length || f.colorHex) n++;
-  if (f.tones.length) n++;
+  if (f.hue !== null) n++;
+  if (isSpan(f.brightness)) n++;
+  if (isSpan(f.saturation)) n++;
+  if (isSpan(f.contrast)) n++;
+  if (isSpan(f.colorContrast)) n++;
   if (f.tags.length) n++;
   if (f.minWidth) n++;
   if (f.site.trim()) n++;
   return n;
+}
+
+/** A brightness or saturation span that actually narrows things down (not 0–100). */
+export function isSpan(v: [number, number]) {
+  return v[0] > 0 || v[1] < 100;
 }
 
 export type SortKey = "imported" | "created" | "rating" | "name" | "size" | "random";
@@ -161,31 +177,127 @@ function labOf(hex: string) {
   return v;
 }
 
-function share(it: Item, keys: string[]) {
-  const fam = it.media?.fam;
-  if (!fam) return 0;
+/** How light an image is, 0–100 (its average luminance). Null before the image is analyzed. */
+export function brightnessOf(it: Item): number | null {
+  const l = it.media?.lum;
+  return typeof l === "number" ? Math.round(l * 100) : null;
+}
+
+const satCache = new WeakMap<object, number>();
+/**
+ * How colorful an image is, 0–100: the average chroma of its pixels (or, for items analyzed
+ * before 0.3.1, of its palette colors weighted by share). The square root spreads the usual
+ * range (most pictures are fairly muted) over the scale: a black-and-white photo is 0, a typical
+ * photo 30–50, a vivid poster 80+.
+ */
+export function saturationOf(it: Item): number | null {
+  const ch = it.media?.chroma;
+  if (typeof ch === "number") return Math.round(Math.min(1, Math.sqrt(ch / 40)) * 100);
+  const pal = it.media?.palette;
+  if (!pal?.length) return null;
+  const known = satCache.get(pal);
+  if (known !== undefined) return known;
+  let c = 0,
+    total = 0;
+  for (const [hex, share] of pal) {
+    const [, a, b] = labOf(hex);
+    c += Math.hypot(a, b) * share;
+    total += share;
+  }
+  const v = Math.round(Math.min(1, Math.sqrt(c / (total || 1) / 40)) * 100);
+  satCache.set(pal, v);
+  return v;
+}
+
+const conCache = new WeakMap<object, number>();
+/**
+ * How contrasted an image is, 0–100: the distance in lightness (L*) between its darkest and
+ * lightest parts, measured on the whole thumbnail (so a thin lightning bolt counts), leaving out
+ * only stray pixels; then squared to spread the scale. Black type on white paper is about 95, a
+ * misty photo 10–30, a typical picture around 85.
+ * Items analyzed before 0.3.1 (until they are analyzed again) use how spread out the lightness
+ * of their palette colors is instead.
+ */
+export function contrastOf(it: Item): number | null {
+  const m = it.media;
+  // Squared: most pictures reach from near black to near white (half span 92 or more), so the
+  // plain distance would crowd the top of the slider; this spreads it (92 → 85, 81 → 66, 56 → 31).
+  if (typeof m?.lo === "number" && typeof m.hi === "number") return Math.round(Math.max(0, Math.min(1, m.hi - m.lo)) ** 2 * 100);
+  const pal = m?.palette;
+  if (!pal?.length) return null;
+  const known = conCache.get(pal);
+  if (known !== undefined) return known;
+  let total = 0,
+    mean = 0;
+  for (const [hex, share] of pal) (total += share), (mean += labOf(hex)[0] * share);
+  mean /= total || 1;
+  let v = 0;
+  for (const [hex, share] of pal) v += (labOf(hex)[0] - mean) ** 2 * share;
+  const out = Math.round(Math.min(1, Math.sqrt(v / (total || 1)) / 45) * 100);
+  conCache.set(pal, out);
+  return out;
+}
+
+const colConCache = new WeakMap<object, number>();
+/**
+ * How far apart the colors of an image are, 0–100, whatever their lightness: the average
+ * distance in color (a*b*) between two points of the picture, from its palette. One color, or
+ * only grays, is 0; yellow with red, or orange with blue, is high. The square root spreads the
+ * usual range like saturation's (in the catalog: median 7 → 42, 90% 17 → 65).
+ */
+export function colorContrastOf(it: Item): number | null {
+  const pal = it.media?.palette;
+  if (!pal?.length) return null;
+  const known = colConCache.get(pal);
+  if (known !== undefined) return known;
+  const ab = pal.map(([hex]) => labOf(hex));
+  const total = pal.reduce((t, [, s]) => t + s, 0) || 1;
+  let d = 0;
+  for (let i = 0; i < pal.length; i++)
+    for (let j = i + 1; j < pal.length; j++)
+      d += 2 * (pal[i][1] / total) * (pal[j][1] / total) * Math.hypot(ab[i][1] - ab[j][1], ab[i][2] - ab[j][2]);
+  const v = Math.round(Math.min(1, Math.sqrt(d / 40)) * 100);
+  colConCache.set(pal, v);
+  return v;
+}
+
+/** Hue (0–360, as on a color wheel) of a color. */
+export function hueOf(hex: string): number {
+  const n = parseInt(hex.slice(1), 16);
+  const r = ((n >> 16) & 255) / 255,
+    g = ((n >> 8) & 255) / 255,
+    b = (n & 255) / 255;
+  const max = Math.max(r, g, b),
+    d = max - Math.min(r, g, b);
+  if (!d) return 0;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
+}
+/** Below this chroma a color counts as gray (black, white and grays belong to no hue). */
+const GRAY_CHROMA = 12;
+export function isGray(hex: string) {
+  const [, a, b] = labOf(hex);
+  return Math.hypot(a, b) < GRAY_CHROMA;
+}
+const hueGap = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+
+/** How much of the image (0–1) is in a color near `hue`: its palette colors within `range` degrees. */
+export function hueShare(it: Item, hue: number, range: number): number {
+  const pal = it.media?.palette;
+  if (!pal) return 0;
   let s = 0;
-  for (const k of keys) s += fam[k] ?? 0;
+  for (const [hex, share] of pal) if (!isGray(hex) && hueGap(hueOf(hex), hue) <= range) s += share;
   return s;
 }
 
-function matchesTone(it: Item, t: Tone): boolean {
-  if (!it.media?.fam) return false;
-  const colored = share(it, HUES);
-  switch (t) {
-    case "bw":
-      return colored < 0.04;
-    case "color":
-      return colored >= 0.04;
-    case "warm":
-      return colored > 0.1 && share(it, WARM) > share(it, COOL) * 1.5;
-    case "cool":
-      return colored > 0.1 && share(it, COOL) > share(it, WARM) * 1.5;
-    case "light":
-      return (it.media.lum ?? 0.5) > 0.62;
-    case "dark":
-      return (it.media.lum ?? 0.5) < 0.32;
-  }
+/**
+ * The Look filter that finds pictures like a color: a palette color clicked in the right panel.
+ * A real color sets the hue; a gray (black, white, gray) sets low saturation and its brightness.
+ */
+export function lookFor(hex: string): Partial<Filters> {
+  if (!isGray(hex)) return { hue: Math.round(hueOf(hex)), colorAmount: 0 };
+  const l = Math.round(labOf(hex)[0]);
+  return { hue: null, saturation: [0, 15], brightness: [Math.max(0, l - 15), Math.min(100, l + 15)] };
 }
 
 export function inSource(it: Item, src: Source, similar: Set<string> | null, now: number): boolean {
@@ -210,6 +322,10 @@ export function inSource(it: Item, src: Source, similar: Set<string> | null, now
       return it.tags.includes(src.tag);
     case "bin":
       return false; // matched with the bin's rules (see bins.ts)
+    case "multi": {
+      const tests = [...src.folders.map((f) => it.folders.includes(f)), ...src.tags.map((tag) => it.tags.includes(tag))];
+      return src.mode === "all" ? tests.every(Boolean) : tests.some(Boolean);
+    }
   }
 }
 
@@ -233,28 +349,29 @@ export function matches(it: Item, f: Filters): boolean {
     const ok = f.orientations.some((want) => want === o || (want === "landscape" && o === "panorama"));
     if (!ok) return false;
   }
-  if (f.colors.length) {
-    const fam = it.media?.fam;
-    if (!fam) return false;
-    if (!f.colors.some((c) => (fam[c] ?? 0) >= 0.12)) return false;
+  if (f.hue !== null) {
+    // How much of the image is in that color; "any amount" still needs a visible patch of it.
+    const covered = hueShare(it, f.hue, f.hueRange);
+    // "Any amount" still needs the color to be there: a small accent is enough (the palette keeps
+    // vivid details down to 0.4% of the image).
+    if (covered < (f.colorAmount > 0 ? f.colorAmount : 0.004)) return false;
   }
-  if (f.colorHex) {
-    const pal = it.media?.palette;
-    if (!pal) return false;
-    const target = labOf(f.colorHex);
-    // Palette entries close enough to the color; their shares add up to how much of the image it covers.
-    let covered = 0;
-    let present = false;
-    for (const [hex, s] of pal) {
-      const l = labOf(hex);
-      if (Math.hypot(l[0] - target[0], l[1] - target[1], l[2] - target[2]) > f.colorTolerance) continue;
-      covered += s;
-      if (s >= 0.06) present = true;
-    }
-    const hit = f.colorAmount > 0 ? covered >= f.colorAmount : present;
-    if (!hit) return false;
+  if (isSpan(f.brightness)) {
+    const v = brightnessOf(it);
+    if (v === null || v < f.brightness[0] || v > f.brightness[1]) return false;
   }
-  if (f.tones.length && !f.tones.every((t) => matchesTone(it, t))) return false;
+  if (isSpan(f.saturation)) {
+    const v = saturationOf(it);
+    if (v === null || v < f.saturation[0] || v > f.saturation[1]) return false;
+  }
+  if (isSpan(f.contrast)) {
+    const v = contrastOf(it);
+    if (v === null || v < f.contrast[0] || v > f.contrast[1]) return false;
+  }
+  if (isSpan(f.colorContrast)) {
+    const v = colorContrastOf(it);
+    if (v === null || v < f.colorContrast[0] || v > f.colorContrast[1]) return false;
+  }
   if (f.tags.length) {
     if (f.tagMode === "all" ? !f.tags.every((t) => it.tags.includes(t)) : !f.tags.some((t) => it.tags.includes(t)))
       return false;

@@ -1,15 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Heart, Palette, Search, Shapes, Star, Tag, Tags, X, Film, SlidersHorizontal } from "../icons";
 import { useStore } from "../store";
-import { FAMILIES, LABELS, activeFilterCount, kindLabel, type Filters, type Orientation, type Tone } from "../filter";
-import { Popover, StarIcon, StepSlider } from "./common";
-import { ColorPicker } from "./ColorPicker";
+import { LABELS, activeFilterCount, isSpan, kindLabel, type Filters, type Orientation } from "../filter";
+import { HueSlider, Popover, RangeSlider, StarIcon, ValueSlider } from "./common";
 import { t } from "../i18n";
 import { useInSource } from "../source";
 
-/** How much of the image the exact color must cover; 0 = any amount. */
-const AMOUNT_STEPS = [0, 0.1, 0.25, 0.5, 0.75];
-const AMOUNT_LABELS: Record<number, string> = { 0: "Any", 0.1: "A little", 0.25: "Some", 0.5: "Half", 0.75: "Most" }; // t() at render
 /** Narrowest the search box gets before the buttons drop their names. */
 const SEARCH_MIN = 200;
 
@@ -24,6 +20,7 @@ function Chip({
   summary,
   children,
   wide,
+  popClass = "",
 }: {
   icon: ReactNode;
   label: string;
@@ -32,6 +29,8 @@ function Chip({
   summary?: string;
   children: ReactNode;
   wide?: boolean;
+  /** Extra class for the dropdown. */
+  popClass?: string;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -44,7 +43,7 @@ function Chip({
         {icon}
         <span className="chip-label">{label}</span>
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} className={`filter-pop ${wide ? "wide" : ""}`}>
+      <Popover open={open} onClose={() => setOpen(false)} className={`filter-pop ${wide ? "wide" : ""} ${popClass}`}>
         {children}
       </Popover>
     </div>
@@ -58,14 +57,71 @@ const ORIENTS: { key: Orientation; label: string; w: number; h: number }[] = [
   { key: "panorama", get label() { return t("Panorama"); }, w: 22, h: 9 },
 ];
 
-const TONES: { key: Tone; label: string }[] = [
-  { key: "bw", get label() { return t("Black & white"); } },
-  { key: "color", get label() { return t("Colorful"); } },
-  { key: "warm", get label() { return t("Warm"); } },
-  { key: "cool", get label() { return t("Cool"); } },
-  { key: "light", get label() { return t("Light tone"); } },
-  { key: "dark", get label() { return t("Dark tone"); } },
-];
+const spanText = (v: [number, number]) => `${v[0]}–${v[1]}`;
+
+/**
+ * One part of the Look menu: a title with what it is set to on the right (and a × to reset it),
+ * then its controls. Parts are set apart by space and a hairline, so they read as separate.
+ */
+function LookSection({ title, value, onReset, children }: { title: string; value: ReactNode; onReset?: () => void; children: ReactNode }) {
+  return (
+    <section className="look-sec">
+      <div className="look-head">
+        <span className="look-title">{title}</span>
+        <span className={`look-val ${onReset ? "set" : ""}`}>{value}</span>
+        {onReset && (
+          <button className="icon-btn tiny" title={t("Reset")} onClick={onReset}>
+            <X size={12} />
+          </button>
+        )}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** A brightness or saturation span: the two-handled slider and what its ends mean. */
+function LookSpan({
+  title,
+  value,
+  track,
+  ends,
+  onChange,
+}: {
+  title: string;
+  value: [number, number];
+  track: string;
+  ends: [string, string];
+  onChange: (v: [number, number]) => void;
+}) {
+  const on = isSpan(value);
+  return (
+    <LookSection title={title} value={on ? spanText(value) : t("Any")} onReset={on ? () => onChange([0, 100]) : undefined}>
+      <RangeSlider value={value} onChange={onChange} track={track} label={title} />
+      <div className="range-ends">
+        <span>{ends[0]}</span>
+        <span>{ends[1]}</span>
+      </div>
+    </LookSection>
+  );
+}
+
+/** One span inside a section with several (Contrast): name and value above, ends below. */
+function LookSubSpan({ title, value, first, onChange }: { title: string; value: [number, number]; first?: boolean; onChange: (v: [number, number]) => void }) {
+  return (
+    <div className="look-sub" style={first ? { marginTop: 4 } : undefined}>
+      <div className="look-subhead">
+        <span>{title}</span>
+        <span className="look-val">{isSpan(value) ? spanText(value) : t("Any")}</span>
+      </div>
+      <RangeSlider value={value} onChange={onChange} track="plain" label={title} />
+      <div className="range-ends">
+        <span>{t("Flat")}</span>
+        <span>{t("Strong")}</span>
+      </div>
+    </div>
+  );
+}
 
 export function FilterBar() {
   const f = useStore((s) => s.filters);
@@ -73,7 +129,6 @@ export function FilterBar() {
   const items = useStore((s) => s.items);
   const n = activeFilterCount(f);
   const [tagQuery, setTagQuery] = useState("");
-  const [pickerOpen, setPickerOpen] = useState(false);
 
   // Only the tags of the items in the open place (a folder, a smart bin…), counted there; the
   // other filters don't change the list. Checked tags stay, even at 0, so they can be unchecked.
@@ -240,75 +295,87 @@ export function FilterBar() {
 
       <Chip
         icon={<Palette size={13} />}
-        label={t("Color")}
+        label={t("Look")}
         wide
-        active={f.colors.length > 0 || !!f.colorHex || f.tones.length > 0}
+        popClass="look-pop"
+        active={f.hue !== null || isSpan(f.brightness) || isSpan(f.contrast) || isSpan(f.colorContrast) || isSpan(f.saturation)}
         summary={[
-          ...f.colors.map((c) => FAMILIES.find((x) => x.key === c)?.label ?? c),
-          ...(f.colorHex ? [f.colorHex] : []),
-          ...f.tones.map((tone) => TONES.find((x) => x.key === tone)?.label ?? tone),
+          ...(f.hue !== null ? [`${t("Color")} ${f.hue}° ±${f.hueRange}°`] : []),
+          ...(isSpan(f.contrast) ? [`${t("Light contrast")} ${spanText(f.contrast)}`] : []),
+          ...(isSpan(f.colorContrast) ? [`${t("Color contrast")} ${spanText(f.colorContrast)}`] : []),
+          ...(isSpan(f.brightness) ? [`${t("Brightness")} ${spanText(f.brightness)}`] : []),
+          ...(isSpan(f.saturation) ? [`${t("Saturation")} ${spanText(f.saturation)}`] : []),
         ].join(", ")}
       >
-        <div className="pop-title">{t("Dominant color")}</div>
-        <div className="swatches">
-          {FAMILIES.map((c) => (
-            <button
-              key={c.key}
-              className={`swatch ${f.colors.includes(c.key) ? "on" : ""}`}
-              style={{ background: c.color }}
-              title={c.label}
-              onClick={() => up({ colors: toggle(f.colors, c.key) })}
-            />
-          ))}
-        </div>
-        <div className="pop-title">{t("Tone")}</div>
-        <div className="tone-row">
-          {TONES.map((tone) => (
-            <button key={tone.key} className={`tag-chip ${f.tones.includes(tone.key) ? "on" : ""}`} onClick={() => up({ tones: toggle(f.tones, tone.key) })}>
-              {tone.label}
-            </button>
-          ))}
-        </div>
-        <div className="pop-title">
-          {t("Exact color")}
-          {f.colorHex && (
-            <button className="icon-btn tiny ml-auto" title={t("Clear exact color")} onClick={() => up({ colorHex: null })}>
-              <X size={12} />
-            </button>
-          )}
-        </div>
-        <div className="exact-color">
-          <button
-            className={`color-well ${f.colorHex ? "" : "unset"} ${pickerOpen ? "open" : ""}`}
-            style={f.colorHex ? { background: f.colorHex } : undefined}
-            title={f.colorHex ? t("{hex} — click to change", { hex: f.colorHex }) : t("Pick a color")}
-            onClick={() => setPickerOpen((o) => !o)}
-          />
-          <div className={`tol ${f.colorHex ? "" : "off"}`}>
-            <div className="tol-head">
-              <span className="muted">{t("Tolerance")}</span>
+        <LookSection
+          title={t("Color")}
+          value={
+            f.hue === null ? (
+              t("Any")
+            ) : (
+              <>
+                <i className="look-swatch" style={{ background: `hsl(${f.hue} 85% 55%)` }} />
+                {f.hue}°
+              </>
+            )
+          }
+          onReset={f.hue !== null ? () => up({ hue: null }) : undefined}
+        >
+          <HueSlider value={f.hue} range={f.hueRange} onChange={(hue) => up({ hue })} />
+          <div className="look-hint">{f.hue === null ? t("Click the strip to pick a color") : t("Drag along the strip to change the color")}</div>
+          {/* Always there, so the menu keeps its size: dimmed until a color is picked. */}
+          <div className={`look-subs ${f.hue === null ? "off" : ""}`} aria-disabled={f.hue === null || undefined}>
+            <div className="look-sub">
+              <div className="look-subhead">
+                <span>{t("Tolerance")}</span>
+                <span className="look-val">±{f.hueRange}°</span>
+              </div>
+              <ValueSlider value={f.hueRange} min={5} max={90} onChange={(hueRange) => up({ hueRange })} label={t("Tolerance")} />
             </div>
-            <input
-              type="range"
-              min={6}
-              max={45}
-              value={f.colorTolerance}
-              disabled={!f.colorHex}
-              onChange={(e) => up({ colorTolerance: Number(e.target.value) })}
-            />
-            <div className="tol-head">
-              <span className="muted">{t("Amount in the image")}</span>
-              <span className="tol-value">{t(AMOUNT_LABELS[f.colorAmount] ?? "Any")}</span>
+            <div className="look-sub">
+              <div className="look-subhead">
+                <span>{t("Amount in the image")}</span>
+                <span className="look-val">{f.colorAmount > 0 ? t("at least {p}%", { p: Math.round(f.colorAmount * 100) }) : t("any amount")}</span>
+              </div>
+              <ValueSlider
+                value={Math.round(f.colorAmount * 100)}
+                min={0}
+                max={100}
+                onChange={(p) => up({ colorAmount: p / 100 })}
+                label={t("Amount in the image")}
+              />
             </div>
-            <StepSlider
-              steps={AMOUNT_STEPS}
-              value={f.colorAmount}
-              onChange={(colorAmount) => f.colorHex && up({ colorAmount })}
-              format={(v) => (v ? t("at least {p}%", { p: Math.round(v * 100) }) : t("any amount"))}
-            />
           </div>
-        </div>
-        {pickerOpen && <ColorPicker value={f.colorHex ?? "#ffbb00"} onChange={(colorHex) => up({ colorHex })} />}
+        </LookSection>
+        <LookSection
+          title={t("Contrast")}
+          value={
+            isSpan(f.contrast) || isSpan(f.colorContrast)
+              ? [
+                  ...(isSpan(f.contrast) ? [`${t("Lightness")} ${spanText(f.contrast)}`] : []),
+                  ...(isSpan(f.colorContrast) ? [`${t("Color")} ${spanText(f.colorContrast)}`] : []),
+                ].join(" · ")
+              : t("Any")
+          }
+          onReset={isSpan(f.contrast) || isSpan(f.colorContrast) ? () => up({ contrast: [0, 100], colorContrast: [0, 100] }) : undefined}
+        >
+          <LookSubSpan title={t("Lightness")} value={f.contrast} first onChange={(contrast) => up({ contrast })} />
+          <LookSubSpan title={t("Color")} value={f.colorContrast} onChange={(colorContrast) => up({ colorContrast })} />
+        </LookSection>
+        <LookSpan
+          title={t("Brightness")}
+          value={f.brightness}
+          track="linear-gradient(90deg, #0b0b0c, #77777b, #f6f6f6)"
+          ends={[t("Dark"), t("Light")]}
+          onChange={(brightness) => up({ brightness })}
+        />
+        <LookSpan
+          title={t("Saturation")}
+          value={f.saturation}
+          track="linear-gradient(90deg, #8a8a8a, #b58a6a, #ff5a1f)"
+          ends={[t("Soft"), t("Vivid")]}
+          onChange={(saturation) => up({ saturation })}
+        />
       </Chip>
 
       <Chip
