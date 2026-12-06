@@ -5,6 +5,7 @@ import { FAMILIES, LABELS, activeFilterCount, type Filters, type Orientation, ty
 import { Popover, StarIcon, StepSlider } from "./common";
 import { ColorPicker } from "./ColorPicker";
 import { t } from "../i18n";
+import { useInSource } from "../source";
 
 /** How much of the image the exact color must cover; 0 = any amount. */
 const AMOUNT_STEPS = [0, 0.1, 0.25, 0.5, 0.75];
@@ -74,11 +75,16 @@ export function FilterBar() {
   const [tagQuery, setTagQuery] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
 
+  // Only the tags of the items in the open place (a folder, a smart bin…), counted there; the
+  // other filters don't change the list. Checked tags stay, even at 0, so they can be unchecked.
+  const inPlace = useInSource();
   const allTags = useMemo(() => {
     const m = new Map<string, number>();
-    for (const it of items) if (it.deletedAt === null) for (const t of it.tags) m.set(t, (m.get(t) ?? 0) + 1);
+    for (const it of items) if (inPlace(it)) for (const t of it.tags) m.set(t, (m.get(t) ?? 0) + 1);
+    for (const t of f.tags) if (!m.has(t)) m.set(t, 0);
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  }, [items]);
+  }, [items, inPlace, f.tags]);
+  const anyTags = useMemo(() => items.some((it) => it.deletedAt === null && it.tags.length), [items]);
 
   const up = (p: Partial<Filters>) => set(p);
 
@@ -360,7 +366,7 @@ export function FilterBar() {
                 <span className="muted ml-auto">{c}</span>
               </label>
             ))}
-          {!allTags.length && <div className="muted pad">{t("No tags yet.")}</div>}
+          {!allTags.length && <div className="muted pad">{anyTags ? t("No tags here.") : t("No tags yet.")}</div>}
         </div>
       </Chip>
 

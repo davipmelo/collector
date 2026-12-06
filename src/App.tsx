@@ -5,8 +5,9 @@ import { Guide } from "./components/Guide";
 import { listen } from "@tauri-apps/api/event";
 import { ClipboardPaste, ImagePlus, SearchX } from "./icons";
 import { LEFT_W, RIGHT_W, useStore } from "./store";
-import type { Folder, Item } from "./api";
-import { activeFilterCount, inSource, matches, sortItems, type Source } from "./filter";
+import type { Item } from "./api";
+import { activeFilterCount, matches, sortItems, type Source } from "./filter";
+import { useInSource } from "./source";
 import { copySmart, importDialog, removeSmart, setVisibleOrder, useUi } from "./actions";
 import { installDrop } from "./drop";
 import { openCatalog } from "./catalog";
@@ -24,7 +25,6 @@ import { ContextMenu, DropOverlay, OfflineNotice, Prompt, Settings, TagDialog, T
 import { useTheme, useWindowTitle } from "./theme";
 import { BinEditor } from "./components/BinEditor";
 import { autoHide, useLayout } from "./layout";
-import { binMatcher, folderTree, parseRules } from "./bins";
 
 function sourceTitle(src: Source, folders: { id: string; name: string }[], bins: { id: string; name: string }[]) {
   switch (src.kind) {
@@ -52,20 +52,6 @@ function sourceTitle(src: Source, folders: { id: string; name: string }[], bins:
 }
 
 /** A folder and all the folders under it, at any depth. */
-function subtree(root: string, folders: Folder[]): Set<string> {
-  const kids = new Map<string, string[]>();
-  for (const f of folders) if (f.parent) kids.set(f.parent, [...(kids.get(f.parent) ?? []), f.id]);
-  const out = new Set<string>();
-  const stack = [root];
-  while (stack.length) {
-    const id = stack.pop()!;
-    if (out.has(id)) continue;
-    out.add(id);
-    stack.push(...(kids.get(id) ?? []));
-  }
-  return out;
-}
-
 function useVisible(): Item[] {
   const items = useStore((s) => s.items);
   const source = useStore((s) => s.source);
@@ -73,11 +59,8 @@ function useVisible(): Item[] {
   const sort = useStore((s) => s.prefs.sort);
   const seed = useStore((s) => s.randomSeed);
   const groups = useStore((s) => s.similarGroups);
-  const withSubfolders = useStore((s) => s.prefs.includeSubfolders);
-  const folders = useStore((s) => s.folders);
-  const bins = useStore((s) => s.bins);
+  const inPlace = useInSource();
   return useMemo(() => {
-    const now = Date.now();
     if (source.kind === "similar") {
       // Keep each group of look-alikes together.
       const byId = new Map(items.map((i) => [i.id, i]));
@@ -90,22 +73,12 @@ function useVisible(): Item[] {
       }
       return out;
     }
-    if (source.kind === "bin") {
-      const bin = bins.find((b) => b.id === source.id);
-      const test = bin ? binMatcher(parseRules(bin.rules), folderTree(folders)) : () => false;
-      return sortItems(
-        items.filter((it) => test(it) && matches(it, filters)),
-        sort,
-        seed,
-      );
-    }
-    // A folder can also show everything in its subfolders (any depth); each item still appears once.
-    const tree = source.kind === "folder" && withSubfolders ? subtree(source.id, folders) : null;
-    const list = items.filter(
-      (it) => (tree ? it.deletedAt === null && it.folders.some((f) => tree.has(f)) : inSource(it, source, null, now)) && matches(it, filters),
+    return sortItems(
+      items.filter((it) => inPlace(it) && matches(it, filters)),
+      sort,
+      seed,
     );
-    return sortItems(list, sort, seed);
-  }, [items, source, filters, sort, seed, groups, withSubfolders, folders, bins]);
+  }, [items, source, filters, sort, seed, groups, inPlace]);
 }
 
 function isTyping(t: EventTarget | null) {
@@ -266,9 +239,9 @@ function Main() {
         return;
       }
       if (k === "f") return s.setFocusMode(!s.focusMode);
-      // G is the mosaic (the grid has no key of its own for now).
+      // G is the grid (the mosaic has no key of its own for now).
       if (k === "g") {
-        if (s.prefs.gallery !== "mosaic") s.setPrefs({ gallery: "mosaic" });
+        if (s.prefs.gallery !== "grid") s.setPrefs({ gallery: "grid" });
         return s.setView("mosaic");
       }
       // J: in the grid, pictures only ↔ pictures with their information.

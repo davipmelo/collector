@@ -137,6 +137,21 @@ export function Sidebar() {
     return { tree: m, byId };
   }, [folders]);
 
+  // Items in a folder or any of its subfolders, each item counted once: what a collapsed folder shows.
+  const folderTotals = useMemo(() => {
+    const out = new Map<string, number>();
+    for (const it of items) {
+      if (it.deletedAt !== null || !it.folders.length) continue;
+      const seen = new Set<string>();
+      for (const id of it.folders) {
+        // Up to the top folder; it stops at a folder already counted (also guards against a parent loop).
+        for (let f = children.byId.get(id); f && !seen.has(f.id); f = f.parent ? children.byId.get(f.parent) : undefined) seen.add(f.id);
+      }
+      for (const id of seen) out.set(id, (out.get(id) ?? 0) + 1);
+    }
+    return out;
+  }, [items, children]);
+
   const tagList = useMemo(() => {
     const q = tagQuery.trim().toLowerCase();
     const all = new Map(counts.tags);
@@ -244,7 +259,7 @@ export function Sidebar() {
             </>
           )}
           {(children.tree.get(null) ?? []).map((f) => (
-            <FolderRow key={f.id} folder={f} depth={0} tree={children.tree} byId={children.byId} counts={counts.folder} />
+            <FolderRow key={f.id} folder={f} depth={0} tree={children.tree} byId={children.byId} counts={counts.folder} totals={folderTotals} />
           ))}
           {!folders.length && !bins.length && (
             <button className="side-empty" onClick={() => newFolder(null)}>
@@ -357,12 +372,16 @@ function FolderRow({
   tree,
   byId,
   counts,
+  totals,
 }: {
   folder: Folder;
   depth: number;
   tree: Map<string | null, Folder[]>;
   byId: Map<string, Folder>;
+  /** Items in the folder itself. */
   counts: Map<string, number>;
+  /** Items in the folder and its subfolders, each once. */
+  totals: Map<string, number>;
 }) {
   const color = folderColor(folder, byId);
   const expanded = useStore((s) => s.expanded[folder.id]);
@@ -399,13 +418,19 @@ function FolderRow({
           )}
         </span>
         <span className="nav-label">{folder.name}</span>
-        <span className="nav-count">{counts.get(folder.id) ?? 0}</span>
+        {/* Collapsed, a folder with subfolders counts everything inside; open, each row counts only
+            its own items, and a folder with none of its own shows no number. */}
+        {kids.length && !expanded ? (
+          <span className="nav-count">{totals.get(folder.id) ?? 0}</span>
+        ) : kids.length && !counts.get(folder.id) ? null : (
+          <span className="nav-count">{counts.get(folder.id) ?? 0}</span>
+        )}
       </div>
       {expanded && kids.length > 0 && (
         // The vertical guide runs under this folder's chevron, so its subfolders read as one group.
         <div className="folder-children" style={{ "--guide-x": `${17 + depth * 14}px` } as React.CSSProperties}>
           {kids.map((k) => (
-            <FolderRow key={k.id} folder={k} depth={depth + 1} tree={tree} byId={byId} counts={counts} />
+            <FolderRow key={k.id} folder={k} depth={depth + 1} tree={tree} byId={byId} counts={counts} totals={totals} />
           ))}
         </div>
       )}

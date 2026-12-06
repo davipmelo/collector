@@ -2,6 +2,37 @@
 
 Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.2.3 — 2026-12-06
+
+Shorter tag lists, folder counts that add up, and G for the grid.
+
+### Changed
+- **The Tags filter only offers the tags of where you are.** Inside a folder, a smart bin, Favorites, Recently Added or any other place in the left panel, the Tags menu lists only the tags that items there actually have, with how many items have each one there. A "Sport" tag no longer shows up in a folder of corporate portraits.
+  - It follows the place, not the other filters: choosing a rating or a type doesn't make tags come and go.
+  - In a folder, "Folders with subfolders" (Settings › General) decides whether the subfolders' tags count too, as it does for the gallery.
+  - A tag you already checked stays in the list, even if the place has none of it, so you can uncheck it.
+  - In All Items the list has every tag, as before. The Tags list in the left panel is unchanged.
+- **Folder counts with subfolders**: a collapsed folder shows how many items are in it and in all its subfolders together (an item in more than one of them counts once). Opened, each folder shows only its own items, each subfolder its own, and a folder with no items of its own shows no number instead of 0. This is the same whatever "Folders with subfolders" is set to.
+- **G opens the grid** instead of the mosaic. The mosaic has no shortcut for now (its button is still at the top). The welcome guide's shortcuts page says so too.
+- **Computers in the catalog overview** show only the time ("22 min ago"), without the word "changed", to save room.
+
+---
+
+<!-- pt-BR -->
+**Em português**
+
+Listas de etiquetas mais curtas, contagem das pastas que faz sentido e G para a grade.
+
+### Mudanças
+- **O filtro de etiquetas só mostra as etiquetas de onde você está.** Dentro de uma pasta, uma pasta inteligente, Favoritos, Adicionados recentemente ou qualquer outro lugar do painel esquerdo, o menu Etiquetas lista só as etiquetas que os itens dali têm, com quantos itens têm cada uma ali. Uma etiqueta "Sport" não aparece mais numa pasta de retratos corporativos.
+  - Ele segue o lugar, não os outros filtros: escolher uma avaliação ou um tipo não faz etiquetas sumirem e aparecerem.
+  - Numa pasta, a opção "Pastas com subpastas" (Configurações › Geral) decide se as etiquetas das subpastas também contam, como já acontece na galeria.
+  - Uma etiqueta que você já marcou continua na lista, mesmo que o lugar não tenha nenhum item com ela, para você poder desmarcar.
+  - Em Todos os itens a lista tem todas as etiquetas, como antes. A lista de etiquetas do painel esquerdo não muda.
+- **Contagem das pastas com subpastas**: uma pasta recolhida mostra quantos itens há nela e em todas as subpastas juntas (um item que está em mais de uma conta uma vez só). Aberta, cada pasta mostra só os próprios itens, cada subpasta mostra os seus, e uma pasta sem itens próprios não mostra número em vez de 0. Isso vale qualquer que seja a opção "Pastas com subpastas".
+- **G abre a grade** em vez do mosaico. O mosaico fica sem atalho por enquanto (o botão dele continua lá em cima). A página de atalhos do guia de boas-vindas também foi atualizada.
+- **Os computadores no resumo do catálogo** mostram só o tempo ("há 22 min"), sem a palavra "alterado", para economizar espaço.
+
 ## 0.2.2 — 2026-12-05
 
 Collector now speaks Portuguese, gets three new themes, a welcome guide and a new update window, plus a round of polish and fixes.

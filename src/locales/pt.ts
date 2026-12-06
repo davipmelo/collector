@@ -78,6 +78,7 @@ export const PT: Record<string, string> = {
   "No tags": "Sem etiquetas",
   "No tags yet": "Nenhuma etiqueta ainda",
   "No tags yet.": "Nenhuma etiqueta ainda.",
+  "No tags here.": "Nenhuma etiqueta aqui.",
   "Nothing matches": "Nada corresponde",
   "Show in Finder": "Mostrar no Finder",
   "Show in Explorer": "Mostrar no Explorador",
@@ -129,8 +130,8 @@ export const PT: Record<string, string> = {
   // ----- top bar -----
   "Toggle left panel": "Mostrar/ocultar painel esquerdo",
   "Toggle right panel": "Mostrar/ocultar painel direito",
-  "Mosaic (G)": "Mosaico (G)",
-  "Grid (J shows or hides the information)": "Grade (J mostra ou oculta as informações)",
+  "Grid (G) · J shows or hides the information": "Grade (G) · J mostra ou oculta as informações",
+  Grid: "Grade",
   "Single item (E)": "Item único (E)",
   "Thumbnail size": "Tamanho das miniaturas",
   "{order} — click to reverse": "{order} — clique para inverter",
@@ -268,7 +269,6 @@ export const PT: Record<string, string> = {
   "or drop files here.": "ou solte arquivos aqui.",
   "Computer {id}": "Computador {id}",
   "Rename this computer": "Renomear este computador",
-  "changed {when}": "alterado {when}",
   "no changes yet": "nenhuma alteração ainda",
 
   // ----- right panel: items -----

@@ -136,7 +136,7 @@ function pages(): Page[] {
       body: (
         <div className="guide-keys-grid">
           <Keys k={["G"]} />
-          <span>{t("Mosaic")}</span>
+          <span>{t("Grid")}</span>
           <Keys k={["E"]} />
           <span>{t("Single item")}</span>
           <Keys k={["←", "→"]} />

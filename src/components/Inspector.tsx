@@ -348,7 +348,7 @@ function DeviceRow({ device: d, onRenamed }: { device: Computer; onRenamed: () =
           </button>
         </span>
       )}
-      <span className="sub">{d.lastChange ? t("changed {when}", { when: relTime(d.lastChange) }) : t("no changes yet")}</span>
+      <span className="sub">{d.lastChange ? relTime(d.lastChange) : t("no changes yet")}</span>
     </div>
   );
 }

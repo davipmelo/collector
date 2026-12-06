@@ -80,14 +80,14 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
           <button
             className={view === "mosaic" && prefs.gallery === "mosaic" ? "on" : ""}
             onClick={() => (setPrefs({ gallery: "mosaic" }), useStore.getState().setView("mosaic"))}
-            title={t("Mosaic (G)")}
+            title={t("Mosaic")}
           >
             <Mosaic size={15} />
           </button>
           <button
             className={view === "mosaic" && prefs.gallery === "grid" ? "on" : ""}
             onClick={() => (setPrefs({ gallery: "grid" }), useStore.getState().setView("mosaic"))}
-            title={t("Grid (J shows or hides the information)")}
+            title={t("Grid (G) · J shows or hides the information")}
           >
             <LayoutGrid size={15} />
           </button>

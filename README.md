@@ -8,7 +8,7 @@ Inspirado no **Eagle** (organização), no **Lightroom Classic** (triagem, filtr
 - Guarda tudo em **resolução original**, sem nenhum downscale
 - Biblioteca sincronizada entre computadores via **Google Drive**, com proteção contra corrupção
 
-**Versão atual: 0.2.2** · veja o [CHANGELOG](CHANGELOG.md)
+**Versão atual: 0.2.3** · veja o [CHANGELOG](CHANGELOG.md)
 
 ## Documentação
 
