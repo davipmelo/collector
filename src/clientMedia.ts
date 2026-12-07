@@ -4,6 +4,7 @@
 
 import { api, originalUrl, type Item, type LibInfo } from "./api";
 import { useStore } from "./store";
+import { pdfPreview, pdfText } from "./pdf";
 
 const MAX_W = 720;
 const MAX_H = 2160;
@@ -161,6 +162,7 @@ async function imagePreview(url: string, ext: string): Promise<Preview> {
 
 async function processOne(lib: LibInfo, id: string, ext: string) {
   const url = originalUrl(lib, { id, ext });
+  if (ext === "pdf") return processPdf(url, id);
   const isVideo = ["mp4", "m4v", "mov", "webm", "mkv", "avi"].includes(ext);
   try {
     const r = await withTimeout(isVideo ? videoPreview(url) : imagePreview(url, ext), 30000);
@@ -172,6 +174,24 @@ async function processOne(lib: LibInfo, id: string, ext: string) {
     else await api.setClientMedia(id, null, 0, 0, null);
   }
 }
+async function processPdf(url: string, id: string, page = 1) {
+  try {
+    const r = await withTimeout(pdfPreview(url, page), 60000);
+    if ("thumb" in r) await api.setClientMedia(id, r.thumb, r.w, r.h, null, null, r.extra);
+    else await api.setClientMedia(id, null, 0, 0, null, null, r);
+  } catch {
+    const had = useStore.getState().items.find((i) => i.id === id)?.media?.thumb;
+    if (had) failed.add(id);
+    else await api.setClientMedia(id, null, 0, 0, null, null, { broken: true });
+  }
+}
+
+/** Makes page `page` of a PDF its picture (its cover). */
+export async function setPdfCover(lib: LibInfo, item: Item, page: number) {
+  await processPdf(originalUrl(lib, item), item.id, page);
+  await useStore.getState().reload();
+}
+
 /** Previews that could not be redone this session: not tried again until the next start. */
 const failed = new Set<string>();
 
@@ -181,6 +201,7 @@ export async function processPending() {
   running = true;
   try {
     await makePreviews();
+    await makeDocTexts();
     await refreshColors();
   } finally {
     running = false;
@@ -214,6 +235,30 @@ async function makePreviews() {
       await useStore.getState().reload();
     }
   }
+}
+
+/** Reads the text of PDFs that have none yet (for search). Once per PDF: the text is kept next
+ * to the item, so the other computers find it there instead of reading the PDF again. */
+async function makeDocTexts() {
+  const lib = useStore.getState().lib;
+  if (!lib) return;
+  let pending: [string, string][];
+  try {
+    pending = await api.pendingDocText();
+  } catch {
+    return;
+  }
+  for (const [id, ext] of pending) {
+    if (useStore.getState().lib?.id !== lib.id) return;
+    let text = "";
+    try {
+      text = await withTimeout(pdfText(originalUrl(lib, { id, ext })), 120000);
+    } catch {
+      /* locked or unreadable: no text, and not tried again */
+    }
+    await api.setDocText(id, text).catch(() => {});
+  }
+  if (pending.length) await useStore.getState().reload();
 }
 
 /** Copy an image the Rust side cannot decode, by drawing it in the webview. */

@@ -10,6 +10,8 @@ import { backgroundMenu, itemMenu } from "./menus";
 import { isSpaceDown, isZoomWheel, onSpace } from "../platform";
 import { originalSrc, preloadOriginals, thumbSrc } from "../thumbCache";
 import { t } from "../i18n";
+import { PdfView } from "./PdfView";
+import { LinkView } from "./LinkView";
 
 function isTyping(t: EventTarget | null) {
   const el = t as HTMLElement | null;
@@ -64,14 +66,27 @@ export function Viewer({ items }: { items: Item[] }) {
         className="viewer-stage"
         onContextMenu={(e) => {
           e.preventDefault();
+          // Text picked in a PDF: a menu to copy it.
+          const picked = window.getSelection();
+          const text = picked && !picked.isCollapsed ? picked.toString() : "";
+          if (text && (e.target as HTMLElement).closest(".pdf-view")) {
+            useUi.getState().openMenu(e.clientX, e.clientY, [
+              { label: t("Copy Text"), onClick: () => navigator.clipboard.writeText(text) },
+            ]);
+            return;
+          }
           // On the picture: the item's menu. Around it: the same menu as the mosaic's background.
-          const onMedia = (e.target as HTMLElement).closest(".zoom-img, .viewer-video");
+          const onMedia = (e.target as HTMLElement).closest(".zoom-img, .viewer-video, .pdf-page, .link-card");
           if (onMedia) itemMenu(e.clientX, e.clientY, item.id);
           else backgroundMenu(e.clientX, e.clientY);
         }}
       >
         {item.kind === "youtube" ? (
           <YouTubePlayer key={item.id} item={item} />
+        ) : item.kind === "pdf" ? (
+          <PdfView key={item.id} item={item} />
+        ) : item.kind === "link" ? (
+          <LinkView key={item.id} item={item} />
         ) : item.kind === "text" ? (
           <TextView key={item.id} item={item} />
         ) : item.kind === "video" ? (

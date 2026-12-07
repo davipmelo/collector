@@ -13,10 +13,11 @@ import { useStore } from "./store";
 import { t, tn } from "./i18n";
 import { undoGroup } from "./history";
 import { subtree } from "./source";
+import { noteRecentTag, tagName } from "./tags";
 
 const CHUNK = 8 * 1024 * 1024;
 
-/** The sidebar drop target under the pointer: "folder:<id>", "tag:<name>" or "favorites". */
+/** The sidebar drop target under the pointer: "folder:<id>", "tag:<id>" or "favorites". */
 function targetAt(target: EventTarget | null): string | null {
   const el = target as HTMLElement | null;
   return el?.closest?.<HTMLElement>("[data-drop]")?.dataset.drop ?? null;
@@ -37,7 +38,7 @@ function dropHint(target: string | null, shift: boolean): string | null {
   if (!target) return null;
   const st = useStore.getState();
   if (target === "favorites") return t("Add to Favorites");
-  if (target.startsWith("tag:")) return t("Tag “{tag}”", { tag: target.slice(4) });
+  if (target.startsWith("tag:")) return t("Tag “{tag}”", { tag: tagName(target.slice(4)) });
   const name = st.folders.find((f) => f.id === target.slice(7))?.name ?? "";
   if (st.source.kind === "folder" && st.source.id === target.slice(7)) return t("Already in “{name}”", { name });
   if (!moveSource(target)) return t("Add to “{name}”", { name });
@@ -66,7 +67,8 @@ async function fileInto(ids: string[], target: string, move = false) {
   } else if (target.startsWith("tag:")) {
     const tag = target.slice(4);
     await st.change(ids, `tag:${tag}`, true);
-    st.toast(tn(n, "Tagged the item “{tag}”", "Tagged {n} items “{tag}”", { tag }), "ok");
+    noteRecentTag(tag);
+    st.toast(tn(n, "Tagged the item “{tag}”", "Tagged {n} items “{tag}”", { tag: tagName(tag) }), "ok");
   } else if (target.startsWith("folder:")) {
     const id = target.slice(7);
     const folder = st.folders.find((f) => f.id === id);
@@ -92,7 +94,7 @@ function hasPayload(dt: DataTransfer | null) {
 }
 
 /** Image links offered by a browser drag, best first. */
-function linksFrom(dt: DataTransfer): { urls: string[]; page: string | null } {
+function linksFrom(dt: DataTransfer): { urls: string[]; page: string | null; media: boolean } {
   const urls: string[] = [];
   const html = dt.getData("text/html");
   if (html) {
@@ -116,6 +118,8 @@ function linksFrom(dt: DataTransfer): { urls: string[]; page: string | null } {
       if (src) urls.push(src);
     }
   }
+  // Pictures or videos in what was dragged (or just a link to something).
+  const media = urls.length > 0;
   const list = dt
     .getData("text/uri-list")
     .split(/\r?\n/)
@@ -125,7 +129,7 @@ function linksFrom(dt: DataTransfer): { urls: string[]; page: string | null } {
   const page = list[0] && !urls.includes(list[0]) ? list[0] : null;
   urls.push(...list);
   if (/^https?:\/\//.test(plain)) urls.push(plain);
-  return { urls: Array.from(new Set(urls)).filter((u) => /^(https?:|data:)/.test(u)), page };
+  return { urls: Array.from(new Set(urls)).filter((u) => /^(https?:|data:)/.test(u)), page, media };
 }
 
 // ----- reading dropped files and folders ------------------------------------------
@@ -201,7 +205,7 @@ async function importDrop(dt: DataTransfer, target: string | null) {
     st.handleReport(r);
     if (target && !folderId && r.imported.length) fileInto(r.imported, target);
   };
-  const { urls, page } = linksFrom(dt);
+  const { urls, page, media } = linksFrom(dt);
   const plain = dt.getData("text/plain").trim();
   // A YouTube video (its link, or its thumbnail dragged from YouTube): saved as a video link.
   const yt = [page, ...dt.getData("text/uri-list").split(/\r?\n/), plain].find((u) => u && isYoutubeLink(u));
@@ -212,6 +216,13 @@ async function importDrop(dt: DataTransfer, target: string | null) {
     if (yt) return handle(await api.addYoutube(yt, folder));
     // Text dragged from anywhere (no picture, no link): saved as a text item.
     if (!urls.length && !files.length && plain) return handle(await api.addText(plain, folder));
+    // A link (from the address bar, a page, a message): the page saved as a link, or the file
+    // it leads to (a picture, video or PDF).
+    const link = page ?? urls.find((u) => /^https?:/.test(u));
+    if (!media && !files.length && link) {
+      useStore.setState({ progress: { done: 0, total: 0, label: t("Reading the link…") } });
+      return handle(await api.addLink(link, folder));
+    }
     // From a browser: download the original from its link (better than the
     // on-screen copy the browser hands over), falling back to that copy.
     if (urls.length) {

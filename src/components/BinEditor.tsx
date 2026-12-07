@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { thumbUrl } from "../api";
 import { useUi } from "../actions";
 import { useStore } from "../store";
+import { listedTagIds, sortTagIds, tagByName, tagCounts, tagName } from "../tags";
 import {
   binMatcher,
   createBin,
@@ -320,15 +321,18 @@ function Dropdown({ value, options, onChange }: { value: string; options: Option
 function ValueEditor({ rule, kind, onChange }: { rule: Rule; kind: string; onChange: (v: unknown) => void }) {
   const f = fieldDef(rule.field);
   const items = useStore((s) => s.items);
-  const tagList = useStore((s) => s.tagList);
+  const tags = useStore((s) => s.tags);
+  const tagSort = useStore((s) => s.prefs.tagSort);
+  const favFirst = useStore((s) => s.prefs.tagFavFirst);
   const folders = useStore((s) => s.folders);
   const list = Array.isArray(rule.value) ? (rule.value as string[]) : [];
 
   if (kind === "tags") {
-    const counts = new Map<string, number>();
-    for (const t of tagList) counts.set(t, 0);
-    for (const it of items) if (it.deletedAt === null) for (const t of it.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
-    const options = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t, n]) => ({ key: t, label: t, hint: String(n) }));
+    const counts = tagCounts(items);
+    const ids = sortTagIds(listedTagIds(tags, counts), (id) => counts.get(id) ?? 0, tagSort, favFirst);
+    // Rules from before 0.4.0 keep tag names: show them by the tag that has that name now.
+    const options = ids.map((id) => ({ key: id, label: tagName(id), hint: String(counts.get(id) ?? 0) }));
+    for (const v of list) if (!options.some((o) => o.key === v)) options.push({ key: v, label: tagByName(v)?.name ?? v, hint: "" });
     return <TokenPicker value={list} options={options} placeholder={t("Type a tag…")} onChange={onChange} />;
   }
   if (kind === "folders") {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { create } from "zustand";
 import { BrandMark } from "./common";
 import {
   ChevronDown,
@@ -15,6 +16,9 @@ import {
   Settings,
   SmartBin,
   SmartFolder,
+  SortAsc,
+  SortDesc,
+  Star,
   Tag,
   Trash2,
 } from "../icons";
@@ -22,9 +26,12 @@ import type { Bin, Folder } from "../api";
 import { binMatcher, folderTree, parseRules } from "../bins";
 import type { Source } from "../filter";
 import { useStore } from "../store";
-import { newFolder, newTag, useUi } from "../actions";
+import { newFolder, useUi } from "../actions";
+import { mergeTags, newTag, setTagsGroup } from "../tagActions";
+import { listedTagIds, sortGroups, sortTagIds, tagById, tagHex, tagName } from "../tags";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { catalogMenu } from "../catalog";
-import { binMenu, folderMenu, tagMenu, trashMenu } from "./menus";
+import { binMenu, folderMenu, tagGroupMenu, tagMenu, tagSortMenu, trashMenu } from "./menus";
 import { FOLDER_COLORS, folderColor } from "../folderColor";
 import { useDrop } from "./dropState";
 import { t } from "../i18n";
@@ -94,6 +101,7 @@ function NavItem({
   count,
   source,
   extra,
+  mark,
   drop,
   hint,
   pick,
@@ -103,6 +111,8 @@ function NavItem({
   count?: number;
   source: Source;
   extra?: React.ReactNode;
+  /** Right after the name (a favorite tag's star); stays visible when the name is cut. */
+  mark?: React.ReactNode;
   /** Items can be dropped here: "tag:<name>" or "favorites". */
   drop?: string;
   /** What this list holds, shown on hover. */
@@ -110,18 +120,26 @@ function NavItem({
   /** A tag: Ctrl/Shift+click picks several. */
   pick?: Pick;
 }) {
+  const tagDropOn = useTagDrag((s) => !!drop && s.over === drop);
   const current = useStore((s) => s.source);
   const dropOn = useDrop((s) => (drop ? s.target === drop : false));
   const active = pick ? picksOf(current).some((x) => samePick(x, pick)) : same(current, source);
   return (
     <div
-      className={`nav-item ${active ? "active" : ""} ${dropOn ? "drop" : ""}`}
+      className={`nav-item ${active ? "active" : ""} ${dropOn || tagDropOn ? "drop" : ""}`}
       data-drop={drop}
       title={hint}
       onClick={(e) => (pick ? pickClick(e, pick) : useStore.getState().setSource(source))}
     >
       <span className="nav-icon">{icon}</span>
-      <span className="nav-label">{label}</span>
+      {mark ? (
+        <span className="nav-label-wrap">
+          <span className="nav-label">{label}</span>
+          {mark}
+        </span>
+      ) : (
+        <span className="nav-label">{label}</span>
+      )}
       {extra}
       {count !== undefined && <span className="nav-count">{count}</span>}
     </div>
@@ -131,7 +149,10 @@ function NavItem({
 export function Sidebar() {
   const items = useStore((s) => s.items);
   const folders = useStore((s) => s.folders);
-  const declaredTags = useStore((s) => s.tagList);
+  const tags = useStore((s) => s.tags);
+  const tagGroups = useStore((s) => s.tagGroups);
+  const tagSort = useStore((s) => s.prefs.tagSort);
+  const favFirst = useStore((s) => s.prefs.tagFavFirst);
   const lib = useStore((s) => s.lib)!;
   const platform = useStore((s) => s.app?.platform);
   const [tagQuery, setTagQuery] = useState("");
@@ -206,15 +227,22 @@ export function Sidebar() {
     return out;
   }, [items, children]);
 
-  const tagList = useMemo(() => {
-    const q = tagQuery.trim().toLowerCase();
-    const all = new Map(counts.tags);
-    for (const t of declaredTags) if (!all.has(t)) all.set(t, 0);
-    return [...all.entries()]
-      .filter(([t]) => !q || t.toLowerCase().includes(q))
-      .sort((a, b) => a[0].localeCompare(b[0]));
-  }, [counts.tags, declaredTags, tagQuery]);
-  const tagTotal = new Set([...counts.tags.keys(), ...declaredTags]).size;
+  // Every tag in the order chosen, then split by group (groups in their order, the rest last).
+  const allTags = useMemo(
+    () => sortTagIds(listedTagIds(tags, counts.tags), (id) => counts.tags.get(id) ?? 0, tagSort, favFirst),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tags, counts.tags, tagSort, favFirst],
+  );
+  const tagTotal = allTags.length;
+  const q = tagQuery.trim().toLowerCase();
+  const shownTags = q ? allTags.filter((id) => tagName(id).toLowerCase().includes(q)) : allTags;
+  const groups = useMemo(() => sortGroups(tagGroups), [tagGroups]);
+  const groupIds = new Set(groups.map((g) => g.id));
+  const inGroup = (id: string) => {
+    const g = tagById(id)?.group;
+    return g && groupIds.has(g) ? g : null;
+  };
+  const tagList = shownTags.map((id) => [id, counts.tags.get(id) ?? 0] as [string, number]);
 
   // What Shift+click runs over: the folders as shown (open ones with their subfolders), and the tags.
   const expandedMap = useStore((s) => s.expanded);
@@ -227,7 +255,14 @@ export function Sidebar() {
   };
   walk(null);
   shownOrder.folder = flat;
-  shownOrder.tag = tagList.map(([tag]) => ({ type: "tag", tag }));
+  const expandedGroups = expandedMap;
+  const grouped = groups.map((g) => ({ g, ids: tagList.filter(([id]) => inGroup(id) === g.id) }));
+  const loose = tagList.filter(([id]) => !inGroup(id));
+  const groupOpen = (id: string) => !!q || expandedGroups[`tg:${id}`] !== false;
+  shownOrder.tag = [...grouped.flatMap(({ g, ids }) => (groupOpen(g.id) ? ids : [])), ...loose].map(([tag]) => ({ type: "tag", tag }));
+  const tagRow = ([id, n]: [string, number], indent = false) => (
+    <TagRow key={id} id={id} count={n} indent={indent} />
+  );
 
   return (
     <aside className="sidebar left">
@@ -340,9 +375,21 @@ export function Sidebar() {
             <span>
               {t("Tags")}{tagTotal > 0 && <span className="side-head-count">({tagTotal})</span>}
             </span>
-            <button className="icon-btn" title={t("New tag")} onClick={() => newTag()}>
-              <Plus size={14} />
-            </button>
+            <span className="side-head-tools">
+              <button
+                className="icon-btn"
+                title={tagSort === "count" ? t("Tags by number of items") : t("Tags by name")}
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  tagSortMenu(r.left, r.bottom + 4);
+                }}
+              >
+                {tagSort === "count" ? <SortDesc size={14} /> : <SortAsc size={14} />}
+              </button>
+              <button className="icon-btn" title={t("New tag")} onClick={() => newTag()}>
+                <Plus size={14} />
+              </button>
+            </span>
           </div>
           {tagTotal > 8 && (
             <input
@@ -352,17 +399,17 @@ export function Sidebar() {
               onChange={(e) => setTagQuery(e.target.value)}
             />
           )}
-          {tagList.map(([t, n]) => (
-            <div
-              key={t}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                tagMenu(e.clientX, e.clientY, t);
-              }}
-            >
-              <NavItem icon={<Tag size={14} />} label={t} count={n} source={{ kind: "tag", tag: t }} drop={`tag:${t}`} pick={{ type: "tag", tag: t }} />
-            </div>
-          ))}
+          {grouped.map(({ g, ids }) =>
+            q && !ids.length ? null : (
+              <div key={g.id}>
+                <TagGroupRow id={g.id} name={g.name} color={g.color} count={ids.length} open={groupOpen(g.id)} />
+                {groupOpen(g.id) && ids.map((x) => tagRow(x, true))}
+              </div>
+            ),
+          )}
+          {groups.length > 0 && loose.length > 0 && !q && <div className="tag-loose-head" data-tag-drop="group:">{t("Other tags")}</div>}
+          {loose.map((x) => tagRow(x))}
+          {q && !tagList.length && <div className="side-note">{t("No tag matches “{q}”", { q: tagQuery.trim() })}</div>}
           {!tagTotal && <div className="side-note">{t("Tags you add to items show up here. Use + to create one now.")}</div>}
         </div>
       </div>
@@ -502,5 +549,121 @@ function FolderRow({
         </div>
       )}
     </>
+  );
+}
+
+// ----- tags: rows, groups, and dragging a tag (onto another to merge, onto a group to file it) -----
+
+
+const useTagDrag = create<{ id: string | null; over: string | null; x: number; y: number }>(() => ({ id: null, over: null, x: 0, y: 0 }));
+
+/** Where a dragged tag would land: "tag:<id>", "group:<id>" or "group:" (out of any group). */
+function tagDropAt(x: number, y: number): string | null {
+  const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-tag-drop],[data-drop]");
+  const v = el?.dataset.tagDrop ?? el?.dataset.drop ?? null;
+  return v && (v.startsWith("tag:") || v.startsWith("group:")) ? v : null;
+}
+
+function startTagDrag(e: React.MouseEvent, id: string) {
+  if (e.button !== 0) return;
+  const x0 = e.clientX,
+    y0 = e.clientY;
+  let moving = false;
+  const move = (ev: MouseEvent) => {
+    if (!moving && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+    moving = true;
+    document.body.classList.add("dragging-tag");
+    const over = tagDropAt(ev.clientX, ev.clientY);
+    useTagDrag.setState({ id, over: over === `tag:${id}` ? null : over, x: ev.clientX, y: ev.clientY });
+  };
+  const up = async () => {
+    window.removeEventListener("mousemove", move);
+    window.removeEventListener("mouseup", up, true);
+    document.body.classList.remove("dragging-tag");
+    const { over } = useTagDrag.getState();
+    useTagDrag.setState({ id: null, over: null });
+    if (!moving || !over) return;
+    // The click that ends a drag must not open the tag.
+    const swallow = (ev: MouseEvent) => (ev.stopPropagation(), ev.preventDefault());
+    window.addEventListener("click", swallow, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener("click", swallow, true), 50);
+    if (over.startsWith("group:")) {
+      const g = over.slice(6) || null;
+      if ((tagById(id)?.group ?? null) !== g) await setTagsGroup([id], g);
+      return;
+    }
+    const into = over.slice(4);
+    const ok = await ask(t("Merge the tag “{from}” into “{into}”? Its items get “{into}”, and “{from}” goes away. You can undo this.", { from: tagName(id), into: tagName(into) }), {
+      title: t("Merge tags"),
+      kind: "info",
+      okLabel: t("Merge"),
+      cancelLabel: t("Cancel"),
+    });
+    if (ok) await mergeTags([id], into);
+  };
+  window.addEventListener("mousemove", move);
+  window.addEventListener("mouseup", up, true);
+}
+
+/** The name of the tag being dragged, following the pointer. */
+export function TagDragGhost() {
+  const d = useTagDrag();
+  if (!d.id) return null;
+  const hex = tagHex(d.id);
+  return (
+    <div className="tag-drag-ghost" style={{ left: d.x + 12, top: d.y + 8 }}>
+      <Tag size={12} weight={hex ? "fill" : "regular"} style={hex ? { color: hex } : undefined} /> {tagName(d.id)}
+    </div>
+  );
+}
+
+function TagRow({ id, count, indent }: { id: string; count: number; indent: boolean }) {
+  const tag = tagById(id);
+  const hex = tagHex(id);
+  return (
+    <div
+      className={indent ? "tag-in-group" : undefined}
+      onMouseDown={(e) => startTagDrag(e, id)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        tagMenu(e.clientX, e.clientY, id);
+      }}
+    >
+      <NavItem
+        icon={<Tag size={14} weight={hex ? "fill" : "regular"} style={hex ? { color: hex } : undefined} />}
+        label={tagName(id)}
+        count={count}
+        source={{ kind: "tag", tag: id }}
+        drop={`tag:${id}`}
+        pick={{ type: "tag", tag: id }}
+        mark={tag?.fav ? <Star size={10} weight="fill" className="tag-fav-mark" /> : undefined}
+      />
+    </div>
+  );
+}
+
+function TagGroupRow({ id, name, color, count, open }: { id: string; name: string; color: string | null; count: number; open: boolean }) {
+  const over = useTagDrag((s) => s.over === `group:${id}`);
+  const hex = FOLDER_COLORS.find((c) => c.key === color)?.hex;
+  return (
+    <div
+      className={`nav-item tag-group ${over ? "drop" : ""}`}
+      data-tag-drop={`group:${id}`}
+      title={t("Tag group: drag tags here to put them in it")}
+      onClick={() => useStore.getState().toggleExpanded(`tg:${id}`, !open)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        tagGroupMenu(e.clientX, e.clientY, id);
+      }}
+    >
+      <span className={`twisty ${open ? "open" : ""}`}>
+        <ChevronRight size={12} />
+      </span>
+      <span className="nav-icon" style={hex ? { color: hex } : undefined}>
+        {open ? <FolderOpen size={15} weight={hex ? "fill" : "regular"} /> : <FolderIcon size={15} weight={hex ? "fill" : "regular"} />}
+      </span>
+      <span className="nav-label">{name}</span>
+      <span className="nav-count">{count}</span>
+    </div>
   );
 }

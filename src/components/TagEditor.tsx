@@ -1,8 +1,10 @@
 // Adding and removing tags on one or more items: the right panel's tag box and the Add Tag…
 // dialog are the same component, so they behave the same way.
 //
-// While typing, the catalog's tags that match show under the field: those starting with the
-// text first, then those containing it, each most used first. ↑/↓ pick one, Enter or a click
+// With nothing typed, the list offers the tags used last on this computer, then tags that go
+// with these items (tags that usually come with theirs, and tags of pictures that look like
+// them), then the rest in the order chosen for tag lists. While typing, the tags that match:
+// those starting with the text first, then those containing it. ↑/↓ pick one, Enter or a click
 // adds it; Enter with none picked adds what is typed (a name typed in another case goes to the
 // existing tag). A comma also adds what is typed. Backspace in an empty field removes the last tag.
 
@@ -12,14 +14,26 @@ import { useStore } from "../store";
 import { undoGroup } from "../history";
 import { X } from "../icons";
 import { t } from "../i18n";
+import { listedTagIds, noteRecentTag, recentTags, sortTagIds, suggestTags, tagByName, tagCounts, tagHex, tagName } from "../tags";
+import { ensureTag } from "../tagActions";
 
-/** Every tag in the catalog with how many items have it. */
-function tagCounts(items: Item[], tagList: string[]) {
-  const m = new Map<string, number>();
-  for (const t of tagList) m.set(t, 0);
-  for (const it of items) if (it.deletedAt === null) for (const t of it.tags) m.set(t, (m.get(t) ?? 0) + 1);
-  return m;
+/** A tag as a chip, with its color. */
+export function TagChip({ id, onClick, onRemove }: { id: string; onClick?: () => void; onRemove?: () => void }) {
+  const hex = tagHex(id);
+  return (
+    <span className={`tag-chip item-tag ${hex ? "colored" : ""}`} style={hex ? ({ "--tag-color": hex } as React.CSSProperties) : undefined}>
+      {hex && <i className="tag-dot" />}
+      <span onClick={onClick}>{tagName(id)}</span>
+      {onRemove && (
+        <button onClick={onRemove} title={t("Remove tag")}>
+          <X size={11} />
+        </button>
+      )}
+    </span>
+  );
 }
+
+type Row = { id: string; n: number; why?: "recent" | "suggested" };
 
 export function TagEditor({
   items,
@@ -36,7 +50,9 @@ export function TagEditor({
   onEscape?: () => void;
 }) {
   const all = useStore((s) => s.items);
-  const tagList = useStore((s) => s.tagList);
+  const tags = useStore((s) => s.tags);
+  const tagSort = useStore((s) => s.prefs.tagSort);
+  const favFirst = useStore((s) => s.prefs.tagFavFirst);
   const change = useStore((s) => s.change);
   const [q, setQ] = useState("");
   const [focus, setFocus] = useState(autoFocus);
@@ -49,46 +65,74 @@ export function TagEditor({
     if (!items.length) return [];
     return items[0].tags.filter((t) => items.every((i) => i.tags.includes(t)));
   }, [items]);
-  const counts = useMemo(() => tagCounts(all, tagList), [all, tagList]);
+  const counts = useMemo(() => tagCounts(all), [all]);
+  const ordered = useMemo(
+    () => sortTagIds(listedTagIds(tags, counts), (id) => counts.get(id) ?? 0, tagSort, favFirst),
+    [tags, counts, tagSort, favFirst],
+  );
+  // Suggestions for these items (worked out when the field is used, not on every change).
+  const [suggested, setSuggested] = useState<string[]>([]);
+  const idKey = ids.join(",");
+  useEffect(() => {
+    if (!focus && !inline) return;
+    setSuggested(suggestTags(items, useStore.getState().items, 6));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idKey, focus, inline, common.length]);
 
   const query = q.trim().toLowerCase();
-  const suggestions = useMemo(() => {
-    const pool = [...counts.entries()].filter(([t]) => !common.includes(t));
-    const byUse = (a: [string, number], b: [string, number]) => b[1] - a[1] || a[0].localeCompare(b[0]);
-    if (!query) return pool.sort(byUse).slice(0, limit);
-    const starts = pool.filter(([t]) => t.toLowerCase().startsWith(query)).sort(byUse);
-    const contains = pool.filter(([t]) => !t.toLowerCase().startsWith(query) && t.toLowerCase().includes(query)).sort(byUse);
-    return [...starts, ...contains].slice(0, limit);
-  }, [counts, common, query, limit]);
-  const exact = [...counts.keys()].find((t) => t.toLowerCase() === query);
+  const suggestions: Row[] = useMemo(() => {
+    const have = new Set(common);
+    const row = (id: string, why?: Row["why"]): Row => ({ id, n: counts.get(id) ?? 0, why });
+    if (!query) {
+      const out: Row[] = [];
+      const seen = new Set<string>();
+      const push = (id: string, why?: Row["why"]) => {
+        if (have.has(id) || seen.has(id)) return;
+        seen.add(id);
+        out.push(row(id, why));
+      };
+      for (const id of recentTags().slice(0, 4)) push(id, "recent");
+      for (const id of suggested) push(id, "suggested");
+      for (const id of ordered) push(id);
+      return out.slice(0, Math.max(limit, out.findIndex((r) => !r.why) + 3));
+    }
+    const pool = ordered.filter((id) => !have.has(id));
+    const name = (id: string) => tagName(id).toLowerCase();
+    const starts = pool.filter((id) => name(id).startsWith(query));
+    const contains = pool.filter((id) => !name(id).startsWith(query) && name(id).includes(query));
+    return [...starts, ...contains].slice(0, limit).map((id) => row(id));
+  }, [counts, common, query, limit, ordered, suggested]);
+  const exact = tagByName(query);
 
   useEffect(() => setHi(-1), [query]);
   useEffect(() => {
     listRef.current?.querySelector(".on")?.scrollIntoView({ block: "nearest" });
   }, [hi]);
 
-  const add = (t: string) => {
-    let tag = t.trim().replace(/,+$/, "").trim();
-    if (!tag) return;
-    // A name typed in another case is the existing tag, not a new one.
-    tag = [...counts.keys()].find((x) => x.toLowerCase() === tag.toLowerCase()) ?? tag;
-    change(ids, `tag:${tag}`, true);
+  /** Add a tag by id, or by name (an existing tag of that name in any case, or a new one). */
+  const add = async (v: { id: string } | { name: string }) => {
+    let id: string | null = "id" in v ? v.id : null;
+    if (!id) {
+      const name = (v as { name: string }).name.trim().replace(/,+$/, "").trim();
+      if (!name) return;
+      id = await ensureTag(name);
+    }
+    if (!id) return;
+    noteRecentTag(id);
+    await change(ids, `tag:${id}`, true);
     setQ("");
     input.current?.focus();
   };
-  const remove = (t: string) => change(ids, `tag:${t}`, false);
+  const addTyped = (text: string) => undoGroup("add tag", () => add({ name: text }));
+  const remove = (id: string) => change(ids, `tag:${id}`, false);
 
   const open = (inline || focus) && (suggestions.length > 0 || !!query);
+  let lastWhy: Row["why"] | "none" | null = null;
   return (
     <div className={`tag-editor ${inline ? "inline" : ""}`}>
       <div className="tag-list">
         {common.map((tag) => (
-          <span key={tag} className="tag-chip item-tag">
-            <span onClick={() => useStore.getState().setSource({ kind: "tag", tag })}>{tag}</span>
-            <button onClick={() => remove(tag)} title={t("Remove tag")}>
-              <X size={11} />
-            </button>
-          </span>
+          <TagChip key={tag} id={tag} onClick={() => useStore.getState().setSource({ kind: "tag", tag })} onRemove={() => remove(tag)} />
         ))}
       </div>
       <div className="tag-input-wrap">
@@ -104,7 +148,9 @@ export function TagEditor({
             if (v.includes(",")) {
               const parts = v.split(",");
               const last = parts.pop() ?? "";
-              undoGroup("add tag", async () => parts.forEach(add));
+              undoGroup("add tag", async () => {
+                for (const p of parts) await add({ name: p });
+              });
               setQ(last.trimStart());
             } else setQ(v);
           }}
@@ -119,12 +165,12 @@ export function TagEditor({
               setHi((h) => (h <= 0 ? suggestions.length - 1 : h - 1));
             } else if (e.key === "Enter") {
               e.preventDefault();
-              if (hi >= 0 && suggestions[hi]) add(suggestions[hi][0]);
-              else if (q.trim()) add(q);
+              if (hi >= 0 && suggestions[hi]) add({ id: suggestions[hi].id });
+              else if (q.trim()) addTyped(q);
               else onEscape?.();
             } else if (e.key === "Tab" && query && suggestions.length) {
               e.preventDefault();
-              add(suggestions[Math.max(0, hi)][0]);
+              add({ id: suggestions[Math.max(0, hi)].id });
             } else if (e.key === "Backspace" && !q && common.length) {
               remove(common[common.length - 1]);
             } else if (e.key === "Escape") {
@@ -136,24 +182,28 @@ export function TagEditor({
         />
         {open && (
           <div ref={listRef} className={`tag-suggest ${inline ? "inline" : "pop"}`}>
-            {suggestions.map(([t, n], i) => (
-              <button
-                key={t}
-                className={`tag-suggest-row ${i === hi ? "on" : ""}`}
-                onMouseDown={(e) => e.preventDefault()}
-                onMouseEnter={() => setHi(i)}
-                onClick={() => add(t)}
-              >
-                <span className="tag-chip item-tag">{t}</span>
-                <span className="muted small">{n}</span>
-              </button>
-            ))}
+            {suggestions.map((r, i) => {
+              const why = r.why ?? "none";
+              const head =
+                !query && why !== lastWhy ? (why === "recent" ? t("Recent") : why === "suggested" ? t("Suggested") : lastWhy ? t("All tags") : null) : null;
+              lastWhy = why;
+              return (
+                <div key={r.id} style={{ display: "contents" }}>
+                  {head && <div className="tag-suggest-head">{head}</div>}
+                  <button
+                    className={`tag-suggest-row ${i === hi ? "on" : ""}`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setHi(i)}
+                    onClick={() => add({ id: r.id })}
+                  >
+                    <TagChip id={r.id} />
+                    <span className="muted small">{r.n}</span>
+                  </button>
+                </div>
+              );
+            })}
             {query && !exact && (
-              <button
-                className="tag-suggest-row new"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => add(q)}
-              >
+              <button className="tag-suggest-row new" onMouseDown={(e) => e.preventDefault()} onClick={() => addTyped(q)}>
                 <span className="muted small">
                   {t("Enter: new tag")} “<b>{q.trim()}</b>”
                 </span>

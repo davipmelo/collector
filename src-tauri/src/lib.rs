@@ -340,8 +340,13 @@ fn get_bins(state: State<AppState>) -> Res<Vec<BinDto>> {
 }
 
 #[tauri::command]
-fn get_tags(state: State<AppState>) -> Res<Vec<String>> {
+fn get_tags(state: State<AppState>) -> Res<Vec<library::TagDto>> {
     state.with_lib(|l| l.tags())
+}
+
+#[tauri::command]
+fn get_tag_groups(state: State<AppState>) -> Res<Vec<library::TagGroupDto>> {
+    state.with_lib(|l| l.tag_groups())
 }
 
 #[derive(Deserialize)]
@@ -362,7 +367,8 @@ fn apply_changes(state: State<AppState>, changes: Vec<Change>) -> Res<()> {
                     || c.f.starts_with("folder:")
             }
             "folder" => library::FOLDER_FIELDS.contains(&c.f.as_str()),
-            "tag" => c.f == "live" && !c.e.trim().is_empty(),
+            "tag" => library::TAG_FIELDS.contains(&c.f.as_str()) && !c.e.trim().is_empty(),
+            "tgroup" => library::TAG_GROUP_FIELDS.contains(&c.f.as_str()) && !c.e.trim().is_empty(),
             "pair" => c.f == "notDup" && c.e.split('|').filter(|s| !s.is_empty()).count() == 2,
             "bin" => library::BIN_FIELDS.contains(&c.f.as_str()) && !c.e.trim().is_empty(),
             "device" => c.f == "name" && !c.e.trim().is_empty(),
@@ -448,14 +454,8 @@ async fn paste_clipboard(app: AppHandle, folder_id: Option<String>) -> Res<Impor
                 // Any other text: saved as a text item.
                 return Ok((vec![Incoming::text(text.clone(), text_name(&text))], report));
             }
-            {
-                for cand in clip::candidates(&text) {
-                    if let Ok((data, name, modified)) = clip::download(&cand) {
-                        return Ok((vec![Incoming::bytes(data, name).url(Some(cand)).created(modified, "web")], report));
-                    }
-                }
-                anyhow::bail!("Could not download an image or video from that link");
-            }
+            // A link: the file it leads to (picture, video, PDF), or the page saved as a link.
+            return Ok((vec![link_incoming(&text)?], report));
         }
         anyhow::bail!("Nothing to paste. Copy an image, a file or an image link first.")
     })
@@ -472,6 +472,209 @@ fn youtube_incoming(id: &str) -> anyhow::Result<Incoming> {
     let mut inc = Incoming::bytes(yt.thumb, name).url(Some(format!("https://www.youtube.com/watch?v={}", yt.id)));
     inc.kind = Some("youtube");
     Ok(inc)
+}
+
+/// What a web link becomes: a YouTube video; the file it leads to (a picture, video or PDF,
+/// kept as it is); or the page itself, saved as a link item with its title, description and
+/// picture. A page that can't be reached is still saved (the user can try again later).
+fn link_incoming(url: &str) -> anyhow::Result<Incoming> {
+    let url = url.trim();
+    let parsed = url::Url::parse(url).map_err(|_| anyhow::anyhow!("That is not a web link"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        anyhow::bail!("Only web links (http or https) can be saved");
+    }
+    if let Some(id) = clip::youtube_id(url) {
+        return youtube_incoming(&id);
+    }
+    // Better versions of known image links first (Pinterest originals, Twitter "orig").
+    let cands = clip::candidates(url);
+    for cand in &cands[..cands.len() - 1] {
+        if let Ok((data, name, modified)) = clip::download(cand) {
+            return Ok(Incoming::bytes(data, name).url(Some(cand.clone())).created(modified, "web"));
+        }
+    }
+    let host = host_of(url);
+    match clip::fetch(url) {
+        Ok(clip::Fetched::File { data, name, modified }) => {
+            Ok(Incoming::bytes(data, name).url(Some(url.to_string())).created(modified, "web"))
+        }
+        Ok(clip::Fetched::Page { html, url: final_url }) => {
+            let (title, pic, extra) = page_details(&html, &final_url, &host);
+            Ok(Incoming::link(url, title, pic, extra))
+        }
+        Err(e) => {
+            eprintln!("link {url}: {e:#}");
+            let extra = json!({ "site": host, "linkError": format!("{e:#}"), "fetchedAt": library::now_ms() });
+            Ok(Incoming::link(url, host.clone(), None, extra))
+        }
+    }
+}
+
+/// "www.example.com" → "example.com".
+fn host_of(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string()))
+        .unwrap_or_else(|| url.to_string())
+}
+
+/// A page's title, its picture (bytes, when it has one Collector can read) and the fields a link
+/// keeps in its media record: site, description, icon (a small PNG), title, when it was read.
+fn page_details(html: &str, page_url: &str, host: &str) -> (String, Option<Vec<u8>>, Value) {
+    let info = clip::page_info(html, page_url);
+    let pic = info.image.as_deref().and_then(|u| clip::download(u).ok()).map(|(b, _, _)| b).filter(|b| {
+        media::sniff(b).is_some_and(media::is_decodable)
+    });
+    let icon = info.icon.as_deref().and_then(clip::icon_data_url);
+    let title = info.title.clone().unwrap_or_else(|| host.to_string());
+    let extra = json!({
+        "site": info.site.unwrap_or_else(|| host.to_string()),
+        "desc": info.description,
+        "icon": icon,
+        "title": title,
+        "linkError": null,
+        "fetchedAt": library::now_ms(),
+    });
+    (title, pic, extra)
+}
+
+/// Fields of a link's media record that belong to the page, not to its picture.
+const LINK_FIELDS: &[&str] = &["site", "desc", "icon", "title", "linkError", "fetchedAt", "customPic"];
+
+/// A link's media record with a new picture (or none): the page's fields are kept.
+fn link_media(dir: &Path, pic: Option<&[u8]>, old: &Value) -> anyhow::Result<Value> {
+    let mut m = match pic {
+        Some(b) => media::analyze_bytes(b, dir)?,
+        None => {
+            for n in ["thumb.jpg", "thumb.png"] {
+                let _ = std::fs::remove_file(dir.join(n));
+            }
+            json!({ "w": 0, "h": 0, "thumb": null })
+        }
+    };
+    for k in LINK_FIELDS {
+        if let Some(v) = old.get(*k) {
+            m[*k] = v.clone();
+        }
+    }
+    Ok(m)
+}
+
+/// A web link saved as an item (typed in "Add Link…", pasted, or dropped).
+#[tauri::command]
+async fn add_link(app: AppHandle, url: String, folder_id: Option<String>) -> Res<ImportReport> {
+    let inc = tauri::async_runtime::spawn_blocking(move || link_incoming(&url))
+        .await
+        .map_err(err)?
+        .map_err(anyerr)?;
+    run_import(app, vec![inc], folder_id, ImportReport::default()).await
+}
+
+/// Read a link's page again: title, description, picture, icon. A name the user gave the item is
+/// kept; one that was the page's old title follows the page. A picture the user chose is kept.
+#[tauri::command]
+async fn refresh_link(app: AppHandle, id: String) -> Res<()> {
+    tauri::async_runtime::spawn_blocking(move || -> Res<()> {
+        let state = app.state::<AppState>();
+        let (name, url, old, dir) = state.with_lib(|l| {
+            let (n, u, m) = l.link_of(&id)?.ok_or_else(|| anyhow::anyhow!("That item is not a link"))?;
+            Ok((n, u, m, l.item_dir(&id)))
+        })?;
+        let url = url.ok_or("This link has no address")?;
+        let host = host_of(&url);
+        let fetched = clip::fetch(&url);
+        let (media, new_name) = match fetched {
+            Ok(clip::Fetched::Page { html, url: final_url }) => {
+                let (title, pic, extra) = page_details(&html, &final_url, &host);
+                let custom = old["customPic"].as_bool().unwrap_or(false);
+                let mut m = if custom {
+                    old.clone()
+                } else {
+                    link_media(&dir, pic.as_deref(), &Value::Null).map_err(anyerr)?
+                };
+                media::merge_fields(&mut m, extra);
+                if custom {
+                    m["customPic"] = json!(true);
+                }
+                let follows = old["title"].as_str().map_or(name == host, |t| t == name) || name.trim().is_empty();
+                (m, follows.then_some(title))
+            }
+            Ok(clip::Fetched::File { .. }) => {
+                return Err("This link now leads to a file, not a page. Add it again to keep the file.".into());
+            }
+            Err(e) => {
+                let mut m = old.clone();
+                if !m.is_object() {
+                    m = json!({ "w": 0, "h": 0, "thumb": null });
+                }
+                m["linkError"] = json!(format!("{e:#}"));
+                m["fetchedAt"] = json!(library::now_ms());
+                state.with_lib(|l| {
+                    let op = l.op("set", "item", &id, Some("media"), m);
+                    l.commit(vec![op])
+                })?;
+                return Err(format!("Could not reach the page: {e:#}"));
+            }
+        };
+        state.with_lib(|l| {
+            let mut ops = vec![l.op("set", "item", &id, Some("media"), media)];
+            if let Some(n) = new_name {
+                ops.push(l.op("set", "item", &id, Some("name"), json!(n)));
+            }
+            l.commit(ops)
+        })
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Give a link another picture: a file chosen by the user, a picture as base64 (pasted), or
+/// none (the link becomes a card).
+#[tauri::command]
+async fn set_link_picture(app: AppHandle, id: String, path: Option<String>, data: Option<String>) -> Res<()> {
+    tauri::async_runtime::spawn_blocking(move || -> Res<()> {
+        let state = app.state::<AppState>();
+        let (old, dir) = state.with_lib(|l| {
+            let (_, _, m) = l.link_of(&id)?.ok_or_else(|| anyhow::anyhow!("That item is not a link"))?;
+            Ok((m, l.item_dir(&id)))
+        })?;
+        let bytes = match (path, data) {
+            (Some(p), _) => Some(std::fs::read(&p).map_err(err)?),
+            (None, Some(b64)) => Some(base64::engine::general_purpose::STANDARD.decode(b64).map_err(err)?),
+            (None, None) => None,
+        };
+        if let Some(b) = &bytes {
+            if !media::sniff(b).is_some_and(media::is_decodable) {
+                return Err("Collector can't read that picture. Use a JPEG, PNG, GIF, WebP, BMP or TIFF.".into());
+            }
+        }
+        let mut m = link_media(&dir, bytes.as_deref(), &old).map_err(anyerr)?;
+        m["customPic"] = json!(bytes.is_some());
+        state.with_lib(|l| {
+            let op = l.op("set", "item", &id, Some("media"), m);
+            l.commit(vec![op])
+        })
+    })
+    .await
+    .map_err(err)?
+}
+
+/// PDFs whose text this computer still has to read (the webview reads it with pdf.js).
+#[tauri::command]
+fn pending_doc_text(state: State<AppState>) -> Res<Vec<(String, String)>> {
+    state.with_lib(|l| l.pending_doc_text())
+}
+
+#[tauri::command]
+fn set_doc_text(state: State<AppState>, id: String, text: String) -> Res<()> {
+    state.with_lib(|l| l.set_doc_text(&id, &text))
+}
+
+/// Open an item's file in the app the system uses for it (a PDF in the PDF reader…).
+#[tauri::command]
+fn open_item(app: AppHandle, state: State<AppState>, id: String) -> Res<()> {
+    let path = state.with_lib(|l| l.original_path(&id))?;
+    app.opener().open_path(path.to_string_lossy().to_string(), None::<&str>).map_err(err)
 }
 
 /// A text item's name: its first line, shortened.
@@ -701,6 +904,7 @@ async fn set_client_media(
     width: u32,
     height: u32,
     duration: Option<f64>,
+    extra: Option<Value>,
 ) -> Res<()> {
     tauri::async_runtime::spawn_blocking(move || -> Res<()> {
         let state = app.state::<AppState>();
@@ -714,6 +918,11 @@ async fn set_client_media(
             }
             None => json!({ "w": width, "h": height, "dur": duration, "thumb": null, "error": true }),
         };
+        // Facts only the webview can read, such as a PDF's pages, title and author.
+        let mut media = media;
+        if let Some(x) = extra.filter(|x| x.is_object()) {
+            media::merge_fields(&mut media, x);
+        }
         state.with_lib(|l| {
             let op = l.op("set", "item", &id, Some("media"), media);
             l.commit(vec![op])
@@ -1101,6 +1310,7 @@ pub fn run() {
             get_items,
             get_folders,
             get_tags,
+            get_tag_groups,
             get_bins,
             drag_paths,
             apply_changes,
@@ -1109,6 +1319,12 @@ pub fn run() {
             paste_clipboard,
             add_text,
             add_youtube,
+            add_link,
+            refresh_link,
+            set_link_picture,
+            pending_doc_text,
+            set_doc_text,
+            open_item,
             search_image,
             import_urls,
             upload_begin,

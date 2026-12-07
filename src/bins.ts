@@ -5,13 +5,20 @@
 // syncs to the other computers like folders do. Its rules are { match, rules: Rule[] }.
 
 import { api, errorText, type Bin, type Item } from "./api";
-import { dims, FAMILIES, LABELS, orientationOf } from "./filter";
+import { dims, FAMILIES, hostOf, LABELS, orientationOf } from "./filter";
+import { FOLDER_COLORS } from "./folderColor";
+import { sortGroups, tagById, tagByName } from "./tags";
 import { record } from "./history";
 import { useStore } from "./store";
 import { t, tn } from "./i18n";
 
 export type FieldKey =
   | "tags"
+  | "tagGroup"
+  | "tagColor"
+  | "tagFav"
+  | "tagCount"
+  | "site"
   | "folder"
   | "favorite"
   | "rating"
@@ -84,6 +91,38 @@ export const FIELDS: FieldDef[] = [
       { key: "some", get label() { return t("are not empty"); }, value: "none" },
     ],
   },
+  {
+    key: "tagGroup",
+    get label() { return t("Tag group"); },
+    get group() { return t("Organization"); },
+    ops: [
+      { key: "any", get label() { return t("has a tag in"); }, value: "choices" },
+      { key: "none", get label() { return t("has no tag in"); }, value: "choices" },
+    ],
+    get choices() {
+      return sortGroups(useStore.getState().tagGroups).map((g) => ({ key: g.id, label: g.name }));
+    },
+  },
+  {
+    key: "tagColor",
+    get label() { return t("Tag color"); },
+    get group() { return t("Organization"); },
+    ops: [
+      { key: "any", get label() { return t("has a tag colored"); }, value: "choices" },
+      { key: "none", get label() { return t("has no tag colored"); }, value: "choices" },
+    ],
+    choices: FOLDER_COLORS.map((c) => ({ key: c.key, get label() { return c.name; }, color: c.hex })),
+  },
+  {
+    key: "tagFav",
+    get label() { return t("Favorite tags"); },
+    get group() { return t("Organization"); },
+    ops: [
+      { key: "yes", get label() { return t("has a favorite tag"); }, value: "none" },
+      { key: "no", get label() { return t("has no favorite tag"); }, value: "none" },
+    ],
+  },
+  { key: "tagCount", get label() { return t("Number of tags"); }, get group() { return t("Organization"); }, ops: NUM_OPS },
   {
     key: "folder",
     get label() { return t("Folder"); },
@@ -158,6 +197,8 @@ export const FIELDS: FieldDef[] = [
       { key: "video", get label() { return t("Video"); } },
       { key: "youtube", get label() { return "YouTube"; } },
       { key: "text", get label() { return t("Text"); } },
+      { key: "pdf", get label() { return "PDF"; } },
+      { key: "link", get label() { return t("Link"); } },
     ],
   },
   {
@@ -185,6 +226,16 @@ export const FIELDS: FieldDef[] = [
       { key: "notcontains", get label() { return t("does not contain"); }, value: "text" },
       { key: "starts", get label() { return t("starts with"); }, value: "text" },
       { key: "ends", get label() { return t("ends with"); }, value: "text" },
+      { key: "is", get label() { return t("is"); }, value: "text" },
+    ],
+  },
+  {
+    key: "site",
+    get label() { return t("Site"); },
+    get group() { return t("File"); },
+    ops: [
+      { key: "contains", get label() { return t("contains"); }, value: "text" },
+      { key: "notcontains", get label() { return t("does not contain"); }, value: "text" },
       { key: "is", get label() { return t("is"); }, value: "text" },
     ],
   },
@@ -266,12 +317,40 @@ function testRule(it: Item, r: Rule, now: number, tree: FolderTree): boolean {
   const list = arr(r.value);
   switch (r.field) {
     case "tags": {
-      const has = (t: string) => it.tags.some((x) => x.toLowerCase() === t.toLowerCase());
+      // A rule keeps tag ids; rules from before 0.4.0 keep names (matched in any case).
+      const has = (t: string) => it.tags.includes(t) || (!tagById(t) && it.tags.includes(tagByName(t)?.id ?? "\u0000"));
       if (r.op === "any") return list.some(has);
       if (r.op === "all") return list.every(has);
       if (r.op === "none") return !list.some(has);
       if (r.op === "empty") return it.tags.length === 0;
       return it.tags.length > 0;
+    }
+    case "tagGroup": {
+      const hit = it.tags.some((x) => {
+        const g = tagById(x)?.group;
+        return !!g && list.includes(g);
+      });
+      return r.op === "any" ? hit : !hit;
+    }
+    case "tagColor": {
+      const hit = it.tags.some((x) => {
+        const c = tagById(x)?.color;
+        return !!c && list.includes(c);
+      });
+      return r.op === "any" ? hit : !hit;
+    }
+    case "tagFav": {
+      const hit = it.tags.some((x) => tagById(x)?.fav);
+      return r.op === "yes" ? hit : !hit;
+    }
+    case "tagCount":
+      return cmp(it.tags.length, r.op, num(r.value));
+    case "site": {
+      const h = hostOf(it.sourceUrl);
+      const q = String(r.value ?? "").toLowerCase().trim().replace(/^www\./, "");
+      if (r.op === "contains") return h.includes(q);
+      if (r.op === "notcontains") return !h.includes(q);
+      return h === q;
     }
     case "folder": {
       if (r.op === "empty") return it.folders.length === 0;

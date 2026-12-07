@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, CloudWarning, Compass, Download, FolderOpen, Plus, X } from "../icons";
 import { useUi } from "../actions";
 import { dismissOfflineWarning, useStore, type Playback, type Theme } from "../store";
+import { tagName } from "../tags";
 import { api, type RecentLib } from "../api";
 import { newCatalog, openCatalog, openRecent } from "../catalog";
 import { useDrop } from "./dropState";
@@ -290,7 +291,7 @@ export function DropOverlay() {
   const text = folder
     ? t("Add to “{name}”", { name: folder.name })
     : target?.startsWith("tag:")
-      ? t("Add with the tag “{tag}”", { tag: target.slice(4) })
+      ? t("Add with the tag “{tag}”", { tag: tagName(target.slice(4)) })
       : target === "favorites"
         ? t("Add to Favorites")
         : t("Drop to add to Collector");

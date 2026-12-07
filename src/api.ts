@@ -1,7 +1,8 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
-/** "youtube": a video link (its picture is the video's thumbnail); "text": a saved text. */
-export type Kind = "image" | "video" | "gif" | "youtube" | "text";
+/** "youtube": a video link (its picture is the video's thumbnail); "text": a saved text;
+ * "pdf": a PDF document (its picture is a page); "link": a web page (its picture is the page's). */
+export type Kind = "image" | "video" | "gif" | "youtube" | "text" | "pdf" | "link";
 
 export type SearchEngine = "google" | "bing" | "yandex" | "tineye";
 
@@ -23,6 +24,33 @@ export interface Media {
   phash?: string;
   exif?: Record<string, string> | null;
   error?: boolean;
+  // PDF (read by pdf.js)
+  /** Number of pages. */
+  pages?: number;
+  /** Size of the first page, in points (1/72 inch). */
+  pageW?: number;
+  pageH?: number;
+  /** The page used as the picture (1-based; 1 when not chosen). */
+  coverPage?: number;
+  /** The document's own title and author. */
+  docTitle?: string | null;
+  author?: string | null;
+  /** The PDF asks for a password: no preview, no text. */
+  locked?: boolean;
+  /** The PDF could not be read. */
+  broken?: boolean;
+  // Link (read from the page)
+  site?: string | null;
+  desc?: string | null;
+  /** The site's icon, a small PNG data URL. */
+  icon?: string | null;
+  /** The page's title when it was last read. */
+  title?: string | null;
+  /** Why the page could not be read the last time (null when it was). */
+  linkError?: string | null;
+  fetchedAt?: number;
+  /** The picture was chosen by the user (refreshing keeps it). */
+  customPic?: boolean;
 }
 
 export interface Item {
@@ -45,6 +73,8 @@ export interface Item {
   note: string | null;
   /** What a text item says. */
   text: string | null;
+  /** The text inside a PDF (for searching), once this computer has read it. */
+  docText: string | null;
   deletedAt: number | null;
   hasMedia: boolean;
   media: Media | null;
@@ -62,6 +92,32 @@ export interface Folder {
   cover: string | null;
   /** Crop anchor of the cover, as a CSS object-position ("50% 30%"). Null = centered. */
   coverPos: string | null;
+  createdAt: number | null;
+}
+
+/** A tag. Its id is what items keep ("tag:<id>"); tags made before 0.4.0 use their name as id. */
+export interface Tag {
+  id: string;
+  name: string;
+  /** Shown even when no item has it (made in the app, or given a color, note…). */
+  keep: boolean;
+  color: string | null;
+  fav: boolean;
+  note: string | null;
+  /** Its group's id. */
+  group: string | null;
+  cover: string | null;
+  coverPos: string | null;
+  createdAt: number | null;
+  /** When it was last added to or removed from an item. */
+  lastUsed: number | null;
+}
+
+export interface TagGroup {
+  id: string;
+  name: string;
+  color: string | null;
+  order: number | null;
   createdAt: number | null;
 }
 
@@ -102,7 +158,7 @@ export interface ImportReport {
 }
 
 export interface Change {
-  x: "item" | "folder" | "tag" | "pair" | "bin" | "device";
+  x: "item" | "folder" | "tag" | "tgroup" | "pair" | "bin" | "device";
   e: string;
   f: string;
   v: unknown;
@@ -150,13 +206,23 @@ export const api = {
   checkOffline: () => invoke<OfflineCheck>("check_offline"),
   getItems: () => invoke<Item[]>("get_items"),
   getFolders: () => invoke<Folder[]>("get_folders"),
-  getTags: () => invoke<string[]>("get_tags"),
+  getTags: () => invoke<Tag[]>("get_tags"),
+  getTagGroups: () => invoke<TagGroup[]>("get_tag_groups"),
   applyChanges: (changes: Change[]) => invoke<void>("apply_changes", { changes }),
   createFolder: (name: string, parent: string | null) => invoke<Folder>("create_folder", { name, parent }),
   importPaths: (paths: string[], folderId: string | null) => invoke<ImportReport>("import_paths", { paths, folderId }),
   pasteClipboard: (folderId: string | null) => invoke<ImportReport>("paste_clipboard", { folderId }),
   addText: (text: string, folderId: string | null) => invoke<ImportReport>("add_text", { text, folderId }),
   addYoutube: (url: string, folderId: string | null) => invoke<ImportReport>("add_youtube", { url, folderId }),
+  /** A web link: the file it leads to, a YouTube video, or the page saved as a link item. */
+  addLink: (url: string, folderId: string | null) => invoke<ImportReport>("add_link", { url, folderId }),
+  refreshLink: (id: string) => invoke<void>("refresh_link", { id }),
+  /** A file path, a base64 picture, or neither (no picture: a card). */
+  setLinkPicture: (id: string, path: string | null, data: string | null = null) => invoke<void>("set_link_picture", { id, path, data }),
+  pendingDocText: () => invoke<[string, string][]>("pending_doc_text"),
+  setDocText: (id: string, text: string) => invoke<void>("set_doc_text", { id, text }),
+  /** Opens the item's file in the system's app for it. */
+  openItem: (id: string) => invoke<void>("open_item", { id }),
   /** Opens the results in the browser. pasted: the site couldn't take the picture directly; it was copied to paste there. */
   searchImage: (id: string, engine: SearchEngine) => invoke<{ pasted: boolean }>("search_image", { id, engine }),
   importUrls: (urls: string[], pageUrl: string | null, folderId: string | null) =>
@@ -169,8 +235,15 @@ export const api = {
   exportZip: (ids: string[], dest: string) => invoke<number>("export_zip", { ids, dest }),
   pendingMedia: () => invoke<[string, string][]>("pending_media"),
   refreshColors: () => invoke<number>("refresh_colors"),
-  setClientMedia: (id: string, thumb: string | null, width: number, height: number, duration: number | null, colors: string | null = null) =>
-    invoke<void>("set_client_media", { id, thumb, colors, width, height, duration }),
+  setClientMedia: (
+    id: string,
+    thumb: string | null,
+    width: number,
+    height: number,
+    duration: number | null,
+    colors: string | null = null,
+    extra: Record<string, unknown> | null = null,
+  ) => invoke<void>("set_client_media", { id, thumb, colors, width, height, duration, extra }),
   copyImage: (id: string) => invoke<void>("copy_image", { id }),
   copyPng: (pngB64: string) => invoke<void>("copy_png", { pngB64 }),
   saveDragIcon: (pngB64: string, scale = 1) => invoke<string>("save_drag_icon", { pngB64, scale }),
@@ -214,6 +287,16 @@ export function isYoutubeLink(s: string): boolean {
 
 export const thumbUrl = (lib: LibInfo, item: Item, version: string | number = 0) =>
   item.media?.thumb ? `${fileUrl(thumbPath(lib, item))}?v=${version}` : null;
+
+/** "www.example.com" from a link. */
+export function hostOf(url: string | null | undefined): string {
+  if (!url) return "";
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
 
 export function errorText(e: unknown): string {
   if (typeof e === "string") return e;

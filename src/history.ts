@@ -8,6 +8,7 @@
 import { api, errorText, type Change } from "./api";
 import { useStore } from "./store";
 import { t } from "./i18n";
+import { tagName } from "./tags";
 
 interface Step {
   label: string;
@@ -105,7 +106,10 @@ export async function redo() {
 export function changeLabel(field: string, value: unknown, n: number): string {
   // Translated here (the label is shown as it is; t() on a translated text leaves it alone).
   const what = n > 1 ? t(" ({n} items)", { n }) : "";
-  if (field.startsWith("tag:")) return (value ? t("add tag “{tag}”", { tag: field.slice(4) }) : t("remove tag “{tag}”", { tag: field.slice(4) })) + what;
+  if (field.startsWith("tag:")) {
+    const tag = tagName(field.slice(4));
+    return (value ? t("add tag “{tag}”", { tag }) : t("remove tag “{tag}”", { tag })) + what;
+  }
   if (field.startsWith("folder:")) {
     const f = useStore.getState().folders.find((x) => x.id === field.slice(7));
     const name = f?.name ?? t("folder");

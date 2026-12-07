@@ -13,10 +13,44 @@ function wrap(I: PhosphorIcon) {
   };
 }
 
-// Phosphor's glyph names read the other way round from what the bars show,
-// so each is mapped by its drawing: big-to-small bars for descending.
-export const SortDesc = wrap(P.SortAscending);
-export const SortAsc = wrap(P.SortDescending);
+/** Three bars, no arrow: ascending goes from the shortest bar (top) to the longest. */
+function SortBars({ size = 16, desc, ...rest }: { size?: number; desc: boolean; className?: string }) {
+  const w = desc ? [168, 120, 72] : [72, 120, 168];
+  return (
+    <svg width={size} height={size} viewBox="0 0 256 256" fill="none" stroke="currentColor" strokeWidth={18} strokeLinecap="round" {...rest}>
+      {w.map((len, i) => (
+        <line key={i} x1={44} y1={72 + i * 56} x2={44 + len} y2={72 + i * 56} />
+      ))}
+    </svg>
+  );
+}
+export const SortDesc = (p: { size?: number; className?: string }) => <SortBars {...p} desc />;
+export const SortAsc = (p: { size?: number; className?: string }) => <SortBars {...p} desc={false} />;
+/**
+ * The sort icon for a sort. Dates are read as age: newest first goes from the shortest bar to the
+ * longest (the youngest first), so for them the bars are the other way round.
+ */
+export function SortIcon({ by, desc, size = 16 }: { by: string; desc: boolean; size?: number }) {
+  const age = by === "imported" || by === "created";
+  return <SortBars size={size} desc={age ? !desc : desc} />;
+}
+export const Circle = wrap(P.Circle);
+export const FilePdf = wrap(P.FilePdf);
+export const FileText = wrap(P.FileText);
+export const LinkIcon = wrap(P.LinkSimple);
+export const Globe = wrap(P.Globe);
+export const ListRows = wrap(P.ListBullets);
+export const Lock = wrap(P.LockSimple);
+export const Warning = wrap(P.Warning);
+export const Question = wrap(P.Question);
+export const ArrowUp = wrap(P.ArrowUp);
+export const ArrowDown = wrap(P.ArrowDown);
+export const RotateCw = wrap(P.ArrowClockwise);
+export const DotsSix = wrap(P.DotsSixVertical);
+export const CaretUp = wrap(P.CaretUp);
+export const Stack = wrap(P.Stack);
+export const ArrowsMerge = wrap(P.ArrowsMerge);
+export const Columns = wrap(P.Columns);
 export const Camera = wrap(P.Camera);
 export const ArrowsOut = wrap(P.ArrowsOut);
 export const TextT = wrap(P.TextT);
@@ -104,3 +138,11 @@ export function Mosaic({ size = 16, ...rest }: { size?: number; className?: stri
     </svg>
   );
 }
+export const FitWidth = wrap(P.ArrowsOutLineHorizontal);
+export const FitPage = wrap(P.FrameCorners);
+export const ImageSquare = wrap(P.ImageSquare);
+export const Sidebar = wrap(P.SidebarSimple);
+export const PageSingle = wrap(P.File);
+export const PageDouble = wrap(P.BookOpen);
+export const CoverAlone = wrap(P.Book);
+export const ImageIcon = wrap(P.Image);

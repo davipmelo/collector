@@ -1,9 +1,9 @@
+import { refreshLinkItem } from "./LinkView";
 import {
   copyFiles,
   copyImage,
   deleteFolder,
   deleteForever,
-  deleteTag,
   emptyTrash,
   exportZip,
   importDialog,
@@ -13,7 +13,9 @@ import {
   newText,
   openSource,
   renameFolder,
-  renameTag,
+  addLinkDialog,
+  copyLink,
+  openInApp,
   restore,
   reveal,
   targetIds,
@@ -27,6 +29,9 @@ import { undoGroup } from "../history";
 import { changeBin, deleteBin, duplicateBin, parseRules, updateBin } from "../bins";
 import type { Bin } from "../api";
 import { t, tn } from "../i18n";
+import { FOLDER_COLORS } from "../folderColor";
+import { sortGroups, tagById, tagName } from "../tags";
+import { changeTag, deleteTags, moveTagGroup, newTag, newTagGroup, promptMerge, renameTag, renameTagGroup, setTagGroupColor, setTagsGroup, deleteTagGroup } from "../tagActions";
 
 const mod = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl+";
 
@@ -93,7 +98,7 @@ export function itemMenu(x: number, y: number, clickedId: string) {
     }
     entries.push({ label: t("Add Tag…"), onClick: () => addTagTo(ids) });
     if (src.kind === "tag") {
-      entries.push({ label: t("Remove Tag “{tag}”", { tag: src.tag }), hint: "Del", onClick: () => s.change(ids, `tag:${src.tag}`, false) });
+      entries.push({ label: t("Remove Tag “{tag}”", { tag: tagName(src.tag) }), hint: "Del", onClick: () => s.change(ids, `tag:${src.tag}`, false) });
     }
     entries.push({ divider: true });
     const fav = all((it) => it.flag === 1);
@@ -135,6 +140,16 @@ export function itemMenu(x: number, y: number, clickedId: string) {
             }),
         });
     }
+    if (src.kind === "tag" && !many) {
+      entries.push({
+        label: t("Set as Tag Cover"),
+        onClick: () =>
+          undoGroup("tag cover", async () => {
+            await changeTag(src.tag, "cover", first.id);
+            await changeTag(src.tag, "coverPos", null);
+          }),
+      });
+    }
     if (src.kind === "folder" && !many) {
       entries.push({
         label: t("Set as Folder Cover"),
@@ -149,11 +164,18 @@ export function itemMenu(x: number, y: number, clickedId: string) {
   }
 
   // Getting it out of the app.
-  if (!many && first.kind !== "video") entries.push({ label: t("Copy Image"), hint: `${mod}C`, onClick: () => copyImage(first) });
+  if (!many && first.kind === "link" && first.sourceUrl) {
+    entries.push({ label: t("Copy Link"), hint: `${mod}C`, onClick: () => copyLink(first.sourceUrl!) });
+    entries.push({ label: t("Open in Browser"), onClick: () => openSource(first.sourceUrl!) });
+    entries.push({ label: first.media?.linkError ? t("Try Reading the Page Again") : t("Refresh Link"), onClick: () => refreshLinkItem(first.id) });
+  } else if (!many && first.kind !== "video" && first.kind !== "pdf" && (first.kind !== "text" || first.media?.thumb)) {
+    entries.push({ label: t("Copy Image"), hint: `${mod}C`, onClick: () => copyImage(first) });
+  }
+  if (!many && first.kind === "pdf") entries.push({ label: t("Open in Default App"), onClick: () => openInApp(first.id) });
   entries.push({ label: many ? t("Copy {n} Items as Files", { n: ids.length }) : t("Copy File"), onClick: () => copyFiles(ids) });
   if (!many) {
     entries.push({ label: navigator.userAgent.includes("Mac") ? t("Show in Finder") : t("Show in Explorer"), onClick: () => reveal(first.id) });
-    if (first.sourceUrl) entries.push({ label: t("Open Source Link"), onClick: () => openSource(first.sourceUrl!) });
+    if (first.sourceUrl && first.kind !== "link") entries.push({ label: t("Open Source Link"), onClick: () => openSource(first.sourceUrl!) });
   }
   entries.push({ label: many ? t("Export {n} Items as ZIP…", { n: ids.length }) : t("Export as ZIP…"), onClick: () => exportZip(ids) });
   entries.push({ divider: true });
@@ -232,11 +254,84 @@ export function folderMenu(x: number, y: number, id: string, name: string) {
   ]);
 }
 
-export function tagMenu(x: number, y: number, tag: string) {
+/** Right click on a tag (left panel, tag manager). */
+export function tagMenu(x: number, y: number, id: string) {
+  const s = useStore.getState();
+  const tag = tagById(id);
+  const groups = sortGroups(s.tagGroups);
+  const group = tag?.group ?? null;
   useUi.getState().openMenu(x, y, [
-    { label: t("Rename Tag…"), onClick: () => renameTag(tag) },
+    { label: t("Open"), onClick: () => s.setSource({ kind: "tag", tag: id }) },
+    { label: t("Rename Tag…"), onClick: () => renameTag(id) },
+    {
+      label: tag?.fav ? t("Remove from Favorite Tags") : t("Add to Favorite Tags"),
+      onClick: () => changeTag(id, "fav", !tag?.fav),
+    },
+    {
+      label: t("Color"),
+      swatches: [
+        { color: null, label: t("None"), on: !tag?.color, onClick: () => changeTag(id, "color", null) },
+        ...FOLDER_COLORS.map((c) => ({ color: c.hex, label: c.name, on: tag?.color === c.key, onClick: () => changeTag(id, "color", c.key) })),
+      ],
+    },
+    {
+      label: t("Group"),
+      submenu: [
+        { label: t("New Group…"), onClick: () => newTagGroup([id]) },
+        { divider: true },
+        { label: t("No group"), check: !group, onClick: () => setTagsGroup([id], null) },
+        ...groups.map((g) => ({ label: g.name, check: group === g.id, onClick: () => setTagsGroup([id], g.id) })),
+      ],
+    },
+    { label: t("Merge with…"), onClick: () => promptMerge([id]) },
     { divider: true },
-    { label: t("Delete Tag…"), danger: true, onClick: () => deleteTag(tag) },
+    {
+      label: t("Export Tag as ZIP…"),
+      onClick: () => exportZip(s.items.filter((i) => i.deletedAt === null && i.tags.includes(id)).map((i) => i.id)),
+    },
+    { label: t("Manage Tags…"), onClick: () => useUi.getState().openTagManager(true) },
+    { divider: true },
+    { label: t("Delete Tag…"), danger: true, onClick: () => deleteTags([id]) },
+  ]);
+}
+
+/** Right click on a tag group in the left panel. */
+export function tagGroupMenu(x: number, y: number, id: string) {
+  const s = useStore.getState();
+  const groups = sortGroups(s.tagGroups);
+  const at = groups.findIndex((g) => g.id === id);
+  const g = groups[at];
+  if (!g) return;
+  useUi.getState().openMenu(x, y, [
+    { label: t("New Tag in This Group…"), onClick: () => newTag(false, (tid) => setTagsGroup([tid], id)) },
+    { label: t("Rename Group…"), onClick: () => renameTagGroup(id) },
+    {
+      label: t("Color"),
+      swatches: [
+        { color: null, label: t("None"), on: !g.color, onClick: () => setTagGroupColor(id, null) },
+        ...FOLDER_COLORS.map((c) => ({ color: c.hex, label: c.name, on: g.color === c.key, onClick: () => setTagGroupColor(id, c.key) })),
+      ],
+    },
+    { label: t("Move Up"), disabled: at <= 0, onClick: () => moveTagGroup(id, -1) },
+    { label: t("Move Down"), disabled: at >= groups.length - 1, onClick: () => moveTagGroup(id, 1) },
+    { divider: true },
+    { label: t("Delete Group…"), danger: true, onClick: () => deleteTagGroup(id) },
+  ]);
+}
+
+/** The sort button next to Tags: the order of every tag list, groups and the tag manager. */
+export function tagSortMenu(x: number, y: number) {
+  const s = useStore.getState();
+  const p = s.prefs;
+  useUi.getState().openMenu(x, y, [
+    { label: t("Sort by Name"), check: p.tagSort === "name", onClick: () => s.setPrefs({ tagSort: "name" }) },
+    { label: t("Sort by Number of Items"), check: p.tagSort === "count", onClick: () => s.setPrefs({ tagSort: "count" }) },
+    { divider: true },
+    { label: t("Favorites on Top"), check: p.tagFavFirst, onClick: () => s.setPrefs({ tagFavFirst: !p.tagFavFirst }) },
+    { divider: true },
+    { label: t("New Tag…"), onClick: () => newTag() },
+    { label: t("New Tag Group…"), onClick: () => newTagGroup() },
+    { label: t("Manage Tags…"), onClick: () => useUi.getState().openTagManager(true) },
   ]);
 }
 
@@ -279,6 +374,7 @@ export function backgroundMenu(x: number, y: number) {
     { label: t("Import Files…"), hint: `${mod}I`, onClick: () => importDialog() },
     { label: t("Import a Folder…"), onClick: () => importFolderDialog() },
     { label: t("New Text"), onClick: () => newText() },
+    { label: t("Add Link…"), onClick: () => addLinkDialog() },
     { divider: true },
     { label: s.source.kind === "folder" ? t("New Subfolder…") : t("New Folder…"), onClick: () => newFolder(s.currentFolder()) },
     { divider: true },

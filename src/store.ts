@@ -1,5 +1,7 @@
 import { create } from "zustand";
-import { api, errorText, type Bin, type OfflineCheck, type AppInfo, type Change, type Folder, type ImportReport, type Item, type LibInfo } from "./api";
+import { api, errorText, type Bin, type OfflineCheck, type AppInfo, type Change, type Folder, type ImportReport, type Item, type LibInfo, type Tag, type TagGroup } from "./api";
+import { setTagIndex, type TagSort } from "./tags";
+import { autoMergeTags } from "./tagActions";
 import { emptyFilters, type Filters, type Sort, type Source } from "./filter";
 import { processPending } from "./clientMedia";
 import { clearThumbCache } from "./thumbCache";
@@ -30,11 +32,36 @@ export interface Prefs {
   rightWidth: number;
   /** Videos in the single view start with sound (false: muted). */
   videoSound: boolean;
-  /** How the gallery lays out items: by their own proportions, or all square. */
-  gallery: "mosaic" | "grid";
+  /** How the gallery lays out items: by their own proportions, all square, or as a list. */
+  gallery: "mosaic" | "grid" | "list";
+  /** The list's rows: short (many at once) instead of tall (with a picture). */
+  listDense: boolean;
+  /** The list's columns, in order, with their widths (px). */
+  listCols: ListCol[];
+  /** Which defaults the columns were last brought up to (2: the Type column). */
+  listColsV?: number;
+  /** Every tag list's order: by name, or by how many items have each tag. */
+  tagSort: TagSort;
+  /** Favorite tags come first in every tag list. */
+  tagFavFirst: boolean;
   /** Information under each square of the grid (J cycles): 0 none, 1 some, 2 more. */
   gridInfo: 0 | 1 | 2;
 }
+
+export type ListColKey = "kind" | "size" | "dims" | "rating" | "label" | "tags" | "folders" | "imported" | "created" | "ext" | "detail" | "site";
+export interface ListCol {
+  key: ListColKey;
+  w: number;
+}
+/** The list's columns as they start (the name column is always there, first, and fills the rest). */
+export const DEFAULT_LIST_COLS: ListCol[] = [
+  { key: "kind", w: 96 },
+  { key: "tags", w: 190 },
+  { key: "rating", w: 86 },
+  { key: "dims", w: 100 },
+  { key: "size", w: 74 },
+  { key: "imported", w: 110 },
+];
 
 export const LEFT_W = { min: 200, max: 440, def: 248 };
 export const RIGHT_W = { min: 260, max: 560, def: 300 };
@@ -56,6 +83,11 @@ const defaultPrefs: Prefs = {
   videoSound: true,
   gallery: "mosaic",
   gridInfo: 0,
+  listDense: false,
+  listCols: DEFAULT_LIST_COLS,
+  listColsV: 2,
+  tagSort: "name",
+  tagFavFirst: true,
 };
 
 function loadPrefs(): Prefs {
@@ -63,6 +95,12 @@ function loadPrefs(): Prefs {
     const prefs: Prefs = { ...defaultPrefs, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") };
     if (prefs.tileGap === 3) prefs.tileGap = 6; // "Thin" was 3 px until 0.1.2
     if ((prefs.theme as string) === "amber") prefs.theme = "dark"; // Amber was removed in 0.2.2
+    if (!Array.isArray(prefs.listCols) || !prefs.listCols.length) prefs.listCols = DEFAULT_LIST_COLS;
+    // The columns as first tried before 0.4.0 came out: back to the defaults (with Type) once.
+    if (!prefs.listColsV) {
+      prefs.listCols = DEFAULT_LIST_COLS;
+      prefs.listColsV = 2;
+    }
     return prefs;
   } catch {
     return defaultPrefs;
@@ -82,8 +120,9 @@ interface State {
   lib: LibInfo | null;
   items: Item[];
   folders: Folder[];
-  /** Tags created on their own (may have no items yet). */
-  tagList: string[];
+  /** Every tag (see tags.ts): those kept on their own and those items have. */
+  tags: Tag[];
+  tagGroups: TagGroup[];
   /** Smart bins (see bins.ts). */
   bins: Bin[];
   source: Source;
@@ -131,7 +170,7 @@ interface State {
   createFolder(name: string, parent: string | null): Promise<Folder | null>;
   importPaths(paths: string[], folderId?: string | null): Promise<void>;
   paste(): Promise<void>;
-  handleReport(r: ImportReport): void;
+  handleReport(r: ImportReport): Promise<void>;
   toast(text: string, tone?: Toast["tone"]): void;
   setSettings(open: boolean): void;
   toggleExpanded(id: string, open?: boolean): void;
@@ -140,7 +179,8 @@ interface State {
   setDupLevel(level: DupLevel): void;
   /** Look for possible duplicates again now. */
   rescanDuplicates(): void;
-  setTagLive(tag: string, live: boolean): Promise<void>;
+  /** Read the tags and their groups again. */
+  refreshTags(): Promise<void>;
   /** Folder new items go into: the folder being viewed, if any. */
   currentFolder(): string | null;
 }
@@ -212,7 +252,7 @@ function applyLocal(item: Item, field: string, value: unknown): Item {
   const it = { ...item };
   if (field.startsWith("tag:")) {
     const t = field.slice(4);
-    it.tags = value ? Array.from(new Set([...it.tags, t])).sort() : it.tags.filter((x) => x !== t);
+    it.tags = value ? Array.from(new Set([...it.tags, t])) : it.tags.filter((x) => x !== t);
     return it;
   }
   if (field.startsWith("folder:")) {
@@ -229,7 +269,8 @@ export const useStore = create<State>((set, get) => ({
   lib: null,
   items: [],
   folders: [],
-  tagList: [],
+  tags: [],
+  tagGroups: [],
   bins: [],
   source: { kind: "all" },
   backStack: [],
@@ -279,12 +320,20 @@ export const useStore = create<State>((set, get) => ({
   async reload() {
     if (!get().lib) return;
     try {
-      const [items, folders, tagList, bins] = await Promise.all([api.getItems(), api.getFolders(), api.getTags(), api.getBins()]);
+      const [items, folders, tags, tagGroups, bins] = await Promise.all([
+        api.getItems(),
+        api.getFolders(),
+        api.getTags(),
+        api.getTagGroups(),
+        api.getBins(),
+      ]);
       const ids = new Set(items.map((i) => i.id));
+      setTagIndex(tags);
       set((s) => ({
         items,
         folders,
-        tagList,
+        tags,
+        tagGroups,
         bins,
         thumbVersion: s.thumbVersion + 1,
         selection: s.selection.filter((id) => ids.has(id)),
@@ -299,6 +348,8 @@ export const useStore = create<State>((set, get) => ({
         dupSig = sig;
         refreshDuplicates(2000);
       }
+      // Tags of the same name made on two computers become one.
+      if (await autoMergeTags()) await get().reload();
     } catch (e) {
       get().toast(errorText(e), "error");
     }
@@ -467,13 +518,15 @@ export const useStore = create<State>((set, get) => ({
       );
     }
     if (r.imported.length) toast(tn(r.imported.length, "Added 1 item", "Added {n} items"), "ok");
-    if (r.duplicates.length) {
+    const linkDup = r.duplicates.length === 1 && get().items.find((i) => i.id === r.duplicates[0].existingId)?.kind === "link";
+    if (linkDup) toast(t("This link was already in the catalog. Both are kept: delete one if you don’t need it."), "warn");
+    else if (r.duplicates.length) {
       const n = r.duplicates.length;
       toast(tn(n, "1 is identical to an item already in the catalog. See Possible Duplicates.", "{n} are identical to items already in the catalog. See Possible Duplicates."), "info");
     }
     if (r.failed.length) toast(t("{n} could not be added: {e}", { n: r.failed.length, e: r.failed[0].error }), "error");
     if (r.unsupported) toast(tn(r.unsupported, "1 file of unsupported type ignored", "{n} files of unsupported type ignored"), "info");
-    get()
+    return get()
       .reload()
       .then(() => {
         // New items get selected, except in selection mode, where the marks are left alone.
@@ -518,16 +571,11 @@ export const useStore = create<State>((set, get) => ({
     if (focusMode) get().toast(t("Press F or Esc to show the panels again"), "info");
   },
 
-  async setTagLive(tag, live) {
-    const t = tag.trim();
-    if (!t) return;
-    const was = get().tagList.includes(t);
-    record(live ? "new tag" : "delete tag", [{ x: "tag", e: t, f: "live", v: was }], [{ x: "tag", e: t, f: "live", v: live }]);
-    set((s) => ({
-      tagList: live ? Array.from(new Set([...s.tagList, t])).sort((a, b) => a.localeCompare(b)) : s.tagList.filter((x) => x !== t),
-    }));
+  async refreshTags() {
     try {
-      await api.applyChanges([{ x: "tag", e: t, f: "live", v: live }]);
+      const [tags, tagGroups] = await Promise.all([api.getTags(), api.getTagGroups()]);
+      setTagIndex(tags);
+      set({ tags, tagGroups });
     } catch (e) {
       get().toast(errorText(e), "error");
     }

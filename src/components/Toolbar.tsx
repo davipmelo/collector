@@ -2,8 +2,11 @@ import { useState } from "react";
 import {
   ChevronDown,
   ClipboardPaste,
-  Download,
+  FileText,
   FolderInput,
+  LinkIcon,
+  ListRows,
+  Plus,
   ImagePlus,
   LayoutGrid,
   Mosaic,
@@ -11,14 +14,13 @@ import {
   PanelRight,
   Rescan,
   SelectMode,
-  SortAsc,
-  SortDesc,
+  SortIcon,
   Square,
   Trash2,
   Upload,
 } from "../icons";
 import { useStore } from "../store";
-import { emptyTrash, exportZip, importDialog, importFolderDialog } from "../actions";
+import { addLinkDialog, emptyTrash, exportZip, importDialog, importFolderDialog, newText } from "../actions";
 import { type SortKey } from "../filter";
 import { Popover, StepSlider } from "./common";
 import { useLayout } from "../layout";
@@ -70,7 +72,7 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
       <div className="tb-left" data-tauri-drag-region>
         <button
           className={`icon-btn ${leftOn ? "" : "dim"}`}
-          title={t("Toggle left panel")}
+          title={t("Toggle left panel (Tab hides or shows both)")}
           data-panel-toggle
           onClick={() => togglePanel("left")}
         >
@@ -130,7 +132,7 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
           <button
             className={view === "mosaic" && prefs.gallery === "mosaic" ? "on" : ""}
             onClick={() => (setPrefs({ gallery: "mosaic" }), useStore.getState().setView("mosaic"))}
-            title={t("Mosaic")}
+            title={t("Mosaic (M)")}
           >
             <Mosaic size={15} />
           </button>
@@ -140,6 +142,13 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
             title={t("Grid (G) · J shows or hides the information")}
           >
             <LayoutGrid size={15} />
+          </button>
+          <button
+            className={view === "mosaic" && prefs.gallery === "list" ? "on" : ""}
+            onClick={() => (setPrefs({ gallery: "list" }), useStore.getState().setView("mosaic"))}
+            title={t("List (L) · J switches between tall and short rows")}
+          >
+            <ListRows size={15} />
           </button>
           <button
             className={view === "single" ? "on" : ""}
@@ -159,7 +168,17 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
           <SelectMode size={16} />
         </button>
 
-        {view === "mosaic" && (
+        {view === "mosaic" && prefs.gallery === "list" && (
+          <StepSlider
+            className="zoom-slider list-zoom"
+            steps={[26, 64]}
+            value={prefs.listDense ? 26 : 64}
+            onChange={(v) => setPrefs({ listDense: v === 26 })}
+            title={t("Row height (J)")}
+            format={(v) => (v === 26 ? t("Short rows") : t("Tall rows"))}
+          />
+        )}
+        {view === "mosaic" && prefs.gallery !== "list" && (
           <StepSlider
             className="zoom-slider"
             steps={ZOOM_STEPS}
@@ -178,7 +197,7 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
               onClick={() => setPrefs({ sort: { ...prefs.sort, desc: !prefs.sort.desc } })}
               title={sortInfo?.asc ? t("{order} — click to reverse", { order: t(prefs.sort.desc ? sortInfo.desc : sortInfo.asc) }) : t("Shuffled")}
             >
-              {prefs.sort.desc ? <SortDesc size={15} /> : <SortAsc size={15} />}
+              <SortIcon by={prefs.sort.key} desc={prefs.sort.desc} size={15} />
             </button>
             <button className="ghost-btn sort-key" onClick={() => setSortOpen((o) => !o)} title={t("Sort by")}>
               <span className="sort-label">{sortInfo && t(sortInfo.label)}</span>
@@ -209,19 +228,26 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
         )}
 
         <div className="pop-anchor">
-          <button className="primary-btn" onClick={() => setImportOpen((o) => !o)} title={t("Import ({key} opens the file picker)", { key: `${mod}I` })}>
-            <Download size={15} />
-            <span className="btn-label">{t("Import")}</span>
+          <button className="primary-btn" onClick={() => setImportOpen((o) => !o)} title={t("Add to the catalog: files, a folder, a paste, a text or a link")}>
+            <Plus size={15} weight="bold" />
+            <span className="btn-label">{t("New")}</span>
           </button>
-          <Popover open={importOpen} onClose={() => setImportOpen(false)} align="right" className="menu-pop">
+          <Popover open={importOpen} onClose={() => setImportOpen(false)} align="right" className="menu-pop new-menu">
             <button className="pop-row" onClick={() => (setImportOpen(false), importDialog())}>
-              <ImagePlus size={14} /> {t("Import files…")}
+              <ImagePlus size={14} /> {t("Import files…")} <span className="kbd ml-auto">{mod}I</span>
             </button>
             <button className="pop-row" onClick={() => (setImportOpen(false), importFolderDialog())}>
               <FolderInput size={14} /> {t("Import a folder…")}
             </button>
             <button className="pop-row" onClick={() => (setImportOpen(false), useStore.getState().paste())}>
-              <ClipboardPaste size={14} /> {t("Paste from clipboard")} <span className="kbd">{mod}V</span>
+              <ClipboardPaste size={14} /> {t("Paste")} <span className="kbd ml-auto">{mod}V</span>
+            </button>
+            <div className="pop-divider" />
+            <button className="pop-row" onClick={() => (setImportOpen(false), newText())}>
+              <FileText size={14} /> {t("New text")}
+            </button>
+            <button className="pop-row" onClick={() => (setImportOpen(false), addLinkDialog())}>
+              <LinkIcon size={14} /> {t("Add link…")}
             </button>
           </Popover>
         </div>
@@ -238,7 +264,7 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
 
         <button
           className={`icon-btn ${rightOn ? "" : "dim"}`}
-          title={t("Toggle right panel")}
+          title={t("Toggle right panel (Tab hides or shows both)")}
           data-panel-toggle
           onClick={() => togglePanel("right")}
         >

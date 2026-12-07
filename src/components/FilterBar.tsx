@@ -1,10 +1,11 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Heart, Palette, Search, Shapes, Star, Tag, Tags, X, Film, SlidersHorizontal } from "../icons";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Circle, Heart, Minus, Palette, Search, Shapes, Star, Tag, X, Film, SlidersHorizontal, ChevronRight } from "../icons";
 import { useStore } from "../store";
 import { LABELS, activeFilterCount, isSpan, kindLabel, type Filters, type Orientation } from "../filter";
 import { HueSlider, Popover, RangeSlider, StarIcon, ValueSlider } from "./common";
 import { t } from "../i18n";
 import { useInSource } from "../source";
+import { sortGroups, sortTagIds, tagById, tagHex, tagName } from "../tags";
 
 /** Narrowest the search box gets before the buttons drop their names. */
 const SEARCH_MIN = 200;
@@ -126,20 +127,8 @@ function LookSubSpan({ title, value, first, onChange }: { title: string; value: 
 export function FilterBar() {
   const f = useStore((s) => s.filters);
   const set = useStore((s) => s.setFilters);
-  const items = useStore((s) => s.items);
   const n = activeFilterCount(f);
-  const [tagQuery, setTagQuery] = useState("");
-
-  // Only the tags of the items in the open place (a folder, a smart bin…), counted there; the
-  // other filters don't change the list. Checked tags stay, even at 0, so they can be unchecked.
-  const inPlace = useInSource();
-  const allTags = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const it of items) if (inPlace(it)) for (const t of it.tags) m.set(t, (m.get(t) ?? 0) + 1);
-    for (const t of f.tags) if (!m.has(t)) m.set(t, 0);
-    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  }, [items, inPlace, f.tags]);
-  const anyTags = useMemo(() => items.some((it) => it.deletedAt === null && it.tags.length), [items]);
+  const tagsOn = f.tags.length > 0 || f.tagsNot.length > 0 || !!f.tagCount;
 
   const up = (p: Partial<Filters>) => set(p);
 
@@ -242,7 +231,7 @@ export function FilterBar() {
       </button>
 
       <Chip
-        icon={<Tag size={13} />}
+        icon={<Circle size={13} />}
         label={t("Label")}
         active={f.labels.length > 0}
         summary={f.labels.map((l) => (l === "none" ? t("No label") : (LABELS.find((x) => x.key === l)?.label ?? l))).join(", ")}
@@ -264,7 +253,7 @@ export function FilterBar() {
         summary={f.kinds.map(kindLabel).join(", ")}
       >
         <div className="pop-title">{t("Type")}</div>
-        {(["image", "gif", "video", "youtube", "text"] as const).map((k) => (
+        {(["image", "gif", "video", "youtube", "text", "pdf", "link"] as const).map((k) => (
           <label key={k} className={`check-row ${f.kinds.includes(k) ? "on" : ""}`}>
             <input type="checkbox" checked={f.kinds.includes(k)} onChange={() => up({ kinds: toggle(f.kinds, k) })} />
             {kindLabel(k)}
@@ -379,62 +368,17 @@ export function FilterBar() {
       </Chip>
 
       <Chip
-        icon={<Tags size={13} />}
+        icon={<Tag size={13} />}
         label={t("Tags")}
-        active={f.tags.length > 0}
-        summary={f.tags.join(", ")}
+        active={tagsOn}
+        popClass="tags-pop"
+        summary={[
+          ...f.tags.map(tagName),
+          ...f.tagsNot.map((x) => `−${tagName(x)}`),
+          ...(f.tagCount ? [tagCountLabel(f.tagCount)] : []),
+        ].join(", ")}
       >
-        {f.tags.length > 0 && (
-          <div className="tag-filtering">
-            <div className="pop-title">
-              {t("Filtering by")}
-              <button className="link-btn ml-auto" onClick={() => up({ tags: [] })}>
-                {t("Clear tags")}
-              </button>
-            </div>
-            <div className="tag-filtering-list">
-              {f.tags.map((tag) => (
-                <span key={tag} className="tag-chip">
-                  {tag}
-                  <button title={t("Stop filtering by {tag}", { tag })} onClick={() => up({ tags: f.tags.filter((x) => x !== tag) })}>
-                    <X size={11} />
-                  </button>
-                </span>
-              ))}
-            </div>
-            <div className="muted small">
-              {f.tags.length === 1
-                ? t("Showing items with this tag.")
-                : f.tagMode === "any"
-                  ? t("Showing items with any of these tags.")
-                  : t("Showing items with all of these tags.")}
-            </div>
-          </div>
-        )}
-        <div className="pop-title">
-          {t("Tags")}
-          <div className="seg small inline">
-            <button className={f.tagMode === "any" ? "on" : ""} onClick={() => up({ tagMode: "any" })}>
-              {t("Any")}
-            </button>
-            <button className={f.tagMode === "all" ? "on" : ""} onClick={() => up({ tagMode: "all" })}>
-              {t("All")}
-            </button>
-          </div>
-        </div>
-        <input className="pop-input" placeholder={t("Find tag…")} value={tagQuery} onChange={(e) => setTagQuery(e.target.value)} />
-        <div className="pop-scroll">
-          {allTags
-            .filter(([t]) => t.toLowerCase().includes(tagQuery.toLowerCase()))
-            .map(([t, c]) => (
-              <label key={t} className={`check-row ${f.tags.includes(t) ? "on" : ""}`}>
-                <input type="checkbox" checked={f.tags.includes(t)} onChange={() => up({ tags: toggle(f.tags, t) })} />
-                {t}
-                <span className="muted ml-auto">{c}</span>
-              </label>
-            ))}
-          {!allTags.length && <div className="muted pad">{anyTags ? t("No tags here.") : t("No tags yet.")}</div>}
-        </div>
+        <TagsMenu />
       </Chip>
 
       <Chip
@@ -458,12 +402,182 @@ export function FilterBar() {
       <button
         className={`chip clear-btn ${n > 0 ? "armed" : ""}`}
         disabled={n === 0}
-        title={n > 0 ? t("Clear all filters ({n})", { n }) : t("No filters to clear")}
+        title={n > 0 ? t("Clear all filters ({n}) · C", { n }) : t("No filters to clear")}
         onClick={() => useStore.getState().resetFilters()}
       >
         <X size={13} />
         <span className="chip-label">{t("Clear")}</span>
       </button>
+    </div>
+  );
+}
+
+const TAG_COUNTS: { key: string; v: Filters["tagCount"] }[] = [
+  { key: "any", v: null },
+  { key: "0", v: { op: "eq", n: 0 } },
+  { key: "1", v: { op: "eq", n: 1 } },
+  { key: "lt3", v: { op: "lt", n: 3 } },
+  { key: "lt5", v: { op: "lt", n: 5 } },
+];
+
+function tagCountLabel(c: NonNullable<Filters["tagCount"]>): string {
+  if (c.op === "eq" && c.n === 0) return t("No tags");
+  if (c.op === "eq") return c.n === 1 ? t("1 tag") : t("{n} tags", { n: c.n });
+  return t("Fewer than {n} tags", { n: c.n });
+}
+
+/**
+ * The Tags menu: the search, Any/All and the number of tags stay at the top; the tags scroll
+ * below, almost to the bottom of the window. A click on a tag cycles: with it → without it → off.
+ */
+function TagsMenu() {
+  const f = useStore((s) => s.filters);
+  const set = useStore((s) => s.setFilters);
+  const items = useStore((s) => s.items);
+  const tags = useStore((s) => s.tags);
+  const tagGroups = useStore((s) => s.tagGroups);
+  const tagSort = useStore((s) => s.prefs.tagSort);
+  const favFirst = useStore((s) => s.prefs.tagFavFirst);
+  const [q, setQ] = useState("");
+  const [closed, setClosed] = useState<Set<string>>(new Set());
+  const box = useRef<HTMLDivElement>(null);
+
+  // As tall as the window allows: the menu ends 16 px above the window's bottom edge.
+  useLayoutEffect(() => {
+    const pop = box.current?.closest<HTMLElement>(".popover");
+    if (!pop) return;
+    const fit = () => {
+      const top = pop.getBoundingClientRect().top;
+      pop.style.maxHeight = `${Math.max(220, window.innerHeight - top - 16)}px`;
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
+  useEffect(() => {
+    box.current?.querySelector<HTMLInputElement>("input")?.focus();
+  }, []);
+
+  // Only the tags of the items in the open place (a folder, a smart bin…), counted there; the
+  // other filters don't change the list. Tags in use by the filter stay, even at 0.
+  const inPlace = useInSource();
+  const counts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const it of items) if (inPlace(it)) for (const x of it.tags) m.set(x, (m.get(x) ?? 0) + 1);
+    for (const x of [...f.tags, ...f.tagsNot]) if (!m.has(x)) m.set(x, 0);
+    return m;
+  }, [items, inPlace, f.tags, f.tagsNot]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const ordered = useMemo(() => sortTagIds([...counts.keys()], (id) => counts.get(id) ?? 0, tagSort, favFirst), [counts, tagSort, favFirst, tags]);
+  const anyTags = useMemo(() => items.some((it) => it.deletedAt === null && it.tags.length), [items]);
+  const query = q.trim().toLowerCase();
+  const shown = query ? ordered.filter((id) => tagName(id).toLowerCase().includes(query)) : ordered;
+  const groups = useMemo(() => sortGroups(tagGroups), [tagGroups]);
+  const groupIds = new Set(groups.map((g) => g.id));
+  const groupOf = (id: string) => {
+    const g = tagById(id)?.group;
+    return g && groupIds.has(g) ? g : null;
+  };
+
+  const state = (id: string): "in" | "out" | "off" => (f.tags.includes(id) ? "in" : f.tagsNot.includes(id) ? "out" : "off");
+  const cycle = (id: string, back = false) => {
+    const s = state(id);
+    const next = back ? (s === "off" ? "out" : s === "out" ? "in" : "off") : s === "off" ? "in" : s === "in" ? "out" : "off";
+    set({
+      tags: next === "in" ? [...f.tags.filter((x) => x !== id), id] : f.tags.filter((x) => x !== id),
+      tagsNot: next === "out" ? [...f.tagsNot.filter((x) => x !== id), id] : f.tagsNot.filter((x) => x !== id),
+    });
+  };
+  const row = (id: string, indent = false) => {
+    const st = state(id);
+    const hex = tagHex(id);
+    return (
+      <button
+        key={id}
+        className={`check-row tri ${st} ${indent ? "indent" : ""}`}
+        title={st === "off" ? t("Click: items with this tag") : st === "in" ? t("Click: items without this tag") : t("Click: stop filtering by this tag")}
+        onClick={(e) => cycle(id, e.shiftKey)}
+        onContextMenu={(e) => (e.preventDefault(), cycle(id, true))}
+      >
+        <span className="tri-box">{st === "in" ? "✓" : st === "out" ? <Minus size={10} weight="bold" /> : null}</span>
+        {hex && <i className="tag-dot" style={{ background: hex }} />}
+        <span className="tri-name">{tagName(id)}</span>
+        {tagById(id)?.fav && <Star size={10} weight="fill" className="tag-fav-mark" />}
+        <span className="muted ml-auto">{counts.get(id) ?? 0}</span>
+      </button>
+    );
+  };
+  const used = f.tags.length + f.tagsNot.length;
+  const loose = shown.filter((id) => !groupOf(id));
+  return (
+    <div ref={box} className="tags-menu">
+      <div className="tags-menu-head">
+        <div className="pop-title">
+          {t("Tags")}
+          <div className="seg small inline" title={t("With several tags checked: items with any of them, or with all of them")}>
+            <button className={f.tagMode === "any" ? "on" : ""} onClick={() => set({ tagMode: "any" })}>
+              {t("Any")}
+            </button>
+            <button className={f.tagMode === "all" ? "on" : ""} onClick={() => set({ tagMode: "all" })}>
+              {t("All")}
+            </button>
+          </div>
+          {used > 0 && (
+            <button className="link-btn ml-auto" onClick={() => set({ tags: [], tagsNot: [] })}>
+              {t("Clear tags")}
+            </button>
+          )}
+        </div>
+        <input
+          className="pop-input"
+          placeholder={t("Find tag…")}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && shown.length) (e.preventDefault(), cycle(shown[0]));
+          }}
+        />
+        <div className="tag-count-row">
+          <span className="muted small">{t("Number of tags")}</span>
+          <div className="seg small">
+            {TAG_COUNTS.map((c) => (
+              <button
+                key={c.key}
+                className={JSON.stringify(f.tagCount) === JSON.stringify(c.v) ? "on" : ""}
+                onClick={() => set({ tagCount: c.v })}
+                title={c.v ? tagCountLabel(c.v) : t("Any number of tags")}
+              >
+                {c.key === "any" ? t("Any") : c.key === "0" ? t("None") : c.key === "1" ? "1" : c.key === "lt3" ? "<3" : "<5"}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="pop-scroll tags-menu-list">
+        {groups.map((g) => {
+          const ids = shown.filter((id) => groupOf(id) === g.id);
+          if (!ids.length) return null;
+          const open = !!query || !closed.has(g.id);
+          return (
+            <div key={g.id}>
+              <button
+                className="tags-menu-group"
+                onClick={() => setClosed((c) => (c.has(g.id) ? new Set([...c].filter((x) => x !== g.id)) : new Set([...c, g.id])))}
+              >
+                <span className={`twisty ${open ? "open" : ""}`}>
+                  <ChevronRight size={11} />
+                </span>
+                {g.name}
+                <span className="muted ml-auto">{ids.length}</span>
+              </button>
+              {open && ids.map((id) => row(id, true))}
+            </div>
+          );
+        })}
+        {groups.length > 0 && loose.length > 0 && shown.length !== loose.length && <div className="tags-menu-group static">{t("Other tags")}</div>}
+        {loose.map((id) => row(id))}
+        {!shown.length && <div className="muted pad">{query ? t("Nothing matches") : anyTags ? t("No tags here.") : t("No tags yet.")}</div>}
+      </div>
     </div>
   );
 }

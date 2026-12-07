@@ -1,8 +1,10 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle, Heart, ImageOff, Play, Tag } from "../icons";
-import { originalUrl, thumbUrl, type Item, type LibInfo } from "../api";
+import { CheckCircle, FilePdf, Globe, Heart, ImageOff, Lock, Play, Tag, Warning } from "../icons";
+import { ListHead, ListRow } from "./ListView";
+import { hostOf, originalUrl, thumbUrl, type Item, type LibInfo } from "../api";
 import { aspectLabel, dims, formatBytes, formatDuration } from "../filter";
 import { useStore, type Playback } from "../store";
+import { tagHex, tagName } from "../tags";
 import { targetIds } from "../actions";
 import { dragItems } from "../drop";
 import { itemMenu } from "./menus";
@@ -10,9 +12,13 @@ import { StarIcon, labelColor } from "./common";
 import { ZOOM_STEPS } from "./Toolbar";
 import { isZoomWheel } from "../platform";
 import { thumbSrc, useThumbSrc, warm } from "../thumbCache";
-import { locale, t } from "../i18n";
+import { locale, t, tn } from "../i18n";
 
 const PAD = 18;
+/** The list's row heights (tall rows show a picture and a second line) and its headings' height. */
+export const LIST_ROW = { tall: 64, dense: 26 };
+/** The headings (34 px) and a little room under them. */
+const LIST_HEAD = 40;
 /**
  * Height of the caption under a grid square. With information on, how much it shows depends
  * on how wide the squares are: 1 small, 2 medium, 3 large (see Caption).
@@ -105,6 +111,8 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
   const GAP = useStore((s) => s.prefs.tileGap);
   const radius = useStore((s) => s.prefs.tileRadius);
   const square = useStore((s) => s.prefs.gallery === "grid");
+  const list = useStore((s) => s.prefs.gallery === "list");
+  const dense = useStore((s) => s.prefs.listDense);
   const typeface = useTypeface();
   const infoOn = useStore((s) => s.prefs.gallery === "grid" && s.prefs.gridInfo > 0);
   const lib = useStore((s) => s.lib)!;
@@ -145,6 +153,12 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
       if (Math.abs(wheelAcc.current) < 40) return;
       const dir = wheelAcc.current < 0 ? 1 : -1;
       wheelAcc.current = 0;
+      // The list has two row heights: wheel up for the tall rows, down for the short ones.
+      const pr = useStore.getState().prefs;
+      if (pr.gallery === "list") {
+        if (pr.listDense !== (dir < 0)) useStore.getState().setPrefs({ listDense: dir < 0 });
+        return;
+      }
       const cur = zoomRef.current.zoom;
       const i = ZOOM_STEPS.reduce((b, v, j) => (Math.abs(v - cur) < Math.abs(ZOOM_STEPS[b] - cur) ? j : b), 0);
       const next = ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, i + dir))];
@@ -163,6 +177,12 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
   const info = captionLevel(infoOn, colW);
   const layout = useMemo(() => {
     if (width <= 0) return { pos: [] as Pos[], total: 0 };
+    if (list) {
+      // List: one row per item, under the column headings.
+      const rowH = dense ? LIST_ROW.dense : LIST_ROW.tall;
+      const pos = items.map((_, i) => ({ x: 0, y: LIST_HEAD + i * rowH, w: width, h: rowH }));
+      return { pos, total: LIST_HEAD + items.length * rowH };
+    }
     if (square) {
       // Grid: every item in a square (cropped to fill it), plus its caption, row by row.
       const rowH = colW + CAPTION_H[info];
@@ -175,7 +195,14 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
     const pos = items.map((it) => {
       const [w, h] = dims(it);
       const ratio = w && h ? Math.min(3, Math.max(0.3, h / w)) : 1;
-      const hh = it.kind === "text" ? textCardHeight(it.text ?? "", colW) : colW * ratio;
+      const hh =
+        it.kind === "text"
+          ? textCardHeight(it.text ?? "", colW)
+          : it.kind === "link" && !it.media?.thumb
+            ? colW * 0.62
+            : it.kind === "pdf" && !it.media?.thumb
+              ? colW * 1.29
+              : colW * ratio;
       let c = 0;
       for (let i = 1; i < cols; i++) if (heights[i] < heights[c] - 0.5) c = i;
       const p = { x: c * (colW + GAP), y: heights[c], w: colW, h: hh };
@@ -183,7 +210,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
       return p;
     });
     return { pos, total: Math.max(0, ...heights) };
-  }, [items, width, zoom, GAP, square, info, typeface]);
+  }, [items, width, zoom, GAP, square, info, typeface, list, dense]);
 
   zoomRef.current = { zoom, total: layout.total + PAD * 2 };
 
@@ -195,7 +222,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
       if (!p) return null;
       if (dir === "left" || dir === "right") {
         const d = dir === "right" ? 1 : -1;
-        if (square) return items[i + d]?.id ?? null;
+        if (square || list) return items[i + d]?.id ?? null;
         // The column beside this one; there, the item covering this one's middle height,
         // or failing that the nearest one.
         const step = p.w + GAP;
@@ -230,7 +257,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
     return () => {
       galleryNav.move = null;
     };
-  }, [items, layout, hidden, square, GAP]);
+  }, [items, layout, hidden, square, list, GAP]);
   useLayoutEffect(() => {
     const el = ref.current;
     const a = anchor.current;
@@ -247,7 +274,9 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
     const p = layout.pos[i];
     if (!p) return;
     const top = p.y + PAD;
-    if (top < el.scrollTop) el.scrollTo({ top: top - 12 });
+    // In the list the headings stay on top: an item under them is out of view.
+    const head = list ? LIST_HEAD : 0;
+    if (top < el.scrollTop + head) el.scrollTo({ top: top - 12 - head });
     else if (top + p.h > el.scrollTop + el.clientHeight) el.scrollTo({ top: top + p.h - el.clientHeight + 12 });
   };
 
@@ -402,13 +431,13 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
     window.addEventListener("pointermove", move, true);
     window.addEventListener("pointerup", up, true);
   }, []);
-  const boxSelect = selectMode && square;
+  const boxSelect = selectMode && (square || list);
 
   if (!items.length) return null;
 
   return (
     <div
-      className={`mosaic ${hidden ? "under" : ""} ${square ? "grid" : ""} ${selectMode ? "select-mode" : ""}`}
+      className={`mosaic ${hidden ? "under" : ""} ${square ? "grid" : ""} ${list ? `list ${dense ? "dense" : "tall"}` : ""} ${selectMode ? "select-mode" : ""}`}
       ref={ref}
       aria-hidden={hidden || undefined}
       style={{ "--tile-radius": `${radius}px` } as React.CSSProperties}
@@ -424,9 +453,26 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
       }}
     >
       <div className="mosaic-inner" style={{ height: layout.total + PAD * 2 }}>
+        {list && <ListHead width={width} />}
         {visible.map((i) => {
           const it = items[i];
           const p = layout.pos[i];
+          if (list)
+            return (
+              <ListRow
+                key={it.id}
+                item={it}
+                pos={p}
+                lib={lib}
+                dense={dense}
+                selected={selected.has(it.id)}
+                focused={focusId === it.id}
+                onClick={onTileClick}
+                onOpen={onOpen}
+                selectMode={selectMode}
+                onPress={boxSelect ? startMarquee : undefined}
+              />
+            );
           // Only tiles actually on screen play; the ones in the overscan margin show their thumbnail.
           const onScreen = p.y + p.h + PAD >= view.top - 80 && p.y + PAD <= view.top + view.h + 80;
           return (
@@ -462,7 +508,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
  * press becomes a drag of the item (with the rest of the selection, if it is selected). Watched
  * on the whole window, so a quick flick that leaves the tile at once still starts the drag.
  */
-function watchDrag(id: string, x: number, y: number) {
+export function watchDrag(id: string, x: number, y: number) {
   const move = (e: PointerEvent) => {
     if (!(e.buttons & 1)) return stop();
     if (Math.hypot(e.clientX - x, e.clientY - y) <= 8) return;
@@ -526,6 +572,16 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
     content = <img src={thumbSrc(originalUrl(lib, item))} draggable={false} alt="" />;
   } else if (shownThumb && !failed) {
     content = <img src={shownThumb} draggable={false} alt="" onError={() => setFailed(true)} />;
+  } else if (item.kind === "link") {
+    content = <LinkCard item={item} />;
+  } else if (item.kind === "pdf") {
+    const m = item.media;
+    content = (
+      <div className="tile-placeholder tile-doc">
+        {m?.locked ? <Lock size={24} /> : m?.broken || m?.error ? <Warning size={24} /> : item.hasMedia ? <FilePdf size={26} /> : <div className="spinner" />}
+        <span>{m?.locked ? t("Protected PDF") : m?.broken || m?.error ? t("Unreadable PDF") : "PDF"}</span>
+      </div>
+    );
   } else {
     content = (
       <div className="tile-placeholder">
@@ -568,6 +624,16 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
           </span>
         )}
         {item.kind === "gif" && <span className="badge">GIF</span>}
+        {item.kind === "pdf" && (
+          <span className="badge">
+            {item.media?.locked ? <Lock size={10} /> : <FilePdf size={10} />} PDF{item.media?.pages ? ` · ${tn(item.media.pages, "1 page", "{n} pages")}` : ""}
+          </span>
+        )}
+        {item.kind === "link" && item.media?.thumb && (
+          <span className="badge badge-site">
+            {item.media?.icon ? <img src={item.media.icon} alt="" /> : <Globe size={10} />} {item.media?.site || hostOf(item.sourceUrl)}
+          </span>
+        )}
         {item.kind === "youtube" && (
           <span className="badge">
             <Play size={10} fill="currentColor" /> YouTube
@@ -596,8 +662,28 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
   );
 });
 
+/** A link without a picture: its site's icon, its title and the site. */
+function LinkCard({ item }: { item: Item }) {
+  const m = item.media;
+  return (
+    <div className="tile-link">
+      <div className="tile-link-site">
+        {m?.icon ? <img src={m.icon} alt="" /> : <Globe size={13} />}
+        <span>{m?.site || hostOf(item.sourceUrl)}</span>
+      </div>
+      <p className="tile-link-title">{item.name}</p>
+      {m?.desc && <p className="tile-link-desc">{m.desc}</p>}
+      {m?.linkError && (
+        <span className="tile-link-error">
+          <Warning size={11} /> {t("Page not reached")}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** "12 Mar", or "12 Mar 2024" in another year. */
-function shortDate(ms: number) {
+export function shortDate(ms: number) {
   const d = new Date(ms);
   const opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" };
   if (d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
@@ -612,7 +698,17 @@ function shortDate(ms: number) {
  */
 function Caption({ item, level }: { item: Item; level: number }) {
   const [w, h] = dims(item);
-  const size = w > 0 && h > 0 ? `${w}×${h}` : null;
+  // A PDF counts pages; a link has no size of its own.
+  const size =
+    item.kind === "pdf"
+      ? item.media?.pages
+        ? tn(item.media.pages, "1 page", "{n} pages")
+        : null
+      : item.kind === "link"
+        ? null
+        : w > 0 && h > 0
+          ? `${w}×${h}`
+          : null;
   const stars = (
     <span className="cap-stars">
       {Array.from({ length: 5 }, (_, i) => (
@@ -626,9 +722,13 @@ function Caption({ item, level }: { item: Item; level: number }) {
         {item.name}
       </div>
       <div className="cap-meta">
-        {level > 1 && <span className="cap-ext">{item.kind === "youtube" ? "YouTube" : item.ext.toUpperCase()}</span>}
+        {level > 1 && (
+          <span className="cap-ext">
+            {item.kind === "youtube" ? "YouTube" : item.kind === "link" ? item.media?.site || hostOf(item.sourceUrl) : item.ext.toUpperCase()}
+          </span>
+        )}
         {size && <span>{size}</span>}
-        {level > 2 && size && <span className="cap-dim">{aspectLabel(w, h)}</span>}
+        {level > 2 && size && item.kind !== "pdf" && <span className="cap-dim">{aspectLabel(w, h)}</span>}
         {level > 1 && <span className="cap-size">{formatBytes(item.size)}</span>}
       </div>
       <div className="cap-meta">
@@ -639,20 +739,24 @@ function Caption({ item, level }: { item: Item; level: number }) {
           </span>
         ) : (
           item.tags.length > 0 && (
-            <span className="cap-right" title={item.tags.join(", ")}>
+            <span className="cap-right" title={item.tags.map(tagName).join(", ")}>
               <Tag size={10} /> {item.tags.length}
             </span>
           )
         )}
       </div>
       {level > 2 && (
-        <div className="cap-tags" title={item.tags.join(", ")}>
+        <div className="cap-tags" title={item.tags.map(tagName).join(", ")}>
           {item.tags.length ? (
-            item.tags.map((tag) => (
-              <span key={tag} className="cap-tag">
-                {tag}
-              </span>
-            ))
+            item.tags.map((tag) => {
+              const hex = tagHex(tag);
+              return (
+                <span key={tag} className={`cap-tag ${hex ? "colored" : ""}`} style={hex ? ({ "--tag-color": hex } as React.CSSProperties) : undefined}>
+                  {hex && <i className="tag-dot" />}
+                  {tagName(tag)}
+                </span>
+              );
+            })
           ) : (
             <span className="cap-none">{t("No tags")}</span>
           )}

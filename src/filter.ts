@@ -1,5 +1,6 @@
 import type { Item, Kind } from "./api";
 import { t } from "./i18n";
+import { tagName } from "./tags";
 
 export const FAMILIES: { key: string; label: string; color: string }[] = [
   { key: "red", get label() { return t("Red"); }, color: "#e5484d" },
@@ -63,8 +64,13 @@ export interface Filters {
   contrast: [number, number];
   /** Look: how far apart its colors are, 0 (one color, or none) to 100 (strong). [0, 100] = any. */
   colorContrast: [number, number];
+  /** Tag ids the items must have (any or all of them, by tagMode). */
   tags: string[];
   tagMode: "any" | "all";
+  /** Tag ids the items must not have. */
+  tagsNot: string[];
+  /** How many tags the items have: none, exactly one, or fewer than n. */
+  tagCount: { op: "eq" | "lt"; n: number } | null;
   minWidth: number | null;
   site: string;
 }
@@ -86,6 +92,8 @@ export const emptyFilters: Filters = {
   colorContrast: [0, 100],
   tags: [],
   tagMode: "any",
+  tagsNot: [],
+  tagCount: null,
   minWidth: null,
   site: "",
 };
@@ -103,7 +111,8 @@ export function activeFilterCount(f: Filters) {
   if (isSpan(f.saturation)) n++;
   if (isSpan(f.contrast)) n++;
   if (isSpan(f.colorContrast)) n++;
-  if (f.tags.length) n++;
+  if (f.tags.length || f.tagsNot.length) n++;
+  if (f.tagCount) n++;
   if (f.minWidth) n++;
   if (f.site.trim()) n++;
   return n;
@@ -122,7 +131,22 @@ export interface Sort {
 
 /** What a type is called in the interface. */
 export function kindLabel(k: Kind): string {
-  return k === "image" ? t("Images") : k === "gif" ? t("GIFs") : k === "video" ? t("Videos") : k === "youtube" ? "YouTube" : t("Texts");
+  switch (k) {
+    case "image":
+      return t("Images");
+    case "gif":
+      return t("GIFs");
+    case "video":
+      return t("Videos");
+    case "youtube":
+      return "YouTube";
+    case "text":
+      return t("Texts");
+    case "pdf":
+      return "PDFs";
+    case "link":
+      return t("Links");
+  }
 }
 
 export function dims(it: Item): [number, number] {
@@ -332,7 +356,9 @@ export function inSource(it: Item, src: Source, similar: Set<string> | null, now
 export function matches(it: Item, f: Filters): boolean {
   const text = f.text.trim().toLowerCase();
   if (text) {
-    const hay = `${it.name} ${it.tags.join(" ")} ${it.note ?? ""} ${it.sourceUrl ?? ""} ${it.ext} ${it.text ?? ""} ${it.kind === "youtube" ? "youtube" : ""}`.toLowerCase();
+    const m = it.media;
+    const extra = it.kind === "youtube" ? "youtube" : it.kind === "link" ? `${m?.desc ?? ""} ${m?.site ?? ""}` : it.kind === "pdf" ? `${m?.docTitle ?? ""} ${m?.author ?? ""} ${it.docText ?? ""}` : "";
+    const hay = `${it.name} ${it.tags.map(tagName).join(" ")} ${it.note ?? ""} ${it.sourceUrl ?? ""} ${it.ext} ${it.text ?? ""} ${extra}`.toLowerCase();
     for (const word of text.split(/\s+/)) if (!hay.includes(word)) return false;
   }
   if (f.rating !== null) {
@@ -375,6 +401,11 @@ export function matches(it: Item, f: Filters): boolean {
   if (f.tags.length) {
     if (f.tagMode === "all" ? !f.tags.every((t) => it.tags.includes(t)) : !f.tags.some((t) => it.tags.includes(t)))
       return false;
+  }
+  if (f.tagsNot.length && f.tagsNot.some((t) => it.tags.includes(t))) return false;
+  if (f.tagCount) {
+    const n = it.tags.length;
+    if (f.tagCount.op === "eq" ? n !== f.tagCount.n : n >= f.tagCount.n) return false;
   }
   if (f.minWidth && Math.max(...dims(it)) < f.minWidth) return false;
   if (f.site.trim() && !hostOf(it.sourceUrl).includes(f.site.trim().toLowerCase())) return false;

@@ -75,12 +75,55 @@ pub fn copy_files(paths: Vec<String>) -> Result<()> {
 }
 
 fn decode_entities(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&#x27;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
+    if !s.contains('&') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let Some(end) = rest[..rest.len().min(12)].find(';') else {
+            out.push('&');
+            rest = &rest[1..];
+            continue;
+        };
+        let ent = &rest[1..end];
+        let ch = match ent {
+            "amp" => Some('&'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "nbsp" => Some(' '),
+            "ndash" => Some('–'),
+            "mdash" => Some('—'),
+            "hellip" => Some('…'),
+            "laquo" => Some('«'),
+            "raquo" => Some('»'),
+            "rsquo" => Some('’'),
+            "lsquo" => Some('‘'),
+            "rdquo" => Some('”'),
+            "ldquo" => Some('“'),
+            _ => {
+                let num = ent.strip_prefix("#x").or_else(|| ent.strip_prefix("#X")).and_then(|h| u32::from_str_radix(h, 16).ok());
+                let num = num.or_else(|| ent.strip_prefix('#').and_then(|d| d.parse::<u32>().ok()));
+                num.and_then(char::from_u32)
+            }
+        };
+        match ch {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn attr(tag: &str, name: &str) -> Option<String> {
@@ -225,6 +268,178 @@ pub fn download(url: &str) -> Result<(Vec<u8>, String, Option<i64>)> {
     Ok((bytes, name, modified))
 }
 
+fn client(timeout: u64) -> Result<reqwest::blocking::Client> {
+    Ok(reqwest::blocking::Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+        .timeout(Duration::from_secs(timeout))
+        .build()?)
+}
+
+/// What a link leads to: a file Collector keeps as it is (image, video, PDF), or a web page.
+pub enum Fetched {
+    File { data: Vec<u8>, name: String, modified: Option<i64> },
+    /// The page's HTML (its start: the head is what matters) and its address after redirects.
+    Page { html: String, url: String },
+}
+
+/// Open a link and tell whether it is a file to keep or a page to save as a link.
+pub fn fetch(url: &str) -> Result<Fetched> {
+    use std::io::Read;
+    let resp = client(60)?
+        .get(url)
+        .header("Accept", "text/html,application/xhtml+xml,image/*,video/*,application/pdf,*/*;q=0.8")
+        .header("Accept-Language", "en,pt;q=0.9,*;q=0.5")
+        .send()?;
+    if !resp.status().is_success() {
+        bail!("The page answered {}", resp.status());
+    }
+    let final_url = resp.url().to_string();
+    let html_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.to_ascii_lowercase())
+        .map(|v| v.contains("html") || v.contains("xml"))
+        .unwrap_or(false);
+    if html_type {
+        // The head (title, description, picture) is near the start: 1.5 MB is plenty.
+        let mut buf = Vec::new();
+        resp.take(1_500_000).read_to_end(&mut buf)?;
+        return Ok(Fetched::Page { html: String::from_utf8_lossy(&buf).into_owned(), url: final_url });
+    }
+    let modified = resp
+        .headers()
+        .get(reqwest::header::LAST_MODIFIED)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| chrono::DateTime::parse_from_rfc2822(v).ok())
+        .map(|d| d.timestamp_millis());
+    let data = resp.bytes()?.to_vec();
+    if crate::media::sniff(&data).is_none() {
+        // Not a picture, video or PDF: treat what came as a page (some servers don't say).
+        let head = String::from_utf8_lossy(&data[..data.len().min(1_500_000)]).into_owned();
+        if head.to_ascii_lowercase().contains("<html") || head.to_ascii_lowercase().contains("<head") {
+            return Ok(Fetched::Page { html: head, url: final_url });
+        }
+        bail!("That link is not a page, picture, video or PDF Collector can keep");
+    }
+    Ok(Fetched::File { data, name: name_from_url(&final_url), modified })
+}
+
+/// What a web page says about itself: title, description, picture, site name and icon.
+#[derive(Default, Debug)]
+pub struct PageInfo {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub image: Option<String>,
+    pub site: Option<String>,
+    pub icon: Option<String>,
+}
+
+fn clean(s: &str) -> Option<String> {
+    let s = decode_entities(s).split_whitespace().collect::<Vec<_>>().join(" ");
+    (!s.is_empty()).then_some(s)
+}
+
+/// Read a page's title, description, picture (og:image…), site name and icon from its HTML.
+pub fn page_info(html: &str, page_url: &str) -> PageInfo {
+    let base = url::Url::parse(page_url).ok();
+    let resolve = |u: &str| -> Option<String> {
+        let u = decode_entities(u.trim());
+        if u.is_empty() || u.starts_with("data:") {
+            return None;
+        }
+        match &base {
+            Some(b) => b.join(&u).ok().map(|x| x.to_string()),
+            None => url::Url::parse(&u).ok().map(|x| x.to_string()),
+        }
+    };
+    let lower = html.to_ascii_lowercase(); // ASCII only: byte offsets must match `html`
+    // Only the head matters; a page without </head> is read up to its body.
+    let head_end = lower.find("</head").or_else(|| lower.find("<body")).unwrap_or(lower.len());
+    let mut metas: Vec<(String, String)> = Vec::new();
+    let mut icons: Vec<(i32, String)> = Vec::new();
+    let mut image_src: Option<String> = None;
+    let mut from = 0;
+    while let Some(pos) = lower[from..head_end].find('<') {
+        let start = from + pos;
+        let Some(end) = lower[start..].find('>').map(|e| start + e) else { break };
+        let tag = &html[start..end];
+        let tl = &lower[start..end];
+        if tl.starts_with("<meta") {
+            let key = attr(tag, "property").or_else(|| attr(tag, "name")).or_else(|| attr(tag, "itemprop"));
+            if let (Some(k), Some(v)) = (key, attr(tag, "content")) {
+                metas.push((k.to_ascii_lowercase(), v));
+            }
+        } else if tl.starts_with("<link") {
+            let rel = attr(tag, "rel").unwrap_or_default().to_ascii_lowercase();
+            if let Some(href) = attr(tag, "href") {
+                if rel.split_whitespace().any(|r| r == "icon") || rel.contains("apple-touch-icon") {
+                    // Bigger icons are nicer; an SVG can't be read here.
+                    let size = attr(tag, "sizes").and_then(|s| s.split('x').next().and_then(|n| n.parse::<i32>().ok())).unwrap_or(16);
+                    let score = if rel.contains("apple-touch-icon") { 180 } else { size };
+                    if !href.to_ascii_lowercase().ends_with(".svg") {
+                        icons.push((score, href));
+                    }
+                } else if rel == "image_src" {
+                    image_src = Some(href);
+                }
+            }
+        }
+        from = end + 1;
+    }
+    let meta = |keys: &[&str]| keys.iter().find_map(|k| metas.iter().find(|(mk, v)| mk == k && !v.trim().is_empty()).map(|(_, v)| v.clone()));
+    let title_tag = lower.find("<title").and_then(|t| {
+        let open = t + lower[t..].find('>')? + 1;
+        let close = open + lower[open..].find("</title")?;
+        Some(html[open..close].to_string())
+    });
+    icons.sort_by(|a, b| b.0.cmp(&a.0));
+    let icon = icons
+        .into_iter()
+        .find_map(|(_, h)| resolve(&h))
+        .or_else(|| base.as_ref().and_then(|b| b.join("/favicon.ico").ok()).map(|u| u.to_string()));
+    PageInfo {
+        title: meta(&["og:title", "twitter:title"]).or(title_tag).and_then(|t| clean(&t)),
+        description: meta(&["og:description", "twitter:description", "description"]).and_then(|t| clean(&t)),
+        image: meta(&["og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src", "image"])
+            .or(image_src)
+            .and_then(|u| resolve(&u)),
+        site: meta(&["og:site_name", "application-name"]).and_then(|t| clean(&t)),
+        icon,
+    }
+}
+
+/// A small icon (the site's favicon), as a PNG data URL of at most 64 px; None if it can't be read.
+pub fn icon_data_url(url: &str) -> Option<String> {
+    use base64::Engine;
+    let resp = client(15).ok()?.get(url).send().ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let bytes = resp.bytes().ok()?;
+    if bytes.len() > 2_000_000 {
+        return None;
+    }
+    let img = image::load_from_memory(&bytes).ok()?;
+    let img = if img.width() > 64 || img.height() > 64 { img.thumbnail(64, 64) } else { img };
+    let mut png = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+    Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
+}
+
+/// A file name from the last part of a link ("photo.jpg" → "photo").
+fn name_from_url(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.path_segments().and_then(|s| s.filter(|x| !x.is_empty()).last().map(|s| s.to_string())))
+        .map(|s| {
+            let s = urlencoding_decode(&s);
+            s.rsplit_once('.').map(|(a, _)| a.to_string()).unwrap_or(s)
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Download".into())
+}
+
 /// The video id in a YouTube link (watch, youtu.be, shorts, embed, live), if it is one.
 pub fn youtube_id(link: &str) -> Option<String> {
     let u = url::Url::parse(link.trim()).ok()?;
@@ -296,6 +511,28 @@ fn urlencoding_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_details() {
+        let html = r#"<html><head><title>Plain &amp; simple</title>
+            <meta property="og:title" content="Caf&eacute; &#233; &#x2014; ok">
+            <meta name="description" content="  A   page
+               about things ">
+            <meta property="og:image" content="/img/cover.jpg">
+            <meta property="og:site_name" content="Example">
+            <link rel="icon" href="/fav-32.png" sizes="32x32">
+            <link rel="apple-touch-icon" href="https://cdn.example.com/touch.png">
+            </head><body><meta property="og:image" content="ignored.jpg"></body></html>"#;
+        let i = page_info(html, "https://www.example.com/a/b");
+        assert_eq!(i.title.as_deref(), Some("Caf&eacute; é — ok"));
+        assert_eq!(i.description.as_deref(), Some("A page about things"));
+        assert_eq!(i.image.as_deref(), Some("https://www.example.com/img/cover.jpg"));
+        assert_eq!(i.site.as_deref(), Some("Example"));
+        assert_eq!(i.icon.as_deref(), Some("https://cdn.example.com/touch.png"));
+        let bare = page_info("<title> Only a title </title>", "https://x.org/");
+        assert_eq!(bare.title.as_deref(), Some("Only a title"));
+        assert_eq!(bare.icon.as_deref(), Some("https://x.org/favicon.ico"));
+    }
 
     #[test]
     fn youtube_links() {

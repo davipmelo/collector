@@ -27,7 +27,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub const FORMAT_VERSION: i64 = 1;
-const SCHEMA_VERSION: &str = "8";
+const SCHEMA_VERSION: &str = "9";
 const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 const SNAPSHOTS_KEPT: usize = 30;
 
@@ -60,8 +60,10 @@ pub struct Op {
     pub s: u64,
     /// Kind: "add" | "set" | "purge".
     pub k: String,
-    /// Entity type: "item" | "folder" | "tag" (a tag's id is its name) | "pair" | "bin" (a smart
-    /// bin) | "device" (a computer that syncs the catalog; its id is the device id).
+    /// Entity type: "item" | "folder" | "tag" | "tgroup" (a group of tags) | "pair" | "bin" (a
+    /// smart bin) | "device" (a computer that syncs the catalog; its id is the device id).
+    /// A tag made before 0.4.0 has its name as its id (items said "tag:<name>"); newer tags get a
+    /// random id and keep their name in the field "name", so renaming one is a single change.
     pub x: String,
     /// Entity id.
     pub e: String,
@@ -103,6 +105,8 @@ pub struct ItemDto {
     pub note: Option<String>,
     /// What a text item says (kind "text"); null for everything else.
     pub text: Option<String>,
+    /// The text inside a PDF, for searching (read by the webview, kept on this computer).
+    pub doc_text: Option<String>,
     pub deleted_at: Option<i64>,
     pub has_media: bool,
     pub media: Value,
@@ -137,6 +141,34 @@ pub struct BinDto {
     pub note: Option<String>,
     pub cover: Option<String>,
     pub cover_pos: Option<String>,
+    pub created_at: Option<i64>,
+}
+
+/// A tag. `keep`: it has a record of its own and stays even when no item has it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagDto {
+    pub id: String,
+    pub name: String,
+    pub keep: bool,
+    pub color: Option<String>,
+    pub fav: bool,
+    pub note: Option<String>,
+    pub group: Option<String>,
+    pub cover: Option<String>,
+    pub cover_pos: Option<String>,
+    pub created_at: Option<i64>,
+    /// When it was last put on an item that still has it.
+    pub last_used: Option<i64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagGroupDto {
+    pub id: String,
+    pub name: String,
+    pub color: Option<String>,
+    pub order: f64,
     pub created_at: Option<i64>,
 }
 
@@ -247,7 +279,11 @@ impl Library {
              CREATE TABLE IF NOT EXISTS item_folders(item_id TEXT, folder_id TEXT, PRIMARY KEY(item_id, folder_id));
              CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY, name TEXT, parent TEXT,
                 deleted INTEGER NOT NULL DEFAULT 0, color TEXT, note TEXT, cover TEXT, cover_pos TEXT, created_at INTEGER);
-             CREATE TABLE IF NOT EXISTS tags(name TEXT PRIMARY KEY, live INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE IF NOT EXISTS tags(id TEXT PRIMARY KEY, name TEXT, live INTEGER NOT NULL DEFAULT 0,
+                deleted INTEGER NOT NULL DEFAULT 0, color TEXT, fav INTEGER NOT NULL DEFAULT 0, note TEXT,
+                grp TEXT, cover TEXT, cover_pos TEXT, created_at INTEGER);
+             CREATE TABLE IF NOT EXISTS tgroups(id TEXT PRIMARY KEY, name TEXT, color TEXT, ord REAL,
+                deleted INTEGER NOT NULL DEFAULT 0, created_at INTEGER);
              CREATE TABLE IF NOT EXISTS bins(id TEXT PRIMARY KEY, name TEXT, rules TEXT,
                 deleted INTEGER NOT NULL DEFAULT 0, color TEXT, note TEXT, cover TEXT, cover_pos TEXT, created_at INTEGER);
              CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, name TEXT);
@@ -256,7 +292,8 @@ impl Library {
                 PRIMARY KEY(x, e, f));
              CREATE TABLE IF NOT EXISTS purged(id TEXT PRIMARY KEY);
              CREATE TABLE IF NOT EXISTS logpos(path TEXT PRIMARY KEY, size INTEGER, offset INTEGER);
-             CREATE TABLE IF NOT EXISTS dup_prints(id TEXT PRIMARY KEY, key TEXT, w INTEGER, h INTEGER, px BLOB);",
+             CREATE TABLE IF NOT EXISTS dup_prints(id TEXT PRIMARY KEY, key TEXT, w INTEGER, h INTEGER, px BLOB);
+             CREATE TABLE IF NOT EXISTS doc_text(id TEXT PRIMARY KEY, text TEXT);",
         )?;
         db.execute(
             "INSERT OR REPLACE INTO kv(k, v) VALUES('schema', ?1)",
@@ -504,7 +541,11 @@ impl Library {
     pub fn items(&self) -> Result<Vec<ItemDto>> {
         let mut tags: HashMap<String, Vec<String>> = HashMap::new();
         {
-            let mut st = self.db.prepare("SELECT item_id, tag FROM item_tags ORDER BY tag")?;
+            // Tags that were deleted are gone from every item, whatever an older version still says.
+            let mut st = self.db.prepare(
+                "SELECT it.item_id, it.tag FROM item_tags it LEFT JOIN tags t ON t.id = it.tag
+                 WHERE IFNULL(t.deleted, 0) = 0",
+            )?;
             let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
             for row in rows {
                 let (id, tag) = row?;
@@ -525,7 +566,8 @@ impl Library {
         }
         let mut st = self.db.prepare(
             "SELECT id, name, ext, kind, size, width, height, duration, source_url, imported_at,
-                    created_at, rating, flag, label, note, deleted_at, has_media, media, created_from, text
+                    created_at, rating, flag, label, note, deleted_at, has_media, media, created_from, text,
+                    (SELECT d.text FROM doc_text d WHERE d.id = items.id)
              FROM items WHERE ext IS NOT NULL",
         )?;
         let rows = st.query_map([], |r| {
@@ -548,6 +590,7 @@ impl Library {
                 label: r.get(13)?,
                 note: r.get(14)?,
                 text: r.get(19)?,
+                doc_text: r.get(20)?,
                 deleted_at: r.get(15)?,
                 has_media: r.get::<_, i64>(16)? != 0,
                 media: media
@@ -592,14 +635,31 @@ impl Library {
     pub fn export_list(&self, ids: &[String]) -> Result<Vec<(PathBuf, String)>> {
         let mut out = Vec::new();
         for id in ids {
-            let row: Option<(Option<String>, Option<String>, Option<String>, Option<String>)> = self
+            type Row = (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
+            let row: Option<Row> = self
                 .db
-                .query_row("SELECT name, ext, kind, text FROM items WHERE id=?1", [id], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                .query_row("SELECT name, ext, kind, text, source_url FROM items WHERE id=?1", [id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
                 })
                 .optional()?;
-            let Some((name, Some(ext), kind, text)) = row else { continue };
+            let Some((name, Some(ext), kind, text, url)) = row else { continue };
             let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| id.clone());
+            // A link goes out as the system's own kind of link file: .webloc on a Mac, .url elsewhere.
+            if kind.as_deref() == Some("link") {
+                let url = url.unwrap_or_default();
+                let dir = std::env::temp_dir().join("collector-link");
+                fs::create_dir_all(&dir)?;
+                if cfg!(target_os = "macos") {
+                    let path = dir.join(format!("{id}.webloc"));
+                    fs::write(&path, webloc(&url))?;
+                    out.push((path, format!("{name}.webloc")));
+                } else {
+                    let path = dir.join(format!("{id}.url"));
+                    fs::write(&path, crate::importer::shortcut(&url))?;
+                    out.push((path, format!("{name}.url")));
+                }
+                continue;
+            }
             // A text item's original is what it said when it was saved; it may have been edited
             // since. What goes out is what it says now, written to a temporary file.
             if kind.as_deref() == Some("text") {
@@ -643,12 +703,103 @@ impl Library {
         Ok(rows.collect::<rusqlite::Result<HashMap<_, _>>>()?)
     }
 
-    /// Tags created on their own (they exist even with no items).
-    pub fn tags(&self) -> Result<Vec<String>> {
-        let mut st = self
-            .db
-            .prepare("SELECT name FROM tags WHERE live = 1 ORDER BY name COLLATE NOCASE")?;
-        let rows = st.query_map([], |r| r.get(0))?;
+    /// Every tag: the ones with a record of their own (created, renamed, colored…) and the ones
+    /// that only appear on items (made before 0.4.0, named by their id). Deleted tags are left out.
+    pub fn tags(&self) -> Result<Vec<TagDto>> {
+        // When each tag was last put on an item (that still has it).
+        let mut last: HashMap<String, i64> = HashMap::new();
+        {
+            let mut st = self.db.prepare(
+                "SELECT it.tag, MAX(c.t) FROM item_tags it
+                 JOIN clocks c ON c.x = 'item' AND c.e = it.item_id AND c.f = 'tag:' || it.tag
+                 GROUP BY it.tag",
+            )?;
+            let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?)))?;
+            for row in rows {
+                let (id, t) = row?;
+                if let Some(t) = t {
+                    last.insert(id, t);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        {
+            let mut st = self.db.prepare(
+                "SELECT id, name, live, color, fav, note, grp, cover, cover_pos, created_at FROM tags WHERE deleted = 0",
+            )?;
+            let rows = st.query_map([], |r| {
+                let id: String = r.get(0)?;
+                let name: Option<String> = r.get(1)?;
+                let live: i64 = r.get(2)?;
+                let color: Option<String> = r.get(3)?;
+                let fav: i64 = r.get(4)?;
+                let note: Option<String> = r.get(5)?;
+                let group: Option<String> = r.get(6)?;
+                // A tag with anything of its own stays even when no item has it.
+                let keep = live != 0 || name.is_some() || color.is_some() || fav != 0 || note.is_some() || group.is_some();
+                Ok(TagDto {
+                    name: name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| id.clone()),
+                    keep,
+                    color,
+                    fav: fav != 0,
+                    note,
+                    group,
+                    cover: r.get(7)?,
+                    cover_pos: r.get(8)?,
+                    created_at: r.get(9)?,
+                    last_used: None,
+                    id,
+                })
+            })?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        let known: std::collections::HashSet<String> = out.iter().map(|t| t.id.clone()).collect();
+        let deleted: std::collections::HashSet<String> = {
+            let mut st = self.db.prepare("SELECT id FROM tags WHERE deleted = 1")?;
+            let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        {
+            let mut st = self.db.prepare("SELECT DISTINCT tag FROM item_tags")?;
+            let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+            for row in rows {
+                let id = row?;
+                if known.contains(&id) || deleted.contains(&id) {
+                    continue;
+                }
+                out.push(TagDto {
+                    name: id.clone(),
+                    keep: false,
+                    color: None,
+                    fav: false,
+                    note: None,
+                    group: None,
+                    cover: None,
+                    cover_pos: None,
+                    created_at: None,
+                    last_used: None,
+                    id,
+                });
+            }
+        }
+        for t in &mut out {
+            t.last_used = last.get(&t.id).copied();
+        }
+        out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        Ok(out)
+    }
+
+    /// Groups of tags, in their order.
+    pub fn tag_groups(&self) -> Result<Vec<TagGroupDto>> {
+        let mut st = self.db.prepare(
+            "SELECT id, name, color, ord, created_at FROM tgroups WHERE deleted = 0 AND name IS NOT NULL
+             ORDER BY IFNULL(ord, 0), name COLLATE NOCASE",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(TagGroupDto { id: r.get(0)?, name: r.get(1)?, color: r.get(2)?, order: r.get::<_, Option<f64>>(3)?.unwrap_or(0.0), created_at: r.get(4)? })
+        })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
@@ -671,6 +822,53 @@ impl Library {
             .optional()?)
     }
 
+    /// PDFs whose text this computer doesn't have yet: (id, ext). Text another computer already
+    /// read (kept next to the item, see `set_doc_text`) is taken from there instead.
+    pub fn pending_doc_text(&mut self) -> Result<Vec<(String, String)>> {
+        let ids: Vec<String> = {
+            let mut st = self.db.prepare(
+                "SELECT id FROM items WHERE kind = 'pdf' AND deleted_at IS NULL AND has_media = 1
+                   AND id NOT IN (SELECT id FROM doc_text)",
+            )?;
+            let rows = st.query_map([], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut out = Vec::new();
+        for id in ids {
+            match fs::read_to_string(self.item_dir(&id).join("text.txt")) {
+                Ok(text) => {
+                    self.db.execute("INSERT OR REPLACE INTO doc_text(id, text) VALUES(?1, ?2)", params![id, text])?;
+                }
+                Err(_) => out.push((id, "pdf".to_string())),
+            }
+        }
+        Ok(out)
+    }
+
+    /// The text read from a PDF: kept next to the item (so other computers don't read it again)
+    /// and in this computer's index (so search finds it).
+    pub fn set_doc_text(&mut self, id: &str, text: &str) -> Result<()> {
+        let dir = self.item_dir(id);
+        if dir.exists() {
+            write_atomic(&dir.join("text.txt"), text.as_bytes())?;
+        }
+        self.db.execute("INSERT OR REPLACE INTO doc_text(id, text) VALUES(?1, ?2)", params![id, text])?;
+        Ok(())
+    }
+
+    /// An item's name, link and media record, for refreshing a link.
+    pub fn link_of(&self, id: &str) -> Result<Option<(String, Option<String>, Value)>> {
+        let row: Option<(Option<String>, Option<String>, Option<String>)> = self
+            .db
+            .query_row("SELECT name, source_url, media FROM items WHERE id=?1 AND kind='link'", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?;
+        Ok(row.map(|(n, u, m)| {
+            (n.unwrap_or_default(), u, m.and_then(|m| serde_json::from_str(&m).ok()).unwrap_or(Value::Null))
+        }))
+    }
+
     pub fn pending_media(&self) -> Result<Vec<(String, String)>> {
         let mut st = self
             .db
@@ -678,7 +876,7 @@ impl Library {
             // (made before 0.1.0 on a solid background; those lack "pv"), and videos whose
             // preview is the first frame (before 0.1.4; often black), which lack "vf".
             .prepare(
-                "SELECT id, ext FROM items WHERE ext IS NOT NULL AND kind IS NOT 'text' AND (has_media = 0 OR (
+                "SELECT id, ext FROM items WHERE ext IS NOT NULL AND kind IS NOT 'text' AND kind IS NOT 'link' AND (has_media = 0 OR (
                     ext IN ('svg', 'avif', 'heic', 'heif') AND deleted_at IS NULL
                     AND json_extract(media, '$.thumb') = 'jpg' AND json_extract(media, '$.pv') IS NULL)
                   OR (kind = 'video' AND deleted_at IS NULL AND json_extract(media, '$.thumb') IS NOT NULL
@@ -824,6 +1022,9 @@ impl Library {
             "createdAt": now_ms(),
             "items": self.items()?,
             "folders": self.folders()?,
+            "tags": self.tags()?,
+            "tagGroups": self.tag_groups()?,
+            "bins": self.bins()?,
         });
         write_atomic(&path, serde_json::to_string(&dump)?.as_bytes())?;
         let mut snaps: Vec<PathBuf> = fs::read_dir(&dir)?
@@ -840,6 +1041,14 @@ impl Library {
 }
 
 // ----- applying operations ---------------------------------------------------
+
+/// A macOS link file (.webloc) for a web address.
+fn webloc(url: &str) -> String {
+    let esc = url.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>URL</key>\n\t<string>{esc}</string>\n</dict>\n</plist>\n"
+    )
+}
 
 fn is_purged(tx: &Transaction, id: &str) -> Result<bool> {
     Ok(tx
@@ -984,13 +1193,49 @@ fn apply(tx: &Transaction, op: &Op) -> Result<()> {
             )?;
         }
         ("set", "tag") => {
-            if op.f.as_deref() != Some("live") || !lww(tx, "tag", &op.e, "live", op)? {
+            let Some(f) = op.f.as_deref() else { return Ok(()) };
+            tx.execute(
+                "INSERT OR IGNORE INTO tags(id, created_at) VALUES(?1, ?2)",
+                params![op.e, op.t],
+            )?;
+            if !lww(tx, "tag", &op.e, f, op)? {
                 return Ok(());
             }
+            let v = &op.v;
+            let flag = |v: &Value| v.as_bool().unwrap_or(false) as i64;
+            match f {
+                "live" => tx.execute("UPDATE tags SET live=?2 WHERE id=?1", params![op.e, flag(v)])?,
+                "name" => tx.execute("UPDATE tags SET name=?2 WHERE id=?1", params![op.e, v.as_str()])?,
+                "color" => tx.execute("UPDATE tags SET color=?2 WHERE id=?1", params![op.e, v.as_str()])?,
+                "fav" => tx.execute("UPDATE tags SET fav=?2 WHERE id=?1", params![op.e, flag(v)])?,
+                "note" => tx.execute("UPDATE tags SET note=?2 WHERE id=?1", params![op.e, v.as_str()])?,
+                "group" => tx.execute("UPDATE tags SET grp=?2 WHERE id=?1", params![op.e, v.as_str()])?,
+                "cover" => tx.execute("UPDATE tags SET cover=?2 WHERE id=?1", params![op.e, v.as_str()])?,
+                "coverPos" => tx.execute("UPDATE tags SET cover_pos=?2 WHERE id=?1", params![op.e, v.as_str()])?,
+                "deleted" => tx.execute("UPDATE tags SET deleted=?2 WHERE id=?1", params![op.e, flag(v)])?,
+                _ => 0,
+            };
+        }
+        ("set", "tgroup") => {
+            let Some(f) = op.f.as_deref() else { return Ok(()) };
             tx.execute(
-                "INSERT INTO tags(name, live) VALUES(?1, ?2) ON CONFLICT(name) DO UPDATE SET live=?2",
-                params![op.e, op.v.as_bool().unwrap_or(false) as i64],
+                "INSERT OR IGNORE INTO tgroups(id, created_at) VALUES(?1, ?2)",
+                params![op.e, op.t],
             )?;
+            if !lww(tx, "tgroup", &op.e, f, op)? {
+                return Ok(());
+            }
+            let v = &op.v;
+            match f {
+                "name" => tx.execute("UPDATE tgroups SET name=?2 WHERE id=?1", params![op.e, v.as_str()])?,
+                "color" => tx.execute("UPDATE tgroups SET color=?2 WHERE id=?1", params![op.e, v.as_str()])?,
+                "order" => tx.execute("UPDATE tgroups SET ord=?2 WHERE id=?1", params![op.e, v.as_f64()])?,
+                "deleted" => tx.execute(
+                    "UPDATE tgroups SET deleted=?2 WHERE id=?1",
+                    params![op.e, v.as_bool().unwrap_or(false) as i64],
+                )?,
+                _ => 0,
+            };
         }
         _ => {}
     }
@@ -1005,6 +1250,10 @@ pub const ITEM_FIELDS: &[&str] = &[
 pub const FOLDER_FIELDS: &[&str] = &["name", "parent", "color", "note", "cover", "coverPos", "deleted"];
 
 pub const BIN_FIELDS: &[&str] = &["name", "rules", "deleted", "color", "note", "cover", "coverPos"];
+
+pub const TAG_FIELDS: &[&str] = &["live", "name", "color", "fav", "note", "group", "cover", "coverPos", "deleted"];
+
+pub const TAG_GROUP_FIELDS: &[&str] = &["name", "color", "order", "deleted"];
 
 fn set_item_field(tx: &Transaction, id: &str, f: &str, v: &Value) -> Result<()> {
     if let Some(tag) = f.strip_prefix("tag:") {

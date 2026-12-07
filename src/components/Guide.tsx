@@ -22,7 +22,7 @@ export const useGuide = create<{ open: boolean; show(): void; close(): void }>((
 const mac = navigator.userAgent.includes("Mac");
 const mod = mac ? "⌘" : "Ctrl";
 
-function Keys({ k }: { k: string[] }) {
+export function Keys({ k }: { k: string[] }) {
   return (
     <span className="guide-keys">
       {k.map((x) => (
@@ -135,8 +135,8 @@ function pages(): Page[] {
       title: t("Handy shortcuts"),
       body: (
         <div className="guide-keys-grid">
-          <Keys k={["G"]} />
-          <span>{t("Grid")}</span>
+          <Keys k={["M", "G", "L"]} />
+          <span>{t("Mosaic, grid, list")}</span>
           <Keys k={["E"]} />
           <span>{t("Single item")}</span>
           <Keys k={["←", "→"]} />
@@ -147,6 +147,10 @@ function pages(): Page[] {
           <span>{t("Favorite (U removes it)")}</span>
           <Keys k={["6", "–", "9"]} />
           <span>{t("Color labels")}</span>
+          <Keys k={["T"]} />
+          <span>{t("Tags for the selection")}</span>
+          <Keys k={["C"]} />
+          <span>{t("Clear the filters")}</span>
           <Keys k={["X"]} />
           <span>{t("Selection mode")}</span>
           <Keys k={["Esc"]} />
@@ -157,8 +161,8 @@ function pages(): Page[] {
           <span>{t("Search")}</span>
           <Keys k={[mod, "Z"]} />
           <span>{t("Undo")}</span>
-          <Keys k={[mod, ","]} />
-          <span>{t("Settings")}</span>
+          <Keys k={["?"]} />
+          <span>{t("Every shortcut")}</span>
         </div>
       ),
     },

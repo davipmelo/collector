@@ -5,6 +5,7 @@ import { Guide } from "./components/Guide";
 import { listen } from "@tauri-apps/api/event";
 import { ClipboardPaste, ImagePlus, SearchX } from "./icons";
 import { LEFT_W, RIGHT_W, useStore } from "./store";
+import { tagName } from "./tags";
 import type { Item } from "./api";
 import { activeFilterCount, matches, sortItems, type Source } from "./filter";
 import { useInSource } from "./source";
@@ -15,7 +16,7 @@ import { redo, undo } from "./history";
 import { backgroundMenu } from "./components/menus";
 import { DuplicateCompare, DuplicateList } from "./components/Duplicates";
 import { startUpdateChecks } from "./updater";
-import { Sidebar } from "./components/Sidebar";
+import { TagDragGhost, Sidebar } from "./components/Sidebar";
 import { Inspector } from "./components/Inspector";
 import { Toolbar } from "./components/Toolbar";
 import { FilterBar } from "./components/FilterBar";
@@ -24,6 +25,8 @@ import { Viewer } from "./components/Viewer";
 import { ContextMenu, DropOverlay, OfflineNotice, Prompt, Settings, TagDialog, Toasts, UpdatePrompt, Welcome } from "./components/Overlays";
 import { useTheme, useWindowTitle } from "./theme";
 import { BinEditor } from "./components/BinEditor";
+import { TagManager } from "./components/TagManager";
+import { ShortcutsSheet } from "./components/Shortcuts";
 import { SelectBar } from "./components/SelectBar";
 import { autoHide, useLayout } from "./layout";
 
@@ -46,11 +49,11 @@ function sourceTitle(src: Source, folders: { id: string; name: string }[], bins:
     case "folder":
       return folders.find((f) => f.id === src.id)?.name ?? t("Folder");
     case "tag":
-      return `#${src.tag}`;
+      return `#${tagName(src.tag)}`;
     case "bin":
       return bins.find((b) => b.id === src.id)?.name ?? t("Smart Bin");
     case "multi":
-      return [...src.folders.map((id) => folders.find((f) => f.id === id)?.name ?? t("Folder")), ...src.tags.map((tag) => `#${tag}`)].join(
+      return [...src.folders.map((id) => folders.find((f) => f.id === id)?.name ?? t("Folder")), ...src.tags.map((tag) => `#${tagName(tag)}`)].join(
         src.mode === "all" ? " & " : " + ",
       );
   }
@@ -127,6 +130,9 @@ export default function App() {
       <Prompt />
       <TagDialog />
       <BinEditor />
+      <TagManager />
+      <ShortcutsSheet />
+      <TagDragGhost />
       <Toasts />
       <UpdatePrompt />
       <OfflineNotice />
@@ -156,7 +162,8 @@ function Main() {
         setTimeout(() => el.blur());
         return;
       }
-      if (isTyping(e.target) || useUi.getState().prompt || useUi.getState().tagDialog || useUi.getState().binEditor || useUi.getState().menu || useStore.getState().settingsOpen) return;
+      const ui = useUi.getState();
+      if (isTyping(e.target) || ui.prompt || ui.tagDialog || ui.binEditor || ui.menu || ui.tagManager || ui.shortcuts || useStore.getState().settingsOpen) return;
       // An open dropdown closes itself on Esc; nothing else should happen then.
       if (e.key === "Escape" && document.querySelector(".popover")) return;
       const s = useStore.getState();
@@ -222,6 +229,12 @@ function Main() {
       }
       if (mod) return;
 
+      // ?: every shortcut, on one sheet.
+      if (e.key === "?") {
+        e.preventDefault();
+        useUi.getState().openShortcuts(true);
+        return;
+      }
       if (e.key === "Tab") {
         e.preventDefault();
         useLayout.getState().unpinAll();
@@ -258,14 +271,29 @@ function Main() {
         return;
       }
       if (k === "f") return s.setFocusMode(!s.focusMode);
-      // G is the grid (the mosaic has no key of its own for now).
-      if (k === "g") {
-        if (s.prefs.gallery !== "grid") s.setPrefs({ gallery: "grid" });
+      // M mosaic, G grid, L list (E is the single view).
+      const layouts: Record<string, "mosaic" | "grid" | "list"> = { m: "mosaic", g: "grid", l: "list" };
+      if (layouts[k]) {
+        if (s.prefs.gallery !== layouts[k]) s.setPrefs({ gallery: layouts[k] });
         return s.setView("mosaic");
       }
-      // J: in the grid, pictures only ↔ pictures with their information.
+      // C clears the filters (in the single view C takes a video frame instead: see Viewer).
+      if (k === "c") {
+        if (s.view === "single") return;
+        if (activeFilterCount(s.filters)) {
+          s.resetFilters();
+          s.toast(t("Filters cleared"), "info");
+        }
+        return;
+      }
+      // J: in the grid, pictures only ↔ pictures with their information; in the list, tall ↔ short rows.
       if (k === "j") {
-        if (s.view !== "mosaic" || s.prefs.gallery !== "grid") return;
+        if (s.view !== "mosaic") return;
+        if (s.prefs.gallery === "list") {
+          s.setPrefs({ listDense: !s.prefs.listDense });
+          return;
+        }
+        if (s.prefs.gallery !== "grid") return;
         const next = s.prefs.gridInfo ? 0 : 1;
         s.setPrefs({ gridInfo: next });
         s.toast(next ? t("Grid: with information") : t("Grid: pictures only"), "info");
@@ -311,6 +339,12 @@ function Main() {
         return;
       }
       if (/^[0-5]$/.test(e.key)) return s.change(sel, "rating", Number(e.key));
+      // T: tags for the selection (the Add Tag dialog, with recent tags first).
+      if (k === "t") {
+        e.preventDefault();
+        if (s.view === "single" || s.items.some((i) => sel.includes(i.id) && i.deletedAt === null)) useUi.getState().openTagDialog(sel);
+        return;
+      }
       // The "flag" field holds the favorite mark: 1 = favorite, 0 = not.
       if (k === "p") return s.change(sel, "flag", 1);
       if (k === "u") return s.change(sel, "flag", 0);

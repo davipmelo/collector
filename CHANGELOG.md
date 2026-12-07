@@ -2,6 +2,93 @@
 
 Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.4.0 — 2026-12-07
+
+Tags you can organize, a list view, PDFs and web links, and shortcuts for everything.
+
+### New
+- **Tags of their own.** A tag now has a color, a favorite mark, a note, a cover and a group, and renaming it changes it everywhere at once.
+  - **Colors** show on the tag in the left panel, on the tag chips and in the list.
+  - **Favorite tags** have a star right after their name, and can come first in every tag list (**Favorites on Top**, in the sort menu next to Tags).
+  - **Groups**: put tags in groups ("People", "Places", "Styles"…) and they're listed under the group's name in the left panel, with the rest under **Other tags**. Drag a tag onto a group to file it; groups can be renamed, colored, moved up and down, and folded.
+  - **Merge**: drag one tag onto another, or use **Merge…**, and the items of both end up with one tag. Renaming a tag to the name of another asks whether to merge them. Ctrl+Z undoes it.
+  - Clicking a tag in the left panel shows its own right panel: name, favorite, color (7 colors or any other), group, notes, cover, the tags it **often goes with**, and export, merge and delete.
+  - **Manage Tags…** (in the Tags sort menu or a tag's right-click menu) lists every tag in a table: color, favorite, group, how many items and when it was last used. Select several (Shift or Ctrl/⌘+click) to color, group, favorite, merge or delete them at once; **Unused only** finds tags no item has.
+  - Tag lists can be sorted **A–Z** or by **number of items**, the same everywhere.
+  - Adding tags suggests some: **Recent**, **Suggested** (tags that often go with the ones the item has, and tags of pictures that look like it) and **All tags**. **T** opens the tag box for the selection.
+- **Tag filter, more precise.** In the Tags filter each tag cycles through *with* (✓), *without* (a red box, the name dimmed) and off: click to go forward, Shift+click or right-click to go back. Find items with "cars" but without "red". The menu now goes down to the bottom of the window, keeps its search and buttons at the top, and filters by **number of tags** too (no tags, exactly 1, fewer than 3…).
+- **Smart Bins know tags better**: rules for a tag's **group**, **color**, **favorite tags**, the **number of tags**, and a link's **site**.
+- **List view** (**L**, or the new button next to the grid): one row per item, with columns you choose (the button at the end of the headings, or a right-click on them): name, type, size, dimensions, rating, tags, folders, dates and more. Click a heading to sort, drag its edge to resize. Rows are **tall** (with a thumbnail, then the folders and the tags) or **short** (**J**, or Ctrl/⌘+wheel).
+- **PDFs** are items like any other:
+  - The gallery shows the first page (or any page you choose as the cover), with the number of pages.
+  - In the single view the PDF is read right there, page after page: **page thumbnails**, previous/next and a page box, **zoom** (fit width, fit page, 100%, +/−, Ctrl/⌘+wheel), **rotate** (R), **one page or two side by side** (with the cover on its own, like a book, or paired with page 2; the choice is kept for every PDF), **find in the PDF** (⌘F / Ctrl+F, with every match marked), selectable text to copy, **use this page as the cover** and **open in the default app**. Page Up/Page Down and Space go page by page.
+  - Long PDFs full of pictures (hundreds of pages) stay quick: pages are drawn as you reach them, the ones on screen first, and the ones far behind give their memory back.
+  - The search box also finds words inside PDFs. The text is read once per PDF and kept next to it, so your other computers don't read it again.
+  - The right panel shows pages, page size (A4, Letter…), title and author. A PDF locked with a password shows a lock and can be opened with its password (not kept); a damaged one says so.
+- **Web links** are items too: **New → Add Link…**, or paste or drop a link. Collector reads the page and keeps its title, description, picture and icon, so the gallery shows a card (with the picture, or the site's icon and title). A link to a picture, a video or a PDF still saves the file itself, and YouTube still becomes a video.
+  - In the single view: the picture, title, description and address, **Open in Browser**, **Copy Link**, **Refresh** (read the page again), and change, add or remove the picture. Double-click the title to rename it.
+  - If the page can't be read (offline, blocked), the link is saved anyway and says so; **Try Again** is in the right panel and the right-click menu.
+  - Dragging a link out of the app gives a link file (.webloc on a Mac, .url on Windows). Adding the same link twice keeps both and tells you.
+- **Shortcuts**: **M** mosaic, **G** grid, **L** list, **E** single view; **C** clears the filters; **T** tags; **?** shows every shortcut on one sheet. Buttons' tooltips show their shortcut.
+- **New** button at the top (it replaces Import): import files (Ctrl/⌘+I) or a folder, paste, a new text or a link.
+
+### Changed
+- The sort buttons are three bars (short to long, or long to short) instead of arrows. For dates the bars show age: **Newest first** goes from short to long.
+- The color label chip in the filter bar has a circle; the Tags chip has a tag.
+- In the right panel's list of computers, "this computer" is written under the name, where it no longer gets cut off.
+
+### Fixed
+- Buttons with short labels ("<3", "<5" in the Tags filter, and others) no longer break onto two lines.
+
+### Compatibility
+- **Update every computer that opens the catalog.** Older versions show tags made in 0.4.0 by a code instead of their name, and PDFs and links as broken items.
+- The catalog's index is rebuilt once when 0.4.0 first opens it (it may take a moment on a large catalog). Tags with the same name are merged into one.
+
+---
+
+<!-- pt-BR -->
+**Em português**
+
+Etiquetas que você organiza, uma visualização em lista, PDFs e links da web, e atalhos para tudo.
+
+### Novidades
+- **Etiquetas com vida própria.** Uma etiqueta agora tem cor, marca de favorita, nota, capa e grupo, e renomear muda o nome em todo lugar de uma vez.
+  - As **cores** aparecem na etiqueta no painel esquerdo, nos chips e na lista.
+  - As **etiquetas favoritas** têm uma estrela logo depois do nome, e podem vir primeiro em todas as listas (**Favoritas no topo**, no menu de ordem ao lado de Etiquetas).
+  - **Grupos**: ponha etiquetas em grupos ("Pessoas", "Lugares", "Estilos"…) e elas aparecem sob o nome do grupo no painel esquerdo, com o resto em **Outras etiquetas**. Arraste uma etiqueta para um grupo para colocá-la nele; grupos podem ser renomeados, coloridos, movidos para cima e para baixo e recolhidos.
+  - **Juntar**: arraste uma etiqueta sobre outra, ou use **Juntar…**, e os itens das duas ficam com uma só. Renomear uma etiqueta com o nome de outra pergunta se quer juntá-las. Ctrl+Z desfaz.
+  - Clicar numa etiqueta no painel esquerdo mostra o painel direito dela: nome, favorita, cor (7 cores ou qualquer outra), grupo, notas, capa, as etiquetas que **costumam vir juntas**, e exportar, juntar e excluir.
+  - **Gerenciar etiquetas…** (no menu de ordem das etiquetas ou no menu do botão direito de uma etiqueta) mostra todas numa tabela: cor, favorita, grupo, quantos itens e quando foi usada pela última vez. Selecione várias (Shift ou Ctrl/⌘+clique) para colorir, agrupar, favoritar, juntar ou excluir de uma vez; **Só as sem uso** acha etiquetas que nenhum item tem.
+  - As listas de etiquetas podem ser ordenadas **de A a Z** ou por **número de itens**, igual em todo lugar.
+  - Ao adicionar etiquetas aparecem sugestões: **Recentes**, **Sugeridas** (etiquetas que costumam vir com as que o item já tem, e etiquetas de imagens parecidas) e **Todas as etiquetas**. **T** abre a caixa de etiquetas da seleção.
+- **Filtro de etiquetas mais preciso.** No filtro Etiquetas cada etiqueta passa por *com* (✓), *sem* (um quadrado vermelho, o nome apagado) e desligada: clique para avançar, Shift+clique ou botão direito para voltar. Ache itens com "carros" mas sem "vermelho". O menu agora vai até o pé da janela, mantém a busca e os botões no topo, e filtra também pelo **número de etiquetas** (nenhuma, exatamente 1, menos de 3…).
+- **Pastas inteligentes entendem melhor as etiquetas**: regras para o **grupo** da etiqueta, a **cor**, **etiquetas favoritas**, o **número de etiquetas** e o **site** de um link.
+- **Visualização em lista** (**L**, ou o botão novo ao lado da grade): uma linha por item, com as colunas que você escolher (o botão no fim dos títulos, ou o botão direito neles): nome, tipo, tamanho, dimensões, estrelas, etiquetas, pastas, datas e mais. Clique num título para ordenar, arraste a borda para mudar a largura. As linhas são **altas** (com miniatura, depois as pastas e as etiquetas) ou **baixas** (**J**, ou Ctrl/⌘+roda).
+- **PDFs** são itens como os outros:
+  - A galeria mostra a primeira página (ou a que você escolher como capa), com o número de páginas.
+  - No item único o PDF é lido ali mesmo, página após página: **miniaturas das páginas**, anterior/próxima e caixa de página, **zoom** (ajustar à largura, à página, 100%, +/−, Ctrl/⌘+roda), **girar** (R), **uma página ou duas lado a lado** (com a capa sozinha, como num livro, ou junto com a página 2; a escolha vale para todos os PDFs), **buscar no PDF** (⌘F / Ctrl+F, com todos os resultados marcados), texto selecionável para copiar, **usar esta página como capa** e **abrir no app padrão**. Page Up/Page Down e Espaço vão de página em página.
+  - PDFs longos e cheios de imagens (centenas de páginas) continuam rápidos: as páginas são desenhadas conforme você chega nelas, as da tela primeiro, e as que ficaram longe devolvem a memória.
+  - A busca também encontra palavras dentro dos PDFs. O texto é lido uma vez por PDF e guardado junto dele, então os outros computadores não leem de novo.
+  - O painel direito mostra páginas, tamanho da página (A4, Carta…), título e autor. Um PDF trancado com senha mostra um cadeado e pode ser aberto com a senha (que não é guardada); um danificado avisa.
+- **Links da web** também são itens: **Novo → Adicionar link…**, ou cole ou arraste um link. O Collector lê a página e guarda o título, a descrição, a imagem e o ícone, então a galeria mostra um cartão (com a imagem, ou o ícone e o título do site). Um link para uma imagem, um vídeo ou um PDF continua salvando o próprio arquivo, e o YouTube continua virando vídeo.
+  - No item único: a imagem, o título, a descrição e o endereço, **Abrir no navegador**, **Copiar link**, **Atualizar** (ler a página de novo), e trocar, adicionar ou remover a imagem. Clique duas vezes no título para renomear.
+  - Se não der para ler a página (sem internet, bloqueada), o link é salvo mesmo assim e avisa; **Tentar de novo** fica no painel direito e no menu do botão direito.
+  - Arrastar um link para fora do programa gera um arquivo de link (.webloc no Mac, .url no Windows). Adicionar o mesmo link duas vezes mantém os dois e avisa.
+- **Atalhos**: **M** mosaico, **G** grade, **L** lista, **E** item único; **C** limpa os filtros; **T** etiquetas; **?** mostra todos os atalhos numa folha. As dicas dos botões mostram o atalho.
+- Botão **Novo** no topo (no lugar de Importar): importar arquivos (Ctrl/⌘+I) ou uma pasta, colar, um texto novo ou um link.
+
+### Mudanças
+- Os botões de ordem são três barras (da curta para a longa, ou o contrário) em vez de setas. Nas datas as barras mostram a idade: **Mais recentes primeiro** vai da curta para a longa.
+- O chip de rótulo de cor na barra de filtros tem um círculo; o chip de Etiquetas tem uma etiqueta.
+- Na lista de computadores do painel direito, "este computador" aparece embaixo do nome, onde não é mais cortado.
+
+### Correções
+- Botões com textos curtos ("<3", "<5" no filtro de Etiquetas, e outros) não quebram mais em duas linhas.
+
+### Compatibilidade
+- **Atualize todos os computadores que abrem o catálogo.** Versões anteriores mostram as etiquetas criadas na 0.4.0 com um código no lugar do nome, e PDFs e links como itens quebrados.
+- O índice do catálogo é refeito uma vez quando a 0.4.0 o abre pela primeira vez (pode levar um momento num catálogo grande). Etiquetas com o mesmo nome viram uma só.
+
 ## 0.3.2 — 2026-12-06
 
 Possible Duplicates finds copies it used to miss, with a sensitivity you choose.

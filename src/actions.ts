@@ -7,6 +7,7 @@ import { useStore } from "./store";
 import { t, tn } from "./i18n";
 import { record, undoGroup } from "./history";
 import { dims } from "./filter";
+import { tagName } from "./tags";
 
 // ----- context menu & prompt ------------------------------------------------
 
@@ -44,6 +45,12 @@ interface UiState {
   /** The smart bin being edited (id null: a new one). */
   binEditor: { id: string | null } | null;
   openBinEditor(v: { id: string | null } | null): void;
+  /** The tag manager window. */
+  tagManager: boolean;
+  openTagManager(open: boolean): void;
+  /** The keyboard shortcuts sheet (?). */
+  shortcuts: boolean;
+  openShortcuts(open: boolean): void;
 }
 
 let menuAbove = false;
@@ -68,6 +75,10 @@ export const useUi = create<UiState>((set) => ({
   openTagDialog: (tagDialog) => set({ tagDialog }),
   binEditor: null,
   openBinEditor: (binEditor) => set({ binEditor }),
+  tagManager: false,
+  openTagManager: (tagManager) => set({ tagManager }),
+  shortcuts: false,
+  openShortcuts: (shortcuts) => set({ shortcuts }),
 }));
 
 // ----- item actions ----------------------------------------------------------
@@ -90,15 +101,15 @@ export async function copyImage(item: Item) {
   const { lib, toast } = useStore.getState();
   if (!lib) return;
   try {
-    // A text item copies its text; a YouTube item, its link.
-    if (item.kind === "text" || item.kind === "youtube") {
+    // A text item copies its text; a YouTube video or a link, its address.
+    if (item.kind === "text" || item.kind === "youtube" || item.kind === "link") {
       await navigator.clipboard.writeText((item.kind === "text" ? item.text : item.sourceUrl) ?? "");
       toast(item.kind === "text" ? t("Text copied") : t("Link copied"), "ok");
       return;
     }
-    if (item.kind === "video") {
+    if (item.kind === "video" || item.kind === "pdf") {
       await api.copyFiles([item.id]);
-      toast(t("Video file copied"), "ok");
+      toast(item.kind === "pdf" ? t("PDF file copied") : t("Video file copied"), "ok");
       return;
     }
     if (DECODABLE.includes(item.ext)) await api.copyImage(item.id);
@@ -123,7 +134,7 @@ export async function copyFiles(ids: string[]) {
 export async function copySmart(ids: string[]) {
   const items = itemsByIds(ids);
   if (!items.length) return;
-  if (items.length === 1 && ["image", "text", "youtube"].includes(items[0].kind)) return copyImage(items[0]);
+  if (items.length === 1 && ["image", "text", "youtube", "link"].includes(items[0].kind)) return copyImage(items[0]);
   return copyFiles(ids);
 }
 
@@ -189,7 +200,7 @@ export async function removeSmart(ids: string[], forceTrash = false) {
   }
   if (!forceTrash && src.kind === "tag") {
     await st.change(ids, `tag:${src.tag}`, false);
-    st.toast(tn(n, "Removed the tag “{tag}” from the item", "Removed the tag “{tag}” from {n} items", { tag: src.tag }), "info");
+    st.toast(tn(n, "Removed the tag “{tag}” from the item", "Removed the tag “{tag}” from {n} items", { tag: tagName(src.tag) }), "info");
     moveOn();
     return;
   }
@@ -240,6 +251,55 @@ export async function reveal(id: string) {
     await api.revealItem(id);
   } catch (e) {
     useStore.getState().toast(errorText(e), "error");
+  }
+}
+
+export async function copyLink(url: string) {
+  try {
+    await navigator.clipboard.writeText(url);
+    useStore.getState().toast(t("Link copied"), "ok");
+  } catch (e) {
+    useStore.getState().toast(t("Could not copy: {e}", { e: errorText(e) }), "error");
+  }
+}
+
+/** Open an item's file in the system's app for it (a PDF in the PDF reader). */
+export async function openInApp(id: string) {
+  try {
+    await api.openItem(id);
+  } catch (e) {
+    useStore.getState().toast(errorText(e), "error");
+  }
+}
+
+/** New → Add Link…: any web address (a page, a picture, a video, a PDF, YouTube). */
+export function addLinkDialog() {
+  useUi.getState().askText(t("Add link"), "", t("Add"), (url) => addLink(url));
+}
+
+export async function addLink(raw: string, folderId?: string | null) {
+  const st = useStore.getState();
+  let url = raw.trim();
+  if (!url) return;
+  if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+  try {
+    new URL(url);
+  } catch {
+    st.toast(t("That is not a web address"), "warn");
+    return;
+  }
+  st.toast(t("Reading the link…"), "info");
+  useStore.setState({ progress: { done: 0, total: 0, label: t("Reading the link…") } });
+  try {
+    const r = await api.addLink(url, folderId !== undefined ? folderId : st.currentFolder());
+    await st.handleReport(r);
+    // Saved, but the page could not be read: say so (the right panel can try again).
+    const it = useStore.getState().items.find((i) => i.id === r.imported[0]);
+    if (it?.kind === "link" && it.media?.linkError) st.toast(t("The link was saved, but its page could not be read. You can try again from the right panel."), "warn");
+  } catch (e) {
+    st.toast(errorText(e), "error");
+  } finally {
+    useStore.setState({ progress: null });
   }
 }
 
@@ -418,8 +478,8 @@ export async function importDialog() {
     title: t("Import"),
     filters: [
       {
-        name: t("Images and videos"),
-        extensions: ["jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp", "tif", "tiff", "avif", "heic", "heif", "ico", "svg", "mp4", "m4v", "mov", "webm", "mkv", "avi"],
+        name: t("Images, videos and PDFs"),
+        extensions: ["jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp", "tif", "tiff", "avif", "heic", "heif", "ico", "svg", "mp4", "m4v", "mov", "webm", "mkv", "avi", "pdf"],
       },
     ],
   });
@@ -462,52 +522,6 @@ export async function deleteFolder(id: string, name: string) {
     for (const fid of all) await useStore.getState().changeFolder(fid, "deleted", true);
   });
   if (source.kind === "folder" && all.includes(source.id)) useStore.getState().setSource({ kind: "all" });
-}
-
-export function newTag() {
-  useUi.getState().askText(t("New tag"), "", t("Create"), async (name) => {
-    const tag = name.trim();
-    if (!tag) return;
-    await useStore.getState().setTagLive(tag, true);
-    useStore.getState().setSource({ kind: "tag", tag });
-  });
-}
-
-export function renameTag(tag: string) {
-  useUi.getState().askText(t("Rename tag"), tag, t("Rename"), async (name) => {
-    const next = name.trim();
-    if (!next || next === tag) return;
-    const ids = useStore.getState().items.filter((i) => i.tags.includes(tag)).map((i) => i.id);
-    await undoGroup("rename tag", async () => {
-      await useStore.getState().change(ids, `tag:${next}`, true);
-      await useStore.getState().change(ids, `tag:${tag}`, false);
-      if (useStore.getState().tagList.includes(tag)) {
-        await useStore.getState().setTagLive(next, true);
-        await useStore.getState().setTagLive(tag, false);
-      }
-    });
-    const src = useStore.getState().source;
-    if (src.kind === "tag" && src.tag === tag) useStore.getState().setSource({ kind: "tag", tag: next });
-  });
-}
-
-export async function deleteTag(tag: string) {
-  const ids = useStore.getState().items.filter((i) => i.tags.includes(tag)).map((i) => i.id);
-  if (ids.length) {
-    const ok = await ask(tn(ids.length, "Remove the tag “{tag}” from 1 item?", "Remove the tag “{tag}” from {n} items?", { tag }), {
-      title: t("Delete tag"),
-      kind: "warning",
-      okLabel: t("Remove"),
-      cancelLabel: t("Cancel"),
-    });
-    if (!ok) return;
-  }
-  await undoGroup("delete tag", async () => {
-    if (ids.length) await useStore.getState().change(ids, `tag:${tag}`, false);
-    if (useStore.getState().tagList.includes(tag)) await useStore.getState().setTagLive(tag, false);
-  });
-  const src = useStore.getState().source;
-  if (src.kind === "tag" && src.tag === tag) useStore.getState().setSource({ kind: "all" });
 }
 
 // ----- export ------------------------------------------------------------------
@@ -666,6 +680,10 @@ async function replaceWithLargerSteps(old: Item, from: "file" | "clipboard") {
   for (const b of useStore.getState().bins.filter((b) => b.cover === old.id)) {
     keep.push({ x: "bin", e: b.id, f: "cover", v: newId });
     undo.push({ x: "bin", e: b.id, f: "cover", v: old.id });
+  }
+  for (const tg of useStore.getState().tags.filter((x) => x.cover === old.id)) {
+    keep.push({ x: "tag", e: tg.id, f: "cover", v: newId });
+    undo.push({ x: "tag", e: tg.id, f: "cover", v: old.id });
   }
   // The new item in the Trash on undo, the old one back.
   keep.push({ x: "item", e: old.id, f: "deletedAt", v: Date.now() });

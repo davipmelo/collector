@@ -32,11 +32,26 @@ pub struct Incoming {
     pub kind: Option<&'static str>,
     /// A text item's text.
     pub text: Option<String>,
+    /// A link's picture (the page's og:image), made into the item's thumbnail.
+    pub thumb: Option<Vec<u8>>,
+    /// Fields added to the item's media record (a link's site, description, icon…).
+    pub extra: Option<Value>,
 }
 
 impl Incoming {
     pub fn path(p: PathBuf) -> Self {
-        Incoming { source: Source::Path(p), source_url: None, name: None, created: None, folders: Vec::new(), temp: false, kind: None, text: None }
+        Incoming {
+            source: Source::Path(p),
+            source_url: None,
+            name: None,
+            created: None,
+            folders: Vec::new(),
+            temp: false,
+            kind: None,
+            text: None,
+            thumb: None,
+            extra: None,
+        }
     }
     pub fn bytes(data: Vec<u8>, name: String) -> Self {
         Incoming {
@@ -48,7 +63,19 @@ impl Incoming {
             temp: false,
             kind: None,
             text: None,
+            thumb: None,
+            extra: None,
         }
+    }
+    /// A web page saved as a link item. Its original is an Internet shortcut (a tiny text file
+    /// any system opens in the browser); the same address always gives the same file, so a link
+    /// saved twice is found like any other duplicate.
+    pub fn link(url: &str, title: String, thumb: Option<Vec<u8>>, extra: Value) -> Self {
+        let mut inc = Incoming::bytes(shortcut(url).into_bytes(), title).url(Some(url.to_string()));
+        inc.kind = Some("link");
+        inc.thumb = thumb;
+        inc.extra = Some(extra);
+        inc
     }
     /// A text saved as an item of its own.
     pub fn text(text: String, name: String) -> Self {
@@ -91,6 +118,11 @@ pub struct ImportReport {
     pub failed: Vec<Failed>,
     pub needs_client: Vec<String>,
     pub unsupported: usize,
+}
+
+/// The contents of a Windows Internet shortcut (.url) for a link.
+pub fn shortcut(url: &str) -> String {
+    format!("[InternetShortcut]\r\nURL={url}\r\n")
 }
 
 fn ext_of(p: &Path) -> String {
@@ -204,6 +236,8 @@ fn import_one(app: &AppHandle, inc: Incoming, folder: Option<&str>, report: &mut
         Source::Bytes { data, name } => {
             let ext = if inc.kind == Some("text") {
                 "txt".to_string()
+            } else if inc.kind == Some("link") {
+                "url".to_string()
             } else {
                 media::sniff(data).ok_or_else(|| anyhow!("Unknown file type"))?.to_string()
             };
@@ -244,7 +278,21 @@ fn import_one(app: &AppHandle, inc: Incoming, folder: Option<&str>, report: &mut
         return Err(e);
     }
 
-    let media = if inc.kind != Some("text") && media::is_decodable(&ext) {
+    let media = if inc.kind == Some("link") {
+        // The page's picture, if it has one Collector can read; else the item is a card.
+        let pic = inc.thumb.as_deref().and_then(|b| match media::analyze_bytes(b, &dir) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                eprintln!("link picture failed for {id}: {e:#}");
+                None
+            }
+        });
+        let mut m = pic.unwrap_or_else(|| json!({ "w": 0, "h": 0, "thumb": null }));
+        if let Some(extra) = inc.extra.clone() {
+            media::merge_fields(&mut m, extra);
+        }
+        Some(m)
+    } else if inc.kind != Some("text") && media::is_decodable(&ext) {
         let exif = if matches!(ext.as_str(), "jpg" | "tif" | "tiff" | "png" | "webp") {
             media::read_exif(&orig)
         } else {

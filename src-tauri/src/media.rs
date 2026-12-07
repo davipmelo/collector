@@ -12,6 +12,8 @@ pub const IMAGE_EXT: &[&str] = &[
     "jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp", "tif", "tiff", "avif", "heic", "heif", "ico", "svg",
 ];
 pub const VIDEO_EXT: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv", "avi"];
+/// Documents: their preview (first page), page count and text are made by the webview (pdf.js).
+pub const DOC_EXT: &[&str] = &["pdf"];
 /// Formats Rust can decode itself. Others get their preview from the webview.
 const DECODABLE: &[&str] = &["jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp", "tif", "tiff", "ico"];
 
@@ -19,7 +21,7 @@ const THUMB_MAX_W: u32 = 720;
 const THUMB_MAX_H: u32 = 2160;
 
 pub fn is_supported(ext: &str) -> bool {
-    IMAGE_EXT.contains(&ext) || VIDEO_EXT.contains(&ext)
+    IMAGE_EXT.contains(&ext) || VIDEO_EXT.contains(&ext) || DOC_EXT.contains(&ext)
 }
 
 pub fn is_decodable(ext: &str) -> bool {
@@ -29,6 +31,8 @@ pub fn is_decodable(ext: &str) -> bool {
 pub fn kind_of(ext: &str) -> &'static str {
     if ext == "gif" {
         "gif"
+    } else if ext == "pdf" {
+        "pdf"
     } else if VIDEO_EXT.contains(&ext) {
         "video"
     } else {
@@ -69,6 +73,10 @@ pub fn sniff(b: &[u8]) -> Option<&'static str> {
     }
     if b.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
         return Some("webm");
+    }
+    // A PDF starts with "%PDF-" (some tools put a few bytes before it).
+    if b[..b.len().min(1024)].windows(5).any(|w| w == b"%PDF-") {
+        return Some("pdf");
     }
     let head = String::from_utf8_lossy(&b[..b.len().min(512)]).to_lowercase();
     if head.contains("<svg") {
@@ -216,6 +224,17 @@ pub fn analyze(img: &DynamicImage, dir: &Path, exif: Value) -> Result<Value> {
 /// `colors` is a strip of frames from across it, so the palette isn't one frame's (often a
 /// black or faded first one).
 pub fn analyze_client_thumb(bytes: &[u8], colors: Option<&[u8]>, w: u32, h: u32, dur: Option<f64>, dir: &Path) -> Result<Value> {
+    analyze_preview_bytes(bytes, colors, w, h, dur, dir)
+}
+
+/// A picture to stand for an item that isn't a picture itself (a link's page image): its thumbnail
+/// and colors, written into `dir`. Formats Rust can't read are refused.
+pub fn analyze_bytes(bytes: &[u8], dir: &Path) -> Result<Value> {
+    let img = decode_oriented(ImageReader::new(Cursor::new(bytes)))?;
+    analyze(&img, dir, Value::Null)
+}
+
+fn analyze_preview_bytes(bytes: &[u8], colors: Option<&[u8]>, w: u32, h: u32, dur: Option<f64>, dir: &Path) -> Result<Value> {
     let img = image::load_from_memory(bytes).context("reading preview")?;
     let strip = colors.and_then(|c| image::load_from_memory(c).ok());
     let (ext, other) = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { ("png", "jpg") } else { ("jpg", "png") };

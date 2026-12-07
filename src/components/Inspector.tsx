@@ -1,16 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowsOut, Copy, ExternalLink, Pencil, SlidersHorizontal, FolderOpen, FolderPlus, RotateCcw, Trash2, Upload, X } from "../icons";
+import { ArrowsOut, Copy, ExternalLink, ImagePlus, Pencil, RotateCw, Warning, SlidersHorizontal, FolderOpen, FolderPlus, RotateCcw, Trash2, Upload, X } from "../icons";
 import { thumbSrc } from "../thumbCache";
-import { api, thumbUrl, type CatalogStats, type Folder, type Item, type Provider } from "../api";
+import { api, thumbUrl, type CatalogStats, type Folder, type Item, type Kind, type Provider } from "../api";
 import { useStore } from "../store";
 import { lookFor, aspectLabel, brightnessOf, colorContrastOf, contrastOf, dims, formatBytes, formatDuration, hostOf, saturationOf } from "../filter";
-import { SEARCH_ENGINES, copyImage, copyFiles, exportZip, openSource, replaceWithLarger, restore, reveal, searchByImage, trash } from "../actions";
+import { SEARCH_ENGINES, copyImage, copyLink, copyFiles, openInApp, exportZip, openSource, replaceWithLarger, restore, reveal, searchByImage, trash } from "../actions";
 import { FOLDER_COLORS, folderColor } from "../folderColor";
 import { binMatcher, changeBin, describeRules, folderTree, parseRules } from "../bins";
 import { useUi } from "../actions";
-import { TagEditor } from "./TagEditor";
+import { TagChip, TagEditor } from "./TagEditor";
+import { relatedTags, sortGroups, tagById, tagByName, tagHex } from "../tags";
+import { changeTag, deleteTags, mergeTags, newTagGroup, promptMerge } from "../tagActions";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { Star as StarOutline, ArrowsMerge } from "../icons";
 import { FavoriteToggle, LabelPicker, Popover, Select, StarIcon, Stars } from "./common";
 import { locale, t, tn } from "../i18n";
+import { changeLinkPicture, refreshLinkItem } from "./LinkView";
 
 export function Inspector() {
   const selection = useStore((s) => s.selection);
@@ -29,6 +34,8 @@ export function Inspector() {
             <FolderPanel id={source.id} />
           ) : source.kind === "bin" ? (
             <BinPanel id={source.id} />
+          ) : source.kind === "tag" ? (
+            <TagPanel id={source.tag} />
           ) : (
             <LibrarySummary />
           ))}
@@ -92,7 +99,15 @@ function LibrarySummary() {
     const out = {
       n: 0,
       size: 0,
-      kinds: { image: { n: 0, size: 0 }, gif: { n: 0, size: 0 }, video: { n: 0, size: 0 }, youtube: { n: 0, size: 0 }, text: { n: 0, size: 0 } },
+      kinds: {
+        image: { n: 0, size: 0 },
+        gif: { n: 0, size: 0 },
+        video: { n: 0, size: 0 },
+        youtube: { n: 0, size: 0 },
+        text: { n: 0, size: 0 },
+        pdf: { n: 0, size: 0 },
+        link: { n: 0, size: 0 },
+      } as Record<Kind, { n: number; size: number }>,
       fav: 0,
       rated: 0,
       stars: [0, 0, 0, 0, 0, 0],
@@ -136,6 +151,8 @@ function LibrarySummary() {
     { key: "video", label: t("Videos"), cls: "k-video", ...st.kinds.video },
     { key: "youtube", label: "YouTube", cls: "k-youtube", ...st.kinds.youtube },
     { key: "text", label: t("Texts"), cls: "k-text", ...st.kinds.text },
+    { key: "pdf", label: "PDFs", cls: "k-pdf", ...st.kinds.pdf },
+    { key: "link", label: t("Links"), cls: "k-link", ...st.kinds.link },
   ].filter((k) => k.n > 0 || k.key === "image");
   const maxStars = Math.max(1, ...st.stars.slice(1));
   const provider = meta?.provider ?? offline?.provider ?? "local";
@@ -345,13 +362,15 @@ function DeviceRow({ device: d, onRenamed }: { device: Computer; onRenamed: () =
       ) : (
         <span className="lbl" onDoubleClick={start}>
           {name}
-          {d.this && d.name && <span className="this-tag">{t("this computer")}</span>}
           <button className="cat-device-edit" title={t("Rename this computer")} onClick={start}>
             <Pencil size={11} />
           </button>
         </span>
       )}
-      <span className="sub">{d.lastChange ? relTime(d.lastChange) : t("no changes yet")}</span>
+      <span className="sub">
+        {d.this && d.name && <span className="this-note">{t("This computer")} · </span>}
+        {d.lastChange ? relTime(d.lastChange) : t("no changes yet")}
+      </span>
     </div>
   );
 }
@@ -509,10 +528,48 @@ function FindLarger({ item }: { item: Item }) {
   );
 }
 
+/** A page size in points, in millimeters (and inches), with its paper name when it has one. */
+function pageSize(w: number, h: number) {
+  const mm = (pt: number) => Math.round((pt * 25.4) / 72);
+  const papers: [string, number, number][] = [
+    ["A3", 842, 1191],
+    ["A4", 595, 842],
+    ["A5", 420, 595],
+    ["Letter", 612, 792],
+    ["Legal", 612, 1008],
+    ["Tabloid", 792, 1224],
+  ];
+  const [a, b] = w < h ? [w, h] : [h, w];
+  const paper = papers.find(([, pw, ph]) => Math.abs(pw - a) <= 3 && Math.abs(ph - b) <= 3)?.[0];
+  const inch = (pt: number) => (pt / 72).toFixed(1).replace(/\.0$/, "");
+  return `${mm(w)} × ${mm(h)} mm (${inch(w)} × ${inch(h)} in)${paper ? ` · ${paper}${w > h ? ` ${t("landscape")}` : ""}` : ""}`;
+}
+
+function typeName(item: Item) {
+  switch (item.kind) {
+    case "video":
+      return t("Video");
+    case "gif":
+      return "GIF";
+    case "youtube":
+      return "YouTube";
+    case "text":
+      return t("Text");
+    case "pdf":
+      return t("PDF document");
+    case "link":
+      return t("Web link");
+    default:
+      return t("Image");
+  }
+}
+
 function Single({ item }: { item: Item }) {
   const change = useStore((s) => s.change);
   const setFilters = useStore((s) => s.setFilters);
-  const [w, h] = dims(item);
+  const isDoc = item.kind === "pdf" || item.kind === "link";
+  const [w, h] = isDoc ? [0, 0] : dims(item);
+  const m = item.media;
   const exif = item.media?.exif;
   const inTrash = item.deletedAt !== null;
 
@@ -522,8 +579,13 @@ function Single({ item }: { item: Item }) {
       <div className="insp-title">
         <TextField value={item.name} placeholder={t("Name")} onCommit={(v) => v.trim() && change([item.id], "name", v.trim())} />
         <div className="muted small">
-          {item.kind === "youtube" ? "YouTube" : item.ext.toUpperCase()} · {formatBytes(item.size)}
+          {item.kind === "youtube"
+            ? "YouTube"
+            : item.kind === "link"
+              ? m?.site || hostOf(item.sourceUrl ?? "")
+              : `${item.ext.toUpperCase()} · ${formatBytes(item.size)}`}
           {w ? ` · ${w} × ${h}` : ""}
+          {item.kind === "pdf" && m?.pages ? ` · ${tn(m.pages, "1 page", "{n} pages")}` : ""}
           {item.createdAt ? (
             <span title={t("Created {when}", { when: new Date(item.createdAt).toLocaleString() }) + fromText(item.createdFrom)}>
               {" · "}
@@ -534,10 +596,30 @@ function Single({ item }: { item: Item }) {
       </div>
 
       <div className="insp-actions">
-        {item.kind !== "video" && (
-          <button className="ghost-btn small" onClick={() => copyImage(item)} title={t("Copy image to clipboard")}>
-            <Copy size={13} /> {t("Copy")}
-          </button>
+        {item.kind === "link" ? (
+          <>
+            <button className="ghost-btn small" disabled={!item.sourceUrl} onClick={() => openSource(item.sourceUrl!)} title={t("Open in Browser")}>
+              <ExternalLink size={13} /> {t("Open")}
+            </button>
+            <button className="ghost-btn small" disabled={!item.sourceUrl} onClick={() => copyLink(item.sourceUrl!)} title={t("Copy Link")}>
+              <Copy size={13} /> {t("Copy")}
+            </button>
+          </>
+        ) : item.kind === "pdf" ? (
+          <>
+            <button className="ghost-btn small" onClick={() => openInApp(item.id)} title={t("Open in Default App")}>
+              <ExternalLink size={13} /> {t("Open")}
+            </button>
+            <button className="ghost-btn small" onClick={() => copyImage(item)} title={t("Copy the PDF file")}>
+              <Copy size={13} /> {t("Copy")}
+            </button>
+          </>
+        ) : (
+          item.kind !== "video" && (
+            <button className="ghost-btn small" onClick={() => copyImage(item)} title={t("Copy image to clipboard")}>
+              <Copy size={13} /> {t("Copy")}
+            </button>
+          )
         )}
         <button className="ghost-btn small" onClick={() => reveal(item.id)} title={t("Show the original file")}>
           <FolderOpen size={13} /> {t("Show file")}
@@ -586,8 +668,38 @@ function Single({ item }: { item: Item }) {
         <TextField value={item.note ?? ""} placeholder={t("Write a note…")} multiline onCommit={(v) => change([item.id], "note", v || null)} />
       </Section>
 
+      {item.kind === "link" && (
+        <Section title={t("Page")}>
+          {m?.linkError ? (
+            <div className="link-error">
+              <Warning size={13} />
+              <span>
+                {t("The page could not be read:")} <span className="muted">{m.linkError}</span>
+              </span>
+            </div>
+          ) : m?.desc ? (
+            <p className="insp-desc">{m.desc}</p>
+          ) : (
+            <p className="muted small">{t("The page has no description.")}</p>
+          )}
+          <div className="insp-row-buttons">
+            <button className="ghost-btn small" onClick={() => refreshLinkItem(item.id)} title={t("Read the page again: title, description, picture")}>
+              <RotateCw size={13} /> {m?.linkError ? t("Try Again") : t("Refresh")}
+            </button>
+            <button className="ghost-btn small" onClick={() => changeLinkPicture(item.id)}>
+              <ImagePlus size={13} /> {m?.thumb ? t("Change Picture…") : t("Add Picture…")}
+            </button>
+            {m?.thumb && (
+              <button className="ghost-btn small" title={t("Remove Picture")} onClick={() => changeLinkPicture(item.id, true)}>
+                <Trash2 size={13} />
+              </button>
+            )}
+          </div>
+        </Section>
+      )}
+
       <Section
-        title={t("Source")}
+        title={item.kind === "link" ? t("Address") : t("Source")}
         action={
           item.sourceUrl ? (
             <button className="icon-btn tiny" title={t("Open link")} onClick={() => openSource(item.sourceUrl!)}>
@@ -602,12 +714,54 @@ function Single({ item }: { item: Item }) {
           onCommit={(v) => change([item.id], "sourceUrl", v.trim() || null)}
         />
         {item.sourceUrl && <div className="muted small">{hostOf(item.sourceUrl)}</div>}
-        {item.kind !== "text" && <FindLarger item={item} />}
+        {item.kind !== "text" && !isDoc && <FindLarger item={item} />}
       </Section>
 
       <Section title={t("Information")}>
         <dl className="info">
-          {item.kind !== "text" && (
+          {item.kind === "pdf" && (
+            <>
+              <dt>{t("Pages")}</dt>
+              <dd>{m?.pages ?? (m?.locked ? t("Protected by a password") : m?.broken ? t("Unreadable") : "—")}</dd>
+              {m?.pageW && m?.pageH ? (
+                <>
+                  <dt>{t("Page size")}</dt>
+                  <dd>{pageSize(m.pageW, m.pageH)}</dd>
+                </>
+              ) : null}
+              {m?.docTitle && (
+                <>
+                  <dt>{t("Title")}</dt>
+                  <dd>{m.docTitle}</dd>
+                </>
+              )}
+              {m?.author && (
+                <>
+                  <dt>{t("Author")}</dt>
+                  <dd>{m.author}</dd>
+                </>
+              )}
+              {m?.coverPage ? (
+                <>
+                  <dt>{t("Cover")}</dt>
+                  <dd>{t("Page {n}", { n: m.coverPage })}</dd>
+                </>
+              ) : null}
+              {item.docText !== undefined && item.docText !== null && (
+                <>
+                  <dt>{t("Text")}</dt>
+                  <dd>{item.docText ? t("{n} words, found by search", { n: item.docText.split(/\s+/).filter(Boolean).length.toLocaleString() }) : t("None (a scan or pictures only)")}</dd>
+                </>
+              )}
+            </>
+          )}
+          {item.kind === "link" && m?.fetchedAt ? (
+            <>
+              <dt>{t("Page read")}</dt>
+              <dd>{new Date(m.fetchedAt).toLocaleString()}</dd>
+            </>
+          ) : null}
+          {item.kind !== "text" && !isDoc && (
             <>
               <dt>{t("Dimensions")}</dt>
               <dd>{w ? `${w} × ${h}` : "—"}</dd>
@@ -623,10 +777,15 @@ function Single({ item }: { item: Item }) {
           )}
           <dt>{t("Type")}</dt>
           <dd>
-            {item.kind === "video" ? t("Video") : item.kind === "gif" ? "GIF" : item.kind === "youtube" ? "YouTube" : item.kind === "text" ? t("Text") : t("Image")} ({item.ext.toUpperCase()})
+            {typeName(item)}
+            {item.kind !== "link" && ` (${item.ext.toUpperCase()})`}
           </dd>
-          <dt>{t("File size")}</dt>
-          <dd>{formatBytes(item.size)}</dd>
+          {item.kind !== "link" && (
+            <>
+              <dt>{t("File size")}</dt>
+              <dd>{formatBytes(item.size)}</dd>
+            </>
+          )}
           {brightnessOf(item) !== null && (
             <>
               <dt>{t("Look")}</dt>
@@ -937,6 +1096,178 @@ function FolderPanel({ id }: { id: string }) {
       </div>
     </>
   );
+}
+
+/** Properties of the tag being viewed, when nothing is selected. */
+function TagPanel({ id }: { id: string }) {
+  const tags = useStore((s) => s.tags);
+  const tagGroups = useStore((s) => s.tagGroups);
+  const items = useStore((s) => s.items);
+  const lib = useStore((s) => s.lib)!;
+  const thumbVersion = useStore((s) => s.thumbVersion);
+  const tag = useMemo(() => tags.find((x) => x.id === id) ?? tagById(id), [tags, id]);
+
+  const info = useMemo(() => {
+    let n = 0,
+      size = 0;
+    let first: Item | null = null;
+    for (const it of items) {
+      if (it.deletedAt !== null || !it.tags.includes(id)) continue;
+      n++;
+      size += it.size;
+      if (!first && it.media?.thumb) first = it;
+    }
+    return { n, size, first, related: relatedTags(id, items, 12) };
+  }, [items, id]);
+
+  if (!tag) return null;
+  const hex = tagHex(id);
+  const coverItem = (tag.cover && items.find((i) => i.id === tag.cover && i.deletedAt === null)) || info.first;
+  const cover = coverItem ? thumbUrl(lib, coverItem, thumbVersion) : null;
+  const custom = tag.color && tag.color.startsWith("#") ? tag.color : null;
+  const groups = sortGroups(tagGroups);
+
+  return (
+    <>
+      <FolderCover src={cover} pos={tag.coverPos} onChange={(p) => changeTag(id, "coverPos", p)} />
+      <div className="insp-title">
+        <TextField value={tag.name} placeholder={t("Tag name")} onCommit={(v) => v.trim() && renameTo(id, v.trim())} />
+        <div className="muted small">
+          {tn(info.n, "{n} item", "{n} items")} · {formatBytes(info.size)}
+        </div>
+      </div>
+
+      <div className="insp-row-buttons">
+        <button className={`fav-toggle ${tag.fav ? "on" : ""}`} onClick={() => changeTag(id, "fav", !tag.fav)} title={t("Favorite tags can be listed first in every tag list")}>
+          <StarOutline size={16} weight={tag.fav ? "fill" : "regular"} />
+          {tag.fav ? t("Favorite tag") : t("Add to favorite tags")}
+        </button>
+      </div>
+
+      <Section title={t("Color")}>
+        <div className="folder-colors">
+          <button className={`fc none ${!tag.color ? "on" : ""}`} title={t("No color")} onClick={() => changeTag(id, "color", null)}>
+            <X size={11} />
+          </button>
+          {FOLDER_COLORS.map((c) => (
+            <button
+              key={c.key}
+              className={`fc ${tag.color === c.key ? "on" : ""}`}
+              style={{ background: c.hex }}
+              title={c.name}
+              onClick={() => changeTag(id, "color", c.key)}
+            />
+          ))}
+          <label className={`fc custom ${custom ? "on" : ""}`} title={t("Any color")} style={custom ? { background: custom } : undefined}>
+            <input
+              type="color"
+              value={custom ?? hex ?? "#888888"}
+              onChange={(e) => {
+                const v = e.target.value;
+                clearTimeout(colorTimer);
+                colorTimer = window.setTimeout(() => changeTag(id, "color", v), 250);
+              }}
+            />
+          </label>
+        </div>
+        <div className="muted small">{t("Shown on the tag in the left panel, on chips and in the list.")}</div>
+      </Section>
+
+      <Section title={t("Group")}>
+        <Select
+          value={tag.group ?? ""}
+          options={[
+            { value: "", label: t("No group") },
+            ...groups.map((g) => ({ value: g.id, label: g.name })),
+            { value: "__new", label: t("New group…") },
+          ]}
+          onChange={(v) => (v === "__new" ? newTagGroup([id]) : changeTag(id, "group", v || null))}
+        />
+      </Section>
+
+      <Section title={t("Notes")}>
+        <TextField value={tag.note ?? ""} placeholder={t("Write a note about this tag…")} multiline onCommit={(v) => changeTag(id, "note", v || null)} />
+      </Section>
+
+      {info.related.length > 0 && (
+        <Section title={t("Often together")}>
+          <div className="tag-list related">
+            {info.related.map(([rid, n]) => (
+              <span key={rid} className="related-tag" title={tn(n, "1 item has both", "{n} items have both")}>
+                <TagChip id={rid} onClick={() => useStore.getState().setSource({ kind: "tag", tag: rid })} />
+                <span className="muted small">{n}</span>
+              </span>
+            ))}
+          </div>
+        </Section>
+      )}
+
+      <Section
+        title={t("Cover")}
+        action={
+          tag.cover ? (
+            <button className="icon-btn tiny" title={t("Use the first item again")} onClick={() => changeTag(id, "cover", null).then(() => changeTag(id, "coverPos", null))}>
+              <X size={12} />
+            </button>
+          ) : null
+        }
+      >
+        <div className="muted small">
+          {tag.cover ? t("Chosen by you.") : t("The first item is used.")} {t("Right-click an item with this tag and choose “Set as Tag Cover” to change it.")}
+        </div>
+      </Section>
+
+      <Section title={t("Information")}>
+        <dl className="info">
+          <dt>{t("Items")}</dt>
+          <dd>{info.n.toLocaleString()}</dd>
+          <dt>{t("Total size")}</dt>
+          <dd>{formatBytes(info.size)}</dd>
+          {tag.lastUsed && (
+            <>
+              <dt>{t("Last used")}</dt>
+              <dd>{new Date(tag.lastUsed).toLocaleString()}</dd>
+            </>
+          )}
+          {tag.createdAt && (
+            <>
+              <dt>{t("Created")}</dt>
+              <dd>{new Date(tag.createdAt).toLocaleString()}</dd>
+            </>
+          )}
+        </dl>
+      </Section>
+      <div className="insp-actions">
+        <button className="ghost-btn small" onClick={() => exportZip(items.filter((i) => i.deletedAt === null && i.tags.includes(id)).map((i) => i.id))}>
+          <Upload size={13} /> {t("Export tag as ZIP")}
+        </button>
+        <button className="ghost-btn small" onClick={() => promptMerge([id])}>
+          <ArrowsMerge size={13} /> {t("Merge with…")}
+        </button>
+        <button className="ghost-btn small danger" onClick={() => deleteTags([id])}>
+          <Trash2 size={13} /> {t("Delete tag")}
+        </button>
+      </div>
+    </>
+  );
+}
+
+let colorTimer: number | undefined;
+
+/** Rename from the panel: a name another tag has asks to merge (see renameTag). */
+async function renameTo(id: string, name: string) {
+  const other = tagByName(name);
+  if (other && other.id !== id) {
+    const ok = await ask(t("There is already a tag “{name}”. Merge “{from}” into it?", { name: other.name, from: tagById(id)?.name ?? id }), {
+      title: t("Merge tags"),
+      kind: "info",
+      okLabel: t("Merge"),
+      cancelLabel: t("Cancel"),
+    });
+    if (ok) await mergeTags([id], other.id);
+    return;
+  }
+  await changeTag(id, "name", name);
 }
 
 /** A smart bin selected in the sidebar: shown like a folder, with its rules instead of a location. */
