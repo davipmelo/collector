@@ -2,6 +2,10 @@ import { refreshLinkItem } from "./LinkView";
 import {
   copyFiles,
   copyImage,
+  copyTags,
+  hasCopiedTags,
+  pasteTags,
+  togglePin,
   deleteFolder,
   deleteForever,
   emptyTrash,
@@ -24,7 +28,7 @@ import {
   type MenuEntry,
 } from "../actions";
 import { useStore } from "../store";
-import { LABELS } from "../filter";
+import { LABELS, pinPlace } from "../filter";
 import { undoGroup } from "../history";
 import { changeBin, deleteBin, duplicateBin, parseRules, updateBin } from "../bins";
 import type { Bin } from "../api";
@@ -34,6 +38,7 @@ import { sortGroups, tagById, tagName } from "../tags";
 import { changeTag, deleteTags, moveTagGroup, newTag, newTagGroup, promptMerge, renameTag, renameTagGroup, setTagGroupColor, setTagsGroup, deleteTagGroup } from "../tagActions";
 
 const mod = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl+";
+const modShift = navigator.userAgent.includes("Mac") ? "⌘⇧" : "Ctrl+Shift+";
 
 /** Every folder as a menu row, subfolders indented under their parent. */
 function folderEntries(onPick: (id: string) => void, isOn: (id: string) => boolean): MenuEntry[] {
@@ -96,11 +101,19 @@ export function itemMenu(x: number, y: number, clickedId: string) {
         onClick: () => s.change(ids, `folder:${src.id}`, false),
       });
     }
-    entries.push({ label: t("Add Tag…"), onClick: () => addTagTo(ids) });
+    entries.push({ label: t("Add Tag…"), hint: "T", onClick: () => addTagTo(ids) });
+    entries.push({ label: t("Copy Tags"), hint: `${modShift}C`, onClick: () => copyTags(ids) });
+    entries.push({ label: t("Paste Tags"), hint: `${modShift}V`, disabled: !hasCopiedTags(), onClick: () => pasteTags(ids) });
+    entries.push({ label: t("Paste Tags (Replace)"), disabled: !hasCopiedTags(), onClick: () => pasteTags(ids, true) });
     if (src.kind === "tag") {
       entries.push({ label: t("Remove Tag “{tag}”", { tag: tagName(src.tag) }), hint: "Del", onClick: () => s.change(ids, `tag:${src.tag}`, false) });
     }
     entries.push({ divider: true });
+    const place = pinPlace(src);
+    if (place) {
+      const pinned = all((it) => it.pins?.[place] !== undefined);
+      entries.push({ label: pinned ? t("Unpin") : t("Pin to the Top"), onClick: () => togglePin(ids, place) });
+    }
     const fav = all((it) => it.flag === 1);
     entries.push({
       label: fav ? t("Remove from Favorites") : t("Add to Favorites"),
@@ -328,10 +341,6 @@ export function tagSortMenu(x: number, y: number) {
     { label: t("Sort by Number of Items"), check: p.tagSort === "count", onClick: () => s.setPrefs({ tagSort: "count" }) },
     { divider: true },
     { label: t("Favorites on Top"), check: p.tagFavFirst, onClick: () => s.setPrefs({ tagFavFirst: !p.tagFavFirst }) },
-    { divider: true },
-    { label: t("New Tag…"), onClick: () => newTag() },
-    { label: t("New Tag Group…"), onClick: () => newTagGroup() },
-    { label: t("Manage Tags…"), onClick: () => useUi.getState().openTagManager(true) },
   ]);
 }
 

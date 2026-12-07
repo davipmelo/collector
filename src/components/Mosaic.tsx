@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle, FilePdf, Globe, Heart, ImageOff, Lock, Play, Tag, Warning } from "../icons";
+import { CheckCircle, FilePdf, Globe, Heart, ImageOff, Lock, Pin, Play, Tag, Warning } from "../icons";
 import { ListHead, ListRow } from "./ListView";
 import { hostOf, originalUrl, thumbUrl, type Item, type LibInfo } from "../api";
-import { aspectLabel, dims, formatBytes, formatDuration } from "../filter";
+import { aspectLabel, dims, formatBytes, formatDuration, pinPlace } from "../filter";
 import { useStore, type Playback } from "../store";
 import { tagHex, tagName } from "../tags";
 import { targetIds } from "../actions";
@@ -15,8 +15,8 @@ import { thumbSrc, useThumbSrc, warm } from "../thumbCache";
 import { locale, t, tn } from "../i18n";
 
 const PAD = 18;
-/** The list's row heights (tall rows show a picture and a second line) and its headings' height. */
-export const LIST_ROW = { tall: 64, dense: 26 };
+/** The list's row height and its headings' height. */
+export const LIST_ROW = 26;
 /** The headings (34 px) and a little room under them. */
 const LIST_HEAD = 40;
 /**
@@ -112,7 +112,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
   const radius = useStore((s) => s.prefs.tileRadius);
   const square = useStore((s) => s.prefs.gallery === "grid");
   const list = useStore((s) => s.prefs.gallery === "list");
-  const dense = useStore((s) => s.prefs.listDense);
+  const fixedName = useStore((s) => s.prefs.listNameW !== null);
   const typeface = useTypeface();
   const infoOn = useStore((s) => s.prefs.gallery === "grid" && s.prefs.gridInfo > 0);
   const lib = useStore((s) => s.lib)!;
@@ -153,12 +153,8 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
       if (Math.abs(wheelAcc.current) < 40) return;
       const dir = wheelAcc.current < 0 ? 1 : -1;
       wheelAcc.current = 0;
-      // The list has two row heights: wheel up for the tall rows, down for the short ones.
-      const pr = useStore.getState().prefs;
-      if (pr.gallery === "list") {
-        if (pr.listDense !== (dir < 0)) useStore.getState().setPrefs({ listDense: dir < 0 });
-        return;
-      }
+      // The list's rows have one height: nothing to zoom.
+      if (useStore.getState().prefs.gallery === "list") return;
       const cur = zoomRef.current.zoom;
       const i = ZOOM_STEPS.reduce((b, v, j) => (Math.abs(v - cur) < Math.abs(ZOOM_STEPS[b] - cur) ? j : b), 0);
       const next = ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, i + dir))];
@@ -179,7 +175,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
     if (width <= 0) return { pos: [] as Pos[], total: 0 };
     if (list) {
       // List: one row per item, under the column headings.
-      const rowH = dense ? LIST_ROW.dense : LIST_ROW.tall;
+      const rowH = LIST_ROW;
       const pos = items.map((_, i) => ({ x: 0, y: LIST_HEAD + i * rowH, w: width, h: rowH }));
       return { pos, total: LIST_HEAD + items.length * rowH };
     }
@@ -210,7 +206,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
       return p;
     });
     return { pos, total: Math.max(0, ...heights) };
-  }, [items, width, zoom, GAP, square, info, typeface, list, dense]);
+  }, [items, width, zoom, GAP, square, info, typeface, list]);
 
   zoomRef.current = { zoom, total: layout.total + PAD * 2 };
 
@@ -437,7 +433,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
 
   return (
     <div
-      className={`mosaic ${hidden ? "under" : ""} ${square ? "grid" : ""} ${list ? `list ${dense ? "dense" : "tall"}` : ""} ${selectMode ? "select-mode" : ""}`}
+      className={`mosaic ${hidden ? "under" : ""} ${square ? "grid" : ""} ${list ? "list dense" : ""} ${list && fixedName ? "fixed-name" : ""} ${selectMode ? "select-mode" : ""}`}
       ref={ref}
       aria-hidden={hidden || undefined}
       style={{ "--tile-radius": `${radius}px` } as React.CSSProperties}
@@ -453,7 +449,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
       }}
     >
       <div className="mosaic-inner" style={{ height: layout.total + PAD * 2 }}>
-        {list && <ListHead width={width} />}
+        {list && <ListHead width={width} stuck={view.top > PAD} />}
         {visible.map((i) => {
           const it = items[i];
           const p = layout.pos[i];
@@ -464,7 +460,6 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
                 item={it}
                 pos={p}
                 lib={lib}
-                dense={dense}
                 selected={selected.has(it.id)}
                 focused={focusId === it.id}
                 onClick={onTileClick}
@@ -548,6 +543,10 @@ interface TileProps {
 }
 
 const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, focused, thumbVersion, onClick, onOpen, info, square, selectMode, onPress }: TileProps) {
+  const pinned = useStore((s) => {
+    const place = pinPlace(s.source);
+    return !!place && item.pins?.[place] !== undefined;
+  });
   const [hover, setHover] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [thumbVersion]);
@@ -626,9 +625,11 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
         {item.kind === "gif" && <span className="badge">GIF</span>}
         {item.kind === "pdf" && (
           <span className="badge">
-            {item.media?.locked ? <Lock size={10} /> : <FilePdf size={10} />} PDF{item.media?.pages ? ` · ${tn(item.media.pages, "1 page", "{n} pages")}` : ""}
+            {item.media?.locked ? <Lock size={10} /> : <FilePdf size={10} />} PDF
           </span>
         )}
+        {/* The number of pages has a badge of its own, left out where the picture is narrow. */}
+        {item.kind === "pdf" && item.media?.pages ? <span className="badge badge-pages">{tn(item.media.pages, "1 page", "{n} pages")}</span> : null}
         {item.kind === "link" && item.media?.thumb && (
           <span className="badge badge-site">
             {item.media?.icon ? <img src={item.media.icon} alt="" /> : <Globe size={10} />} {item.media?.site || hostOf(item.sourceUrl)}
@@ -641,6 +642,11 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
         )}
       </div>
       <div className="tile-marks">
+        {pinned && (
+          <span className="mark pin" title={t("Pinned to the top")}>
+            <Pin size={12} weight="fill" />
+          </span>
+        )}
         {item.flag === 1 && (
           <span className="mark fav" title={t("Favorite")}>
             <Heart size={12} fill="currentColor" />

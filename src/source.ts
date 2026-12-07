@@ -6,6 +6,7 @@ import { useMemo } from "react";
 import type { Folder, Item } from "./api";
 import { binMatcher, folderTree, parseRules } from "./bins";
 import { inSource } from "./filter";
+import { batchOf } from "./batches";
 import { useStore } from "./store";
 
 /** A folder and all its subfolders, any depth. */
@@ -30,8 +31,13 @@ export function useInSource(): (it: Item) => boolean {
   const withSubfolders = useStore((s) => s.prefs.includeSubfolders);
   const folders = useStore((s) => s.folders);
   const bins = useStore((s) => s.bins);
+  const items = useStore((s) => (s.source.kind === "batch" ? s.items : null));
   return useMemo(() => {
     const now = Date.now();
+    if (source.kind === "batch") {
+      const key = source.key;
+      return (it) => it.deletedAt === null && !!items && batchOf(items, it.id) === key;
+    }
     if (source.kind === "similar") {
       const ids = new Set((groups ?? []).flat());
       return (it) => it.deletedAt === null && ids.has(it.id);
@@ -55,5 +61,5 @@ export function useInSource(): (it: Item) => boolean {
       };
     }
     return (it) => inSource(it, source, null, now);
-  }, [source, groups, withSubfolders, folders, bins]);
+  }, [source, groups, withSubfolders, folders, bins, items]);
 }

@@ -27,7 +27,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub const FORMAT_VERSION: i64 = 1;
-const SCHEMA_VERSION: &str = "9";
+const SCHEMA_VERSION: &str = "10";
 const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 const SNAPSHOTS_KEPT: usize = 30;
 
@@ -112,6 +112,10 @@ pub struct ItemDto {
     pub media: Value,
     pub tags: Vec<String>,
     pub folders: Vec<String>,
+    /// The import it came in with (one id per import: a drop, a paste, a folder…); null before 0.4.1.
+    pub batch: Option<String>,
+    /// Where it is pinned to the top: place ("all", a folder id, "bin:<id>"…) → when it was pinned.
+    pub pins: HashMap<String, i64>,
 }
 
 #[derive(Serialize)]
@@ -273,10 +277,11 @@ impl Library {
                 imported_at INTEGER, created_at INTEGER, created_from TEXT, source_url TEXT,
                 width INTEGER, height INTEGER, duration REAL, phash TEXT, media TEXT,
                 rating INTEGER NOT NULL DEFAULT 0, flag INTEGER NOT NULL DEFAULT 0,
-                label TEXT, note TEXT, deleted_at INTEGER, has_media INTEGER NOT NULL DEFAULT 0, text TEXT);
+                label TEXT, note TEXT, deleted_at INTEGER, has_media INTEGER NOT NULL DEFAULT 0, text TEXT, batch TEXT);
              CREATE INDEX IF NOT EXISTS items_hash ON items(hash);
              CREATE TABLE IF NOT EXISTS item_tags(item_id TEXT, tag TEXT, PRIMARY KEY(item_id, tag));
              CREATE TABLE IF NOT EXISTS item_folders(item_id TEXT, folder_id TEXT, PRIMARY KEY(item_id, folder_id));
+             CREATE TABLE IF NOT EXISTS item_pins(item_id TEXT, place TEXT, at INTEGER, PRIMARY KEY(item_id, place));
              CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY, name TEXT, parent TEXT,
                 deleted INTEGER NOT NULL DEFAULT 0, color TEXT, note TEXT, cover TEXT, cover_pos TEXT, created_at INTEGER);
              CREATE TABLE IF NOT EXISTS tags(id TEXT PRIMARY KEY, name TEXT, live INTEGER NOT NULL DEFAULT 0,
@@ -564,10 +569,19 @@ impl Library {
                 folders.entry(id).or_default().push(folder);
             }
         }
+        let mut pins: HashMap<String, HashMap<String, i64>> = HashMap::new();
+        {
+            let mut st = self.db.prepare("SELECT item_id, place, at FROM item_pins")?;
+            let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
+            for row in rows {
+                let (id, place, at) = row?;
+                pins.entry(id).or_default().insert(place, at);
+            }
+        }
         let mut st = self.db.prepare(
             "SELECT id, name, ext, kind, size, width, height, duration, source_url, imported_at,
                     created_at, rating, flag, label, note, deleted_at, has_media, media, created_from, text,
-                    (SELECT d.text FROM doc_text d WHERE d.id = items.id)
+                    (SELECT d.text FROM doc_text d WHERE d.id = items.id), batch
              FROM items WHERE ext IS NOT NULL",
         )?;
         let rows = st.query_map([], |r| {
@@ -598,6 +612,8 @@ impl Library {
                     .unwrap_or(Value::Null),
                 tags: Vec::new(),
                 folders: Vec::new(),
+                batch: r.get(21)?,
+                pins: HashMap::new(),
                 id,
             })
         })?;
@@ -606,6 +622,7 @@ impl Library {
             let mut item = row?;
             item.tags = tags.remove(&item.id).unwrap_or_default();
             item.folders = folders.remove(&item.id).unwrap_or_default();
+            item.pins = pins.remove(&item.id).unwrap_or_default();
             out.push(item);
         }
         Ok(out)
@@ -1087,6 +1104,7 @@ fn apply(tx: &Transaction, op: &Op) -> Result<()> {
             tx.execute("DELETE FROM items WHERE id=?1", [&op.e])?;
             tx.execute("DELETE FROM item_tags WHERE item_id=?1", [&op.e])?;
             tx.execute("DELETE FROM item_folders WHERE item_id=?1", [&op.e])?;
+            tx.execute("DELETE FROM item_pins WHERE item_id=?1", [&op.e])?;
             tx.execute("DELETE FROM clocks WHERE x='item' AND e=?1", [&op.e])?;
         }
         ("add", "item") => {
@@ -1096,14 +1114,15 @@ fn apply(tx: &Transaction, op: &Op) -> Result<()> {
             tx.execute("INSERT OR IGNORE INTO items(id) VALUES(?1)", [&op.e])?;
             let v = &op.v;
             tx.execute(
-                "UPDATE items SET ext=?2, kind=?3, hash=?4, size=?5, imported_at=?6 WHERE id=?1",
+                "UPDATE items SET ext=?2, kind=?3, hash=?4, size=?5, imported_at=?6, batch=?7 WHERE id=?1",
                 params![
                     op.e,
                     v["ext"].as_str(),
                     v["kind"].as_str(),
                     v["hash"].as_str(),
                     v["size"].as_i64(),
-                    v["importedAt"].as_i64()
+                    v["importedAt"].as_i64(),
+                    v["batch"].as_str()
                 ],
             )?;
         }
@@ -1276,6 +1295,18 @@ fn set_item_field(tx: &Transaction, id: &str, f: &str, v: &Value) -> Result<()> 
                 params![id, folder],
             )?;
         }
+        return Ok(());
+    }
+    // Pinned to the top of a place: the value is when it was pinned, null when unpinned.
+    if let Some(place) = f.strip_prefix("pin:") {
+        match v.as_i64() {
+            Some(at) => tx.execute(
+                "INSERT INTO item_pins(item_id, place, at) VALUES(?1, ?2, ?3)
+                 ON CONFLICT(item_id, place) DO UPDATE SET at=?3",
+                params![id, place, at],
+            )?,
+            None => tx.execute("DELETE FROM item_pins WHERE item_id=?1 AND place=?2", params![id, place])?,
+        };
         return Ok(());
     }
     match f {

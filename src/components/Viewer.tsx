@@ -422,7 +422,7 @@ function ZoomImage({ item }: { item: Item }) {
   const [space, setSpace] = useState(isSpaceDown());
   // Alt (⌘ on macOS) held: dragging zooms.
   const [zoomKey, setZoomKey] = useState(false);
-  /** Space + drag moves the image; Alt/⌘ + drag zooms around the point clicked. */
+  /** Dragging moves an image larger than the window (Space + drag too); Alt/⌘ + drag zooms around the point clicked. */
   const drag = useRef<
     | { mode: "pan"; x: number; y: number; px: number; py: number }
     | { mode: "zoom"; x: number; y: number; s0: number; ux: number; uy: number; ox: number; oy: number }
@@ -533,7 +533,7 @@ function ZoomImage({ item }: { item: Item }) {
   return (
     <div
       ref={ref}
-      className={`zoom-stage ${space && pannable ? "space" : ""} ${zoomKey && !space ? "scrub" : ""}`}
+      className={`zoom-stage ${pannable && !zoomKey ? "space" : ""} ${zoomKey && !space ? "scrub" : ""}`}
       onDoubleClick={(e) => {
         if (isZoomWheel(e) || isSpaceDown()) return;
         if (zoom === null) zoomAt(1 > fit ? 1 : fit * 2);
@@ -541,17 +541,17 @@ function ZoomImage({ item }: { item: Item }) {
       }}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
-        if (isSpaceDown()) {
-          // Hold Space and drag to look around an image larger than the window.
-          if (!pannable) return;
-          drag.current = { mode: "pan", x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
-        } else if (isZoomWheel(e)) {
+        if (isZoomWheel(e) && !isSpaceDown()) {
           // Alt (⌘ on macOS) and drag: right or up zooms in, left or down zooms out, around the
           // point clicked (u: that point on the image, at scale 1; o: its place from the center).
           const r = e.currentTarget.getBoundingClientRect();
           const ox = e.clientX - r.left - r.width / 2;
           const oy = e.clientY - r.top - r.height / 2;
           drag.current = { mode: "zoom", x: e.clientX, y: e.clientY, s0: scale, ux: (ox - pan.x) / scale, uy: (oy - pan.y) / scale, ox, oy };
+          e.preventDefault();
+        } else if (pannable) {
+          // Drag to look around an image larger than the window (holding Space works too).
+          drag.current = { mode: "pan", x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
           e.preventDefault();
         } else return;
         (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);

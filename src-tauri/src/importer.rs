@@ -185,6 +185,8 @@ struct Progress {
 
 pub fn import_all(app: &AppHandle, incoming: Vec<Incoming>, folder: Option<String>, mut report: ImportReport) -> ImportReport {
     let total = incoming.len();
+    // Everything brought in by this one import shares a batch id (see "Import Batches" in the left panel).
+    let batch = uuid::Uuid::now_v7().simple().to_string();
     for (i, inc) in incoming.into_iter().enumerate() {
         let name = match (&inc.name, &inc.source) {
             (Some(n), _) => n.clone(),
@@ -195,7 +197,7 @@ pub fn import_all(app: &AppHandle, incoming: Vec<Incoming>, folder: Option<Strin
             (Source::Path(p), true) => Some(p.clone()),
             _ => None,
         };
-        if let Err(e) = import_one(app, inc, folder.as_deref(), &mut report) {
+        if let Err(e) = import_one(app, inc, folder.as_deref(), &batch, &mut report) {
             report.failed.push(Failed { name, error: format!("{e:#}") });
         }
         if let Some(t) = temp {
@@ -206,7 +208,7 @@ pub fn import_all(app: &AppHandle, incoming: Vec<Incoming>, folder: Option<Strin
     report
 }
 
-fn import_one(app: &AppHandle, inc: Incoming, folder: Option<&str>, report: &mut ImportReport) -> Result<()> {
+fn import_one(app: &AppHandle, inc: Incoming, folder: Option<&str>, batch: &str, report: &mut ImportReport) -> Result<()> {
     let state = app.state::<AppState>();
 
     let (ext, name, size, hash, mtime) = match &inc.source {
@@ -326,7 +328,7 @@ fn import_one(app: &AppHandle, inc: Incoming, folder: Option<&str>, report: &mut
         None,
         json!({
             "ext": ext, "kind": inc.kind.unwrap_or(media::kind_of(&ext)), "hash": hash,
-            "size": size, "importedAt": crate::library::now_ms(),
+            "size": size, "importedAt": crate::library::now_ms(), "batch": batch,
         }),
     )];
     ops.push(lib.op("set", "item", &id, Some("name"), json!(name)));

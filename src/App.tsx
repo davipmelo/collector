@@ -7,9 +7,10 @@ import { ClipboardPaste, ImagePlus, SearchX } from "./icons";
 import { LEFT_W, RIGHT_W, useStore } from "./store";
 import { tagName } from "./tags";
 import type { Item } from "./api";
-import { activeFilterCount, matches, sortItems, type Source } from "./filter";
+import { activeFilterCount, matches, pinnedFirst, pinPlace, sortItems, type Source } from "./filter";
+import { batchTitle } from "./batches";
 import { useInSource } from "./source";
-import { copySmart, importDialog, removeSmart, setVisibleOrder, useUi } from "./actions";
+import { copySmart, copyTags, pasteTags, importDialog, removeSmart, setVisibleOrder, useUi } from "./actions";
 import { installDrop } from "./drop";
 import { openCatalog } from "./catalog";
 import { redo, undo } from "./history";
@@ -52,6 +53,8 @@ function sourceTitle(src: Source, folders: { id: string; name: string }[], bins:
       return `#${tagName(src.tag)}`;
     case "bin":
       return bins.find((b) => b.id === src.id)?.name ?? t("Smart Bin");
+    case "batch":
+      return batchTitle(src.key);
     case "multi":
       return [...src.folders.map((id) => folders.find((f) => f.id === id)?.name ?? t("Folder")), ...src.tags.map((tag) => `#${tagName(tag)}`)].join(
         src.mode === "all" ? " & " : " + ",
@@ -81,10 +84,13 @@ function useVisible(): Item[] {
       }
       return out;
     }
-    return sortItems(
-      items.filter((it) => inPlace(it) && matches(it, filters)),
-      sort,
-      seed,
+    return pinnedFirst(
+      sortItems(
+        items.filter((it) => inPlace(it) && matches(it, filters)),
+        sort,
+        seed,
+      ),
+      pinPlace(source),
     );
   }, [items, source, filters, sort, seed, groups, inPlace]);
 }
@@ -172,6 +178,14 @@ function Main() {
       const sel = s.selection;
       const k = e.key.toLowerCase();
 
+      // Ctrl/⌘+Shift+C and V: copy the tags of the selection, and put them on other items.
+      if (mod && e.shiftKey && (k === "c" || k === "v")) {
+        e.preventDefault();
+        if (!sel.length) return;
+        if (k === "c") copyTags(sel);
+        else pasteTags(sel);
+        return;
+      }
       if (mod && k === "v") {
         e.preventDefault();
         s.paste();
@@ -286,13 +300,9 @@ function Main() {
         }
         return;
       }
-      // J: in the grid, pictures only ↔ pictures with their information; in the list, tall ↔ short rows.
+      // J: in the grid, pictures only ↔ pictures with their information.
       if (k === "j") {
         if (s.view !== "mosaic") return;
-        if (s.prefs.gallery === "list") {
-          s.setPrefs({ listDense: !s.prefs.listDense });
-          return;
-        }
         if (s.prefs.gallery !== "grid") return;
         const next = s.prefs.gridInfo ? 0 : 1;
         s.setPrefs({ gridInfo: next });

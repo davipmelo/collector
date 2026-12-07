@@ -84,18 +84,18 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
           {multi && (
             <div className="seg small inline tb-match" title={t("Several folders and tags are open (Ctrl or Shift+click in the left panel)")}>
               <button
-                className={multi.mode === "any" ? "on" : ""}
-                onClick={() => useStore.getState().setSource({ ...multi, mode: "any" })}
-                title={t("Items in any of them")}
-              >
-                {t("Any")}
-              </button>
-              <button
                 className={multi.mode === "all" ? "on" : ""}
                 onClick={() => useStore.getState().setSource({ ...multi, mode: "all" })}
                 title={t("Only items in all of them")}
               >
                 {t("All")}
+              </button>
+              <button
+                className={multi.mode === "any" ? "on" : ""}
+                onClick={() => useStore.getState().setSource({ ...multi, mode: "any" })}
+                title={t("Items in any of them")}
+              >
+                {t("Any")}
               </button>
             </div>
           )}
@@ -146,7 +146,7 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
           <button
             className={view === "mosaic" && prefs.gallery === "list" ? "on" : ""}
             onClick={() => (setPrefs({ gallery: "list" }), useStore.getState().setView("mosaic"))}
-            title={t("List (L) · J switches between tall and short rows")}
+            title={t("List (L)")}
           >
             <ListRows size={15} />
           </button>
@@ -168,16 +168,6 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
           <SelectMode size={16} />
         </button>
 
-        {view === "mosaic" && prefs.gallery === "list" && (
-          <StepSlider
-            className="zoom-slider list-zoom"
-            steps={[26, 64]}
-            value={prefs.listDense ? 26 : 64}
-            onChange={(v) => setPrefs({ listDense: v === 26 })}
-            title={t("Row height (J)")}
-            format={(v) => (v === 26 ? t("Short rows") : t("Tall rows"))}
-          />
-        )}
         {view === "mosaic" && prefs.gallery !== "list" && (
           <StepSlider
             className="zoom-slider"

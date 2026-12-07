@@ -494,7 +494,7 @@ function TagsMenu() {
     return (
       <button
         key={id}
-        className={`check-row tri ${st} ${indent ? "indent" : ""}`}
+        className={`check-row tri ${st} ${indent ? "indent" : ""} ${query && shown[0] === id ? "next" : ""}`}
         title={st === "off" ? t("Click: items with this tag") : st === "in" ? t("Click: items without this tag") : t("Click: stop filtering by this tag")}
         onClick={(e) => cycle(id, e.shiftKey)}
         onContextMenu={(e) => (e.preventDefault(), cycle(id, true))}
@@ -508,18 +508,21 @@ function TagsMenu() {
     );
   };
   const used = f.tags.length + f.tagsNot.length;
-  const loose = shown.filter((id) => !groupOf(id));
+  // The tags in use by the filter (with or without) go to the top, A to Z, while nothing is typed.
+  const picked = query ? [] : [...f.tags, ...f.tagsNot].filter((id) => counts.has(id)).sort((a, b) => tagName(a).localeCompare(tagName(b), undefined, { sensitivity: "base" }));
+  const rest = picked.length ? shown.filter((id) => !picked.includes(id)) : shown;
+  const loose = rest.filter((id) => !groupOf(id));
   return (
     <div ref={box} className="tags-menu">
       <div className="tags-menu-head">
         <div className="pop-title">
           {t("Tags")}
           <div className="seg small inline" title={t("With several tags checked: items with any of them, or with all of them")}>
-            <button className={f.tagMode === "any" ? "on" : ""} onClick={() => set({ tagMode: "any" })}>
-              {t("Any")}
-            </button>
             <button className={f.tagMode === "all" ? "on" : ""} onClick={() => set({ tagMode: "all" })}>
               {t("All")}
+            </button>
+            <button className={f.tagMode === "any" ? "on" : ""} onClick={() => set({ tagMode: "any" })}>
+              {t("Any")}
             </button>
           </div>
           {used > 0 && (
@@ -530,11 +533,17 @@ function TagsMenu() {
         </div>
         <input
           className="pop-input"
-          placeholder={t("Find tag…")}
+          placeholder={t("Find tag… (Tab adds the first one)")}
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && shown.length) (e.preventDefault(), cycle(shown[0]));
+            // Tab: the first tag found goes into the filter, and the box is cleared for the next one.
+            if (e.key === "Tab" && !e.shiftKey && query) {
+              e.preventDefault();
+              if (shown.length && state(shown[0]) === "off") cycle(shown[0]);
+              setQ("");
+            }
           }}
         />
         <div className="tag-count-row">
@@ -554,8 +563,14 @@ function TagsMenu() {
         </div>
       </div>
       <div className="pop-scroll tags-menu-list">
+        {picked.length > 0 && (
+          <div className="tags-menu-picked">
+            <div className="tags-menu-group static">{t("In the filter")}</div>
+            {picked.map((id) => row(id))}
+          </div>
+        )}
         {groups.map((g) => {
-          const ids = shown.filter((id) => groupOf(id) === g.id);
+          const ids = rest.filter((id) => groupOf(id) === g.id);
           if (!ids.length) return null;
           const open = !!query || !closed.has(g.id);
           return (
@@ -574,7 +589,7 @@ function TagsMenu() {
             </div>
           );
         })}
-        {groups.length > 0 && loose.length > 0 && shown.length !== loose.length && <div className="tags-menu-group static">{t("Other tags")}</div>}
+        {groups.length > 0 && loose.length > 0 && rest.length !== loose.length && <div className="tags-menu-group static">{t("Other tags")}</div>}
         {loose.map((id) => row(id))}
         {!shown.length && <div className="muted pad">{query ? t("Nothing matches") : anyTags ? t("No tags here.") : t("No tags yet.")}</div>}
       </div>

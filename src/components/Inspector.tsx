@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowsOut, Copy, ExternalLink, ImagePlus, Pencil, RotateCw, Warning, SlidersHorizontal, FolderOpen, FolderPlus, RotateCcw, Trash2, Upload, X } from "../icons";
+import { ArrowsOut, ChevronDown, CaretUp, Copy, ExternalLink, ImagePlus, Pencil, RotateCw, Warning, SlidersHorizontal, FolderOpen, FolderPlus, RotateCcw, Trash2, Upload, X } from "../icons";
 import { thumbSrc } from "../thumbCache";
 import { api, thumbUrl, type CatalogStats, type Folder, type Item, type Kind, type Provider } from "../api";
 import { useStore } from "../store";
@@ -10,7 +10,7 @@ import { binMatcher, changeBin, describeRules, folderTree, parseRules } from "..
 import { useUi } from "../actions";
 import { TagChip, TagEditor } from "./TagEditor";
 import { relatedTags, sortGroups, tagById, tagByName, tagHex } from "../tags";
-import { changeTag, deleteTags, mergeTags, newTagGroup, promptMerge } from "../tagActions";
+import { changeTag, changeTags, deleteTags, mergeTags, newTagGroup, promptMerge } from "../tagActions";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { Star as StarOutline, ArrowsMerge } from "../icons";
 import { FavoriteToggle, LabelPicker, Popover, Select, StarIcon, Stars } from "./common";
@@ -30,7 +30,9 @@ export function Inspector() {
     <aside className="sidebar right">
       <div className="side-scroll">
         {selected.length === 0 &&
-          (source.kind === "folder" ? (
+          (source.kind === "multi" && source.tags.length > 1 ? (
+            <TagsPanel ids={source.tags} />
+          ) : source.kind === "folder" ? (
             <FolderPanel id={source.id} />
           ) : source.kind === "bin" ? (
             <BinPanel id={source.id} />
@@ -872,11 +874,30 @@ function Multi({ items }: { items: Item[] }) {
 }
 
 /**
- * The picture being edited, at the top of the panel: whole (never cropped), and small, so the
- * panel's fields stay in reach. Several items show as a fanned stack of the first few.
- * A click opens the item large.
+ * The picture being edited, at the top of the panel: whole (never cropped), as large as the panel
+ * allows. It folds away (the button on it, kept on this computer) to bring the fields up.
  */
 function Preview({ items }: { items: Item[] }) {
+  const open = useStore((s) => s.prefs.inspPreview);
+  const toggle = () => useStore.getState().setPrefs({ inspPreview: !open });
+  if (!open)
+    return (
+      <button className="insp-preview-show" onClick={toggle} title={t("Show the preview")}>
+        <ChevronDown size={11} /> {t("Preview")}
+      </button>
+    );
+  return (
+    <div className="insp-preview-wrap">
+      <PreviewPicture items={items} />
+      <button className="insp-preview-hide" onClick={toggle} title={t("Hide the preview")}>
+        <CaretUp size={12} />
+      </button>
+    </div>
+  );
+}
+
+/** Several items show as a fanned stack of the first few. A click opens the item large. */
+function PreviewPicture({ items }: { items: Item[] }) {
   const lib = useStore((s) => s.lib)!;
   const shown = items.slice(0, 4);
   const srcs = shown.map((it) => {
@@ -892,7 +913,8 @@ function Preview({ items }: { items: Item[] }) {
         </div>
       );
     }
-    if (!srcs[0]) return null;
+    // No picture (yet): the space stays, so the fields don't jump.
+    if (!srcs[0]) return <div className="insp-preview empty" />;
     return (
       <div className="insp-preview" onClick={() => openLarge(it.id)} title={t("Open large (E)")}>
         <img src={srcs[0]} alt="" draggable={false} />
@@ -900,7 +922,7 @@ function Preview({ items }: { items: Item[] }) {
     );
   }
   const pics = srcs.filter((x): x is string => !!x);
-  if (!pics.length) return null;
+  if (!pics.length) return <div className="insp-preview empty" />;
   // Back to front, so the first item is on top.
   return (
     <div className="insp-preview stack">
@@ -1253,6 +1275,85 @@ function TagPanel({ id }: { id: string }) {
 }
 
 let colorTimer: number | undefined;
+
+/** Several tags picked in the left panel (Ctrl/⌘ or Shift+click): change them all at once. */
+function TagsPanel({ ids }: { ids: string[] }) {
+  const tags = useStore((s) => s.tags);
+  const tagGroups = useStore((s) => s.tagGroups);
+  const items = useStore((s) => s.items);
+  const list = useMemo(() => ids.map((id) => tags.find((x) => x.id === id) ?? tagById(id)).filter((x): x is NonNullable<typeof x> => !!x), [ids, tags]);
+  const n = useMemo(() => items.filter((it) => it.deletedAt === null && ids.some((id) => it.tags.includes(id))).length, [items, ids]);
+  if (!list.length) return null;
+  const allFav = list.every((x) => x.fav);
+  const same = <T,>(f: (x: (typeof list)[number]) => T): T | undefined => (list.every((x) => f(x) === f(list[0])) ? f(list[0]) : undefined);
+  const color = same((x) => x.color ?? null);
+  const group = same((x) => x.group ?? null);
+  const groups = sortGroups(tagGroups);
+  const custom = color && color.startsWith("#") ? color : null;
+  return (
+    <>
+      <div className="insp-title">
+        <div className="multi-title">{tn(list.length, "1 tag selected", "{n} tags selected")}</div>
+        <div className="muted small">
+          {list.map((x) => x.name).join(", ")} · {tn(n, "{n} item", "{n} items")}
+        </div>
+      </div>
+
+      <div className="insp-row-buttons">
+        <button className={`fav-toggle ${allFav ? "on" : ""}`} onClick={() => changeTags(ids, "fav", !allFav)}>
+          <StarOutline size={16} weight={allFav ? "fill" : "regular"} />
+          {allFav ? t("All favorite tags") : t("Add all to favorite tags")}
+        </button>
+      </div>
+
+      <Section title={t("Color")}>
+        <div className="folder-colors">
+          <button className={`fc none ${color === null ? "on" : ""}`} title={t("No color")} onClick={() => changeTags(ids, "color", null)}>
+            <X size={11} />
+          </button>
+          {FOLDER_COLORS.map((c) => (
+            <button key={c.key} className={`fc ${color === c.key ? "on" : ""}`} style={{ background: c.hex }} title={c.name} onClick={() => changeTags(ids, "color", c.key)} />
+          ))}
+          <label className={`fc custom ${custom ? "on" : ""}`} title={t("Any color")} style={custom ? { background: custom } : undefined}>
+            <input
+              type="color"
+              value={custom ?? "#888888"}
+              onChange={(e) => {
+                const v = e.target.value;
+                clearTimeout(colorTimer);
+                colorTimer = window.setTimeout(() => changeTags(ids, "color", v), 250);
+              }}
+            />
+          </label>
+        </div>
+        {color === undefined && <div className="muted small">{t("These tags have different colors.")}</div>}
+      </Section>
+
+      <Section title={t("Group")}>
+        <Select
+          value={group === undefined ? "__mixed" : (group ?? "")}
+          options={[
+            ...(group === undefined ? [{ value: "__mixed", label: t("Different groups") }] : []),
+            { value: "", label: t("No group") },
+            ...groups.map((g) => ({ value: g.id, label: g.name })),
+            { value: "__new", label: t("New group…") },
+          ]}
+          onChange={(v) => (v === "__mixed" ? undefined : v === "__new" ? newTagGroup(ids) : changeTags(ids, "group", v || null))}
+        />
+      </Section>
+
+      <div className="insp-actions">
+        <button className="ghost-btn small" onClick={() => promptMerge(ids)}>
+          <ArrowsMerge size={13} /> {t("Merge…")}
+        </button>
+        <button className="ghost-btn small danger" onClick={() => deleteTags(ids)}>
+          <Trash2 size={13} /> {t("Delete tags")}
+        </button>
+      </div>
+      <div className="insp-hint">{t("Changes here apply to all selected tags. The gallery shows the items with all of them (or any: see the top bar).")}</div>
+    </>
+  );
+}
 
 /** Rename from the panel: a name another tag has asks to merge (see renameTag). */
 async function renameTo(id: string, name: string) {

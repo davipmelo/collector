@@ -52,10 +52,15 @@ const settled = new WeakMap<HTMLCanvasElement, Promise<unknown>>();
 /** The latest drawing asked for on a canvas: an older one that was waiting gives up. */
 const turn = new WeakMap<HTMLCanvasElement, number>();
 
+/** The drawing slot a canvas holds, given back when its drawing ends or is stopped. */
+const slots = new WeakMap<HTMLCanvasElement, () => void>();
+
 /** Stops drawing on a canvas (a page scrolled away, or a new zoom). */
 export function cancelDraw(canvas: HTMLCanvasElement) {
   renders.get(canvas)?.cancel();
   renders.delete(canvas);
+  // Give its slot back now: a drawing pdf.js never finishes must not hold up every other page.
+  slots.get(canvas)?.();
 }
 
 /** The error a drawing that was replaced by a newer one ends with (callers ignore it). */
@@ -67,6 +72,13 @@ function replaced() {
 
 /** Whether an error only means the drawing was stopped on purpose. */
 export const isCancelled = (e: unknown) => (e as { name?: string })?.name === "RenderingCancelledException";
+
+/** Waits for a promise, but no longer than `ms`. */
+const atMost = (p: Promise<unknown> | undefined, ms: number) =>
+  p ? Promise.race([p, new Promise((res) => setTimeout(res, ms))]) : Promise.resolve();
+
+/** A page taking longer than this to draw is given up (and tried again by its caller). */
+const DRAW_TIMEOUT = 20000;
 
 /**
  * Drawings wait their turn: at most two at once, the latest asked for first (the page just
@@ -94,9 +106,18 @@ function takeTurn(canvas: HTMLCanvasElement, mine: number): Promise<boolean> {
     nextInLine();
   });
 }
-function doneTurn() {
-  running--;
-  nextInLine();
+/** A slot's release: it frees the slot once, however many times it is called. */
+function slotFor(canvas: HTMLCanvasElement) {
+  let held = true;
+  const release = () => {
+    if (!held) return;
+    held = false;
+    if (slots.get(canvas) === release) slots.delete(canvas);
+    running--;
+    nextInLine();
+  };
+  slots.set(canvas, release);
+  return release;
 }
 
 /** Draws a page on a canvas at a scale (1 = 72 dpi), rotated by `rotation` degrees more. */
@@ -104,10 +125,12 @@ export async function drawPage(page: PdfPage, canvas: HTMLCanvasElement, scale: 
   const mine = (turn.get(canvas) ?? 0) + 1;
   turn.set(canvas, mine);
   cancelDraw(canvas);
-  // pdf.js refuses a canvas while a cancelled drawing on it is still winding down.
-  await settled.get(canvas);
+  // pdf.js refuses a canvas while a cancelled drawing on it is still winding down (but one that
+  // never winds down must not keep the canvas blank for good).
+  await atMost(settled.get(canvas), 1500);
   if (turn.get(canvas) !== mine) throw replaced();
   if (!(await takeTurn(canvas, mine))) throw replaced();
+  const release = slotFor(canvas);
   try {
     if (turn.get(canvas) !== mine) throw replaced();
     const viewport = page.getViewport({ scale, rotation: (page.rotate + rotation) % 360 });
@@ -121,14 +144,24 @@ export async function drawPage(page: PdfPage, canvas: HTMLCanvasElement, scale: 
     const task = page.render({ canvas, canvasContext: ctx, viewport });
     renders.set(canvas, task);
     settled.set(canvas, task.promise.catch(() => {}));
+    let timer = 0;
     try {
-      await task.promise;
+      await Promise.race([
+        task.promise,
+        new Promise((_, rej) => {
+          timer = window.setTimeout(() => {
+            task.cancel();
+            rej(new Error("the page took too long to draw"));
+          }, DRAW_TIMEOUT);
+        }),
+      ]);
     } finally {
+      clearTimeout(timer);
       if (renders.get(canvas) === task) renders.delete(canvas);
     }
     return viewport;
   } finally {
-    doneTurn();
+    release();
   }
 }
 

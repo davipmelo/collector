@@ -38,6 +38,8 @@ export type Source =
   | { kind: "folder"; id: string }
   | { kind: "tag"; tag: string }
   | { kind: "bin"; id: string }
+  /** The items that came in with one import (see batches.ts). */
+  | { kind: "batch"; key: string }
   /** Several folders and tags picked with Ctrl/Shift in the left panel: items in any of them, or in all. */
   | { kind: "multi"; folders: string[]; tags: string[]; mode: "any" | "all" };
 
@@ -91,7 +93,7 @@ export const emptyFilters: Filters = {
   contrast: [0, 100],
   colorContrast: [0, 100],
   tags: [],
-  tagMode: "any",
+  tagMode: "all",
   tagsNot: [],
   tagCount: null,
   minWidth: null,
@@ -346,6 +348,8 @@ export function inSource(it: Item, src: Source, similar: Set<string> | null, now
       return it.tags.includes(src.tag);
     case "bin":
       return false; // matched with the bin's rules (see bins.ts)
+    case "batch":
+      return false; // matched with the imports (see batches.ts and source.ts)
     case "multi": {
       const tests = [...src.folders.map((f) => it.folders.includes(f)), ...src.tags.map((tag) => it.tags.includes(tag))];
       return src.mode === "all" ? tests.every(Boolean) : tests.some(Boolean);
@@ -419,6 +423,39 @@ function hashStr(s: string, seed: number) {
     h = Math.imul(h, 0x01000193);
   }
   return h >>> 0;
+}
+
+/**
+ * Where items can be pinned to the top: each folder, smart bin and tag has its own pins, and so do
+ * All Items and the other lists of the left panel. Null where pinning makes no sense (Trash,
+ * duplicates, several places at once, an import).
+ */
+export function pinPlace(src: Source): string | null {
+  switch (src.kind) {
+    case "folder":
+      return `f:${src.id}`;
+    case "bin":
+      return `b:${src.id}`;
+    case "tag":
+      return `t:${src.tag}`;
+    case "all":
+    case "recent":
+    case "favorites":
+    case "uncategorized":
+    case "untagged":
+      return src.kind;
+    default:
+      return null;
+  }
+}
+
+/** The items pinned in `place` first (in the order they were pinned), then the rest as sorted. */
+export function pinnedFirst(items: Item[], place: string | null): Item[] {
+  if (!place) return items;
+  const pinned = items.filter((it) => it.pins?.[place] !== undefined);
+  if (!pinned.length) return items;
+  pinned.sort((a, b) => a.pins[place] - b.pins[place]);
+  return [...pinned, ...items.filter((it) => it.pins?.[place] === undefined)];
 }
 
 export function sortItems(items: Item[], sort: Sort, seed: number): Item[] {

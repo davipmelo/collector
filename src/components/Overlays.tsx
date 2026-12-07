@@ -117,13 +117,15 @@ export function ContextMenu() {
           ) : (
           <button
             key={i}
-            className={`pop-row ${e.danger ? "danger" : ""}`}
+            className={`pop-row ${e.danger ? "danger" : ""} ${e.check !== undefined ? "checkable" : ""}`}
             disabled={e.disabled}
+            title={e.title}
             onClick={() => {
               close();
               e.onClick?.();
             }}
           >
+            {e.check !== undefined && <span className="menu-check">{e.check ? "✓" : ""}</span>}
             <span>{e.label}</span>
             {e.hint && <span className="kbd">{e.hint}</span>}
           </button>
@@ -206,7 +208,8 @@ export function Prompt() {
   const showList = names.length > 0 && matches.length > 0;
 
   return (
-    <div className="modal-back" onMouseDown={close}>
+    // Above other windows: it is often opened from one (Rename… in Manage Tags).
+    <div className="modal-back prompt-back" onMouseDown={close}>
       <div className="modal small" onMouseDown={(e) => e.stopPropagation()}>
         <h2>{prompt.title}</h2>
         <input

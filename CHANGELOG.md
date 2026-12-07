@@ -2,6 +2,83 @@
 
 Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.4.1 — 2026-12-07
+
+Pin items to the top, see each import, copy tags between items, and a tidier list.
+
+### New
+- **Pin to the Top**: right-click items and choose **Pin to the Top** to keep them first, whatever the sort. Each folder, smart bin and tag has its own pins, and so does All Items (and Recently Added, Favorites, Uncategorized and Untagged). Pinned items show a pin. **Unpin** takes them back. Ctrl/⌘+Z undoes it.
+- **Import Batches**, in the left panel under Recently Added: every import of 10 items or more (a drop, a folder…), newest first, with the date and time and how many items it brought. Click one to see what came in with it. Imports from before 0.4.1 are grouped by time: items added within 3 minutes of each other count as one import.
+- **Copy Tags and Paste Tags**, in an item's right-click menu (Ctrl/⌘+Shift+C and Ctrl/⌘+Shift+V): copy the tags of an item (of all the selected items, when there are several) and put them on others. **Paste Tags (Replace)** leaves the items with only those tags.
+- **Change several tags at once from the left panel**: Ctrl/⌘+click or Shift+click tags, and the right panel colors, groups, favorites, merges or deletes them all.
+- **Rename…** in Manage Tags (double-clicking a tag still works too). Its box opens in front of the window.
+- **Tab in the Tags filter**: type part of a tag's name and press Tab. The first tag found goes into the filter and the box clears for the next one. That tag is highlighted while you type.
+
+### Changed
+- **The list view has one row height**: short rows. The tall rows, the J shortcut for them and the size slider in the list are gone.
+- **Name in the list resizes like the other columns**: drag the line at its right edge, just before Type. Double-click that line and Name fills the room left again. The columns stop at the end of the gallery: a drag goes no further, and the list never scrolls sideways.
+- **The list's headings, stuck to the top while you scroll**, become a solid band the width of the gallery, in the same color as when they aren't stuck, instead of a box with a border.
+- **Choose the Columns shows a ✓ next to the columns already shown.** The Tags sort menu shows its ✓ marks too.
+- **The video bar in the single view follows the theme**, like the PDF bar.
+- **The bars at the bottom of the single view** (video, PDF, zoom) are solid instead of see-through, with a soft shadow, so they stand out over the picture.
+- **Moving a zoomed picture**: when it's zoomed past "fit", just click and drag. Holding Space isn't needed any more (it still works).
+- **The PDF badge in the grid and mosaic** says "PDF". The number of pages has a badge of its own, which is left out when the picture is too narrow for it, so nothing gets cut through the middle.
+- **Favorite tags have a filled tag icon** in the left panel. The color stays the tag's color, and the star after the name is gone.
+- **The Tags heading in the left panel** has three buttons: sort, **+** (a new tag or a new tag group, like the + next to Folders) and a gear for **Manage Tags**. New Tag, New Tag Group and Manage Tags left the sort menu.
+- **The right panel's preview is larger, with a fixed height**: the panel no longer jumps around from one picture to the next, and each picture fits inside it. It folds away with the button on its corner (**Preview** brings it back). Collector remembers the choice.
+- **Tags in the Tags filter go to the top**, A to Z, under **In the filter**, as you pick them.
+- **All comes first and is the default** in the Tags filter and when several folders or tags are open at once. **Any** is the other choice.
+
+### Fixed
+- **Collector kept a second icon in the Dock after each update** (macOS) instead of opening from the one pinned there. The app is now signed as a whole, so macOS recognizes it as the same app from version to version. This takes effect from the update after 0.4.1. If a second icon shows up when 0.4.1 installs, run `killall Dock` in Terminal (or pin it again) one last time.
+- Check marks (✓) in menus opened from a button (Choose the Columns, the Tags sort menu) didn't show.
+- The pages of a PDF could stay blank in the single view (thumbnails too) until Collector was opened again.
+- In the smallest grid and mosaic sizes, the PDF badge was cut off.
+
+### Compatibility
+- Pins and import batches show only on computers with 0.4.1. Older versions ignore them, and nothing else changes for them.
+- The catalog's index is rebuilt once when 0.4.1 first opens it (it may take a moment on a large catalog).
+
+---
+
+<!-- pt-BR -->
+**Em português**
+
+Fixe itens no topo, veja cada importação, copie etiquetas de um item para outro, e uma lista mais arrumada.
+
+### Novidades
+- **Fixar no topo**: clique com o botão direito em itens e escolha **Fixar no topo** para que fiquem sempre primeiro, seja qual for a ordem. Cada pasta, pasta inteligente e etiqueta tem os seus fixados, e Todos os itens também (e Adicionados recentemente, Favoritos, Sem pasta e Sem etiquetas). Itens fixados mostram um alfinete. **Desafixar** volta ao normal. Ctrl/⌘+Z desfaz.
+- **Lotes importados**, no painel esquerdo abaixo de Adicionados recentemente: cada importação de 10 itens ou mais (arrastar, uma pasta…), da mais nova para a mais antiga, com data, hora e quantos itens trouxe. Clique numa para ver o que veio com ela. Importações de antes da 0.4.1 são agrupadas pelo horário: itens adicionados com até 3 minutos de diferença contam como uma importação.
+- **Copiar etiquetas e Colar etiquetas**, no menu do botão direito de um item (Ctrl/⌘+Shift+C e Ctrl/⌘+Shift+V): copie as etiquetas de um item (de todos os selecionados, quando são vários) e ponha em outros. **Colar etiquetas (substituir)** deixa os itens só com essas etiquetas.
+- **Mude várias etiquetas de uma vez pelo painel esquerdo**: Ctrl/⌘+clique ou Shift+clique nas etiquetas, e o painel direito colore, agrupa, favorita, junta ou exclui todas.
+- **Renomear…** em Gerenciar etiquetas (clicar duas vezes numa etiqueta continua funcionando). A caixa abre na frente da janela.
+- **Tab no filtro de Etiquetas**: digite parte do nome e aperte Tab. A primeira etiqueta encontrada entra no filtro e a caixa fica limpa para a próxima. Essa etiqueta fica destacada enquanto você digita.
+
+### Mudanças
+- **A lista tem uma só altura de linha**: a baixa. As linhas altas, o atalho J para elas e o controle de tamanho na lista saíram.
+- **O Nome na lista muda de largura como as outras colunas**: arraste a linha na borda direita dele, logo antes de Tipo. Clique duas vezes nessa linha e o Nome volta a ocupar o espaço que sobra. As colunas param no fim da galeria: o arraste não passa dali, e a lista nunca rola para o lado.
+- **Os títulos da lista, presos no topo enquanto você rola**, viram uma faixa sólida da largura da galeria, na mesma cor de quando estão soltos, em vez de uma caixa com borda.
+- **Escolher as colunas mostra um ✓ nas colunas que já aparecem.** O menu de ordem das Etiquetas também mostra os seus ✓.
+- **A barra do vídeo no item único segue o tema**, como a barra do PDF.
+- **As barras no pé do item único** (vídeo, PDF, zoom) são sólidas em vez de transparentes, com uma sombra suave, para se destacarem sobre a imagem.
+- **Mover uma imagem ampliada**: com o zoom acima do "ajustar", é só clicar e arrastar. Não precisa mais segurar Espaço (mas ainda funciona).
+- **O selo do PDF na grade e no mosaico** diz "PDF". O número de páginas tem um selo próprio, que some quando a imagem é estreita demais, para nada ficar cortado no meio.
+- **Etiquetas favoritas têm o ícone de etiqueta preenchido** no painel esquerdo. A cor continua sendo a da etiqueta, e a estrela depois do nome saiu.
+- **O título Etiquetas no painel esquerdo** tem três botões: ordem, **+** (uma etiqueta nova ou um grupo novo, como o + ao lado de Pastas) e uma engrenagem para **Gerenciar etiquetas**. Nova etiqueta, Novo grupo e Gerenciar etiquetas saíram do menu de ordem.
+- **A prévia do painel direito é maior, com altura fixa**: o painel não muda de layout de uma imagem para outra, e cada imagem se encaixa dentro dela. Pode ser recolhida com o botão no canto dela (**Prévia** traz de volta). O Collector lembra a escolha.
+- **As etiquetas escolhidas no filtro de Etiquetas sobem para o topo**, de A a Z, em **No filtro**.
+- **Todas vem primeiro e é o padrão** no filtro de Etiquetas e quando várias pastas ou etiquetas estão abertas ao mesmo tempo. **Qualquer** é a outra opção.
+
+### Correções
+- **O Collector deixava um segundo ícone na Dock a cada atualização** (macOS) em vez de abrir pelo ícone fixado. Agora o app é assinado por inteiro, então o macOS o reconhece como o mesmo app de uma versão para outra. Isso vale a partir da atualização seguinte à 0.4.1. Se aparecer um segundo ícone quando a 0.4.1 instalar, rode `killall Dock` no Terminal (ou fixe de novo) uma última vez.
+- As marcas ✓ nos menus abertos por um botão (Escolher as colunas, o menu de ordem das Etiquetas) não apareciam.
+- As páginas de um PDF podiam ficar em branco no item único (e as miniaturas também) até o Collector ser aberto de novo.
+- Nos menores tamanhos da grade e do mosaico, o selo do PDF ficava cortado.
+
+### Compatibilidade
+- Fixados e lotes importados só aparecem nos computadores com a 0.4.1. Versões anteriores os ignoram, e nada mais muda para elas.
+- O índice do catálogo é refeito uma vez quando a 0.4.1 o abre pela primeira vez (pode levar um momento num catálogo grande).
+
 ## 0.4.0 — 2026-12-07
 
 Tags you can organize, a list view, PDFs and web links, and shortcuts for everything.

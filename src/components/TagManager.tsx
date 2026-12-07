@@ -7,7 +7,7 @@ import { useUi } from "../actions";
 import { changeTags, deleteTags, newTag, newTagGroup, promptMerge, renameTag } from "../tagActions";
 import { listedTagIds, sortGroups, tagById, tagCounts, tagHex, tagName } from "../tags";
 import { FOLDER_COLORS } from "../folderColor";
-import { ArrowDown, ArrowUp, Star, Tag, Trash2, X, ArrowsMerge, Plus } from "../icons";
+import { ArrowDown, ArrowUp, Star, Tag, Trash2, X, ArrowsMerge, Pencil, Plus } from "../icons";
 import { tagMenu } from "./menus";
 import { t, tn } from "../i18n";
 
@@ -188,7 +188,7 @@ function Manager() {
                   </span>
                   <span className="tm-name">
                     <button className="tm-color" title={t("Color")} onClick={(e) => (e.stopPropagation(), colorMenu(e, on ? sel : [id]))}>
-                      <Tag size={13} weight={hex ? "fill" : "regular"} style={hex ? { color: hex } : undefined} />
+                      <Tag size={13} weight={tag?.fav ? "fill" : "regular"} style={hex ? { color: hex } : undefined} />
                     </button>
                     <span className="tm-label">{tagName(id)}</span>
                   </span>
@@ -219,6 +219,9 @@ function Manager() {
             {sel.length ? tn(sel.length, "1 tag selected", "{n} tags selected") : t("Click to select · Shift or {mod}+click for several · Double-click to rename", { mod: navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl" })}
           </span>
           <span className="ml-auto" />
+          <button className="ghost-btn small" disabled={sel.length !== 1} title={t("Rename the selected tag (or double-click it)")} onClick={() => renameTag(sel[0])}>
+            <Pencil size={12} /> {t("Rename…")}
+          </button>
           <button className="ghost-btn small" disabled={!sel.length} onClick={(e) => colorMenu(e, sel)}>
             {t("Color")}
           </button>

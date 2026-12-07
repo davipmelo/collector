@@ -6312,3 +6312,281 @@ button.lh-name.on {
   flex: 0 1 auto;
   min-width: 48px;
 }
+
+/* ===== 0.4.1 ===== */
+
+/* ----- list view: the headings stuck to the top read as one translucent band ----- */
+.list-head {
+  transition:
+    border-radius 0.18s,
+    background-color 0.18s,
+    border-color 0.18s,
+    box-shadow 0.18s;
+}
+.list-head.stuck,
+:root[data-theme] .list-head.stuck {
+  border-radius: 0;
+  border-top-color: transparent;
+  border-left-color: transparent;
+  border-right-color: transparent;
+  border-bottom-color: var(--line-2);
+  /* The same color as when it isn't stuck, made opaque (laid over the gallery's background), so
+     the rows scrolling under it don't show through. */
+  --lh-tint: color-mix(in srgb, var(--bg-2) 92%, transparent);
+  background: linear-gradient(var(--lh-tint), var(--lh-tint)), var(--gallery-bg, var(--viewer-bg));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: 0 10px 24px -18px rgba(0, 0, 0, 0.7);
+}
+.list-head.stuck .lh-cols {
+  border-left-color: transparent;
+}
+:root[data-theme="light"] .list-head.stuck {
+  box-shadow: 0 10px 24px -18px rgba(0, 0, 0, 0.25);
+}
+:root[data-theme="hacker"] .list-head.stuck {
+  --lh-tint: var(--bg-1);
+  border-bottom-color: var(--line-3);
+  box-shadow: 0 0 14px rgba(0, 255, 102, 0.06);
+}
+/* Name is a heading with its own resize line, like the others. */
+.lh-cell.lh-name {
+  padding-left: 4px;
+}
+.lh-name.on > button,
+.lh-name > button:hover {
+  color: var(--text);
+}
+/* Name with a width of its own: it keeps it, giving way like the other columns only when the
+   window gets narrower (the list never scrolls sideways). */
+.mosaic.fixed-name .lh-name,
+.mosaic.fixed-name .lr-name {
+  flex: 0 1 auto;
+  min-width: 120px;
+}
+.lr-pin {
+  flex: none;
+  color: var(--accent-text);
+}
+
+/* ----- pinned items ----- */
+.mark.pin {
+  color: #fff;
+}
+
+/* ----- grid and mosaic badges: never cut through the middle ----- */
+.tile-media {
+  container-type: inline-size;
+}
+/* The badges may run up to the tile's right edge (the marks there sit on top); only a tile too
+   narrow for them cuts them, with "…". */
+.tile-badges {
+  right: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+.tile-marks {
+  z-index: 1;
+}
+.tile-badges .badge {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tile-badges .badge svg,
+.tile-badges .badge img {
+  flex-shrink: 0;
+}
+.badge-pages {
+  flex-shrink: 0;
+}
+@container (max-width: 170px) {
+  .badge-pages {
+    display: none !important;
+  }
+}
+
+/* ----- single view: the video bar takes the theme's colors, like the PDF bar ----- */
+.vbar {
+  background: color-mix(in srgb, var(--bg-3) 94%, transparent);
+  border: 1px solid var(--line-2);
+  color: var(--text-2);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.vbar-btn:hover {
+  background: var(--bg-5);
+  color: var(--text);
+}
+.vbar-time {
+  color: var(--text-3);
+}
+.vbar input[type="range"] {
+  background: linear-gradient(to right, var(--accent) var(--p), var(--line-3) var(--p));
+}
+.vbar input[type="range"]::-webkit-slider-thumb {
+  background: var(--text);
+}
+:root[data-theme="hacker"] .vbar {
+  background: rgba(0, 8, 2, 0.94);
+  border-color: var(--line-3);
+  backdrop-filter: none;
+}
+:root[data-theme="hacker"] .vbar-time {
+  color: var(--text-2);
+}
+
+/* A soft shadow under every bar at the bottom of the single view, so it stands out over the picture. */
+.vbar,
+.pdf-bar,
+.pdf-search,
+.zoom-bar {
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    0 2px 6px rgba(0, 0, 0, 0.22),
+    0 12px 32px rgba(0, 0, 0, 0.42);
+}
+.vbar,
+.pdf-bar,
+.pdf-search {
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.22),
+    0 12px 32px rgba(0, 0, 0, 0.42);
+}
+:root[data-theme="light"] .vbar,
+:root[data-theme="light"] .pdf-bar,
+:root[data-theme="light"] .pdf-search,
+:root[data-theme="light"] .zoom-bar {
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    0 2px 6px rgba(0, 0, 0, 0.08),
+    0 12px 32px rgba(0, 0, 0, 0.18);
+}
+:root[data-theme="hacker"] .vbar,
+:root[data-theme="hacker"] .pdf-bar,
+:root[data-theme="hacker"] .pdf-search,
+:root[data-theme="hacker"] .zoom-bar {
+  box-shadow:
+    0 0 0 1px rgba(0, 255, 102, 0.06),
+    0 0 18px rgba(0, 255, 102, 0.08),
+    0 12px 32px rgba(0, 0, 0, 0.6);
+}
+
+/* ----- right panel: a larger preview that folds away ----- */
+.insp-preview-wrap {
+  position: relative;
+}
+/* Always the same height, whatever the picture's shape: it fits inside (empty space around it if
+   needed), so the fields below never jump from one item to the next. */
+.insp-preview-wrap > .insp-preview {
+  height: 330px;
+}
+.insp-preview-wrap > .insp-preview:not(.stack):not(.text) {
+  padding: 10px;
+}
+.insp-preview-wrap > .insp-preview:not(.stack):not(.text) img {
+  max-width: 100%;
+  max-height: 100%;
+}
+.insp-preview-hide {
+  position: absolute;
+  top: 20px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: rgba(10, 10, 12, 0.55);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.insp-preview-wrap:hover .insp-preview-hide {
+  opacity: 1;
+}
+.insp-preview-hide:hover {
+  background: rgba(10, 10, 12, 0.8);
+}
+.insp-preview-show {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  height: 26px;
+  margin: 12px 0 2px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--line-2);
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.insp-preview-show:hover {
+  color: var(--text);
+  border-color: var(--line-3);
+}
+
+/* ----- tag filter: the tag Tab or Enter would add ----- */
+.check-row.tri.next {
+  background: var(--bg-4);
+}
+
+/* ----- left panel: imports ----- */
+.import-row .nav-label {
+  font-variant-numeric: tabular-nums;
+}
+.side-more {
+  display: block;
+  margin: 2px 0 4px 40px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.side-more:hover {
+  color: var(--text);
+  background: var(--bg-3);
+}
+
+/* Hacker: the headings in the panels' own near-black (#020402), loose or stuck to the top. */
+:root[data-theme="hacker"] .list-head {
+  background: var(--bg-1);
+}
+
+/* Imports in the left panel: its arrow sits where the others have their count. */
+.imports-head .twisty {
+  margin-left: auto;
+  margin-right: 2px;
+}
+.insp-preview.empty {
+  cursor: default;
+}
+
+/* The bars at the bottom of the single view are opaque (the picture under them doesn't show through). */
+.vbar,
+.pdf-bar,
+.pdf-search,
+.zoom-bar {
+  background: var(--bg-3);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:root[data-theme="hacker"] .vbar,
+:root[data-theme="hacker"] .pdf-bar,
+:root[data-theme="hacker"] .pdf-search,
+:root[data-theme="hacker"] .zoom-bar {
+  background: var(--bg-1);
+}
+/* Tags filter: the tags in use, on top. */
+.tags-menu-picked {
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+/* A question asked from another window (Rename… in Manage Tags) comes in front of it. */
+.modal-back.prompt-back {
+  z-index: 160;
+}

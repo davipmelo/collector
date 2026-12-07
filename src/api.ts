@@ -80,6 +80,10 @@ export interface Item {
   media: Media | null;
   tags: string[];
   folders: string[];
+  /** The import it came in with (null for items imported before 0.4.1). */
+  batch: string | null;
+  /** Where it is pinned to the top ("all", a folder id, "bin:<id>"…) → when it was pinned. */
+  pins: Record<string, number>;
 }
 
 export interface Folder {

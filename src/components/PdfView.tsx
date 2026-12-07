@@ -154,12 +154,23 @@ export function PdfReader({ doc, item }: { doc: PdfDoc; item: Item }) {
   const texts = useRef(new Map<number, Promise<string[]>>());
   const pages = useRef(new Map<number, Promise<PdfPage>>());
 
+  // Pages and texts belong to one opened document: a new one (the file opened again) starts afresh,
+  // or a page asked of the old, closed one would fail ("Transport destroyed") every time after.
+  const cacheOf = useRef<PdfDoc | null>(null);
+  if (cacheOf.current !== doc) {
+    cacheOf.current = doc;
+    pages.current = new Map();
+    texts.current = new Map();
+  }
   const getPage = useCallback(
     (no: number) => {
       let p = pages.current.get(no);
       if (!p) {
         p = doc.getPage(no);
         pages.current.set(no, p);
+        // A failed page is asked for again next time, not remembered as failed.
+        const asked = p;
+        p.catch(() => pages.current.get(no) === asked && pages.current.delete(no));
       }
       return p;
     },

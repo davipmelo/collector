@@ -146,3 +146,5 @@ export const PageSingle = wrap(P.File);
 export const PageDouble = wrap(P.BookOpen);
 export const CoverAlone = wrap(P.Book);
 export const ImageIcon = wrap(P.Image);
+export const Pin = wrap(P.PushPin);
+export const Imports = wrap(P.TrayArrowDown);

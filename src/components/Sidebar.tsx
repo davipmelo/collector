@@ -12,22 +12,24 @@ import {
   Hash,
   Heart,
   Images,
+  Imports,
   Plus,
   Settings,
   SmartBin,
   SmartFolder,
   SortAsc,
   SortDesc,
-  Star,
   Tag,
   Trash2,
 } from "../icons";
-import type { Bin, Folder } from "../api";
+import type { Bin, Folder, Kind } from "../api";
 import { binMatcher, folderTree, parseRules } from "../bins";
 import type { Source } from "../filter";
 import { useStore } from "../store";
 import { newFolder, useUi } from "../actions";
-import { mergeTags, newTag, setTagsGroup } from "../tagActions";
+import { mergeTags, newTag, newTagGroup, setTagsGroup } from "../tagActions";
+import { batchWhen, importBatches, type Batch } from "../batches";
+import { kindLabel } from "../filter";
 import { listedTagIds, sortGroups, sortTagIds, tagById, tagHex, tagName } from "../tags";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { catalogMenu } from "../catalog";
@@ -64,7 +66,7 @@ const shownOrder: { folder: Pick[]; tag: Pick[] } = { folder: [], tag: [] };
 
 function pickClick(e: React.MouseEvent, p: Pick) {
   const s = useStore.getState();
-  const mode = s.source.kind === "multi" ? s.source.mode : "any";
+  const mode = s.source.kind === "multi" ? s.source.mode : "all";
   const cur = picksOf(s.source);
   if (e.ctrlKey || e.metaKey) {
     const next = cur.some((x) => samePick(x, p)) ? cur.filter((x) => !samePick(x, p)) : [...cur, p];
@@ -92,6 +94,7 @@ function same(a: Source, b: Source) {
   if (a.kind === "folder" && b.kind === "folder") return a.id === b.id;
   if (a.kind === "tag" && b.kind === "tag") return a.tag === b.tag;
   if (a.kind === "bin" && b.kind === "bin") return a.id === b.id;
+  if (a.kind === "batch" && b.kind === "batch") return a.key === b.key;
   return true;
 }
 
@@ -157,6 +160,7 @@ export function Sidebar() {
   const platform = useStore((s) => s.app?.platform);
   const [tagQuery, setTagQuery] = useState("");
   const [newAt, setNewAt] = useState<{ x: number; y: number } | null>(null);
+  const [newTagAt, setNewTagAt] = useState<{ x: number; y: number } | null>(null);
   const bins = useStore((s) => s.bins);
   const binsOpen = useStore((s) => s.expanded["smart-bins"] !== false);
   // How many items each smart bin has right now.
@@ -285,6 +289,7 @@ export function Sidebar() {
         <div className="side-section">
           <NavItem icon={<Images size={15} />} label={t("All Items")} count={counts.all} source={{ kind: "all" }} hint={t("Everything in this catalog, except what is in Trash")} />
           <NavItem icon={<Clock size={15} />} label={t("Recently Added")} count={counts.recent} source={{ kind: "recent" }} hint={t("Items added to the catalog in the last 7 days")} />
+          <ImportsList />
           <NavItem icon={<Heart size={15} />} label={t("Favorites")} count={counts.favorites} source={{ kind: "favorites" }} drop="favorites" hint={t("Items marked as favorite (P adds, U removes). Drop items here to add them")} />
           <NavItem icon={<FolderX size={15} />} label={t("Uncategorized")} count={counts.uncategorized} source={{ kind: "uncategorized" }} hint={t("Items that are not in any folder")} />
           <NavItem icon={<Hash size={15} />} label={t("Untagged")} count={counts.untagged} source={{ kind: "untagged" }} hint={t("Items that have no tags yet")} />
@@ -386,10 +391,42 @@ export function Sidebar() {
               >
                 {tagSort === "count" ? <SortDesc size={14} /> : <SortAsc size={14} />}
               </button>
-              <button className="icon-btn" title={t("New tag")} onClick={() => newTag()}>
+              <button
+                className="icon-btn"
+                title={t("New tag or tag group")}
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setNewTagAt(newTagAt ? null : { x: r.left, y: r.bottom + 6 });
+                }}
+              >
                 <Plus size={14} />
               </button>
+              <button className="icon-btn" title={t("Manage Tags…")} onClick={() => useUi.getState().openTagManager(true)}>
+                <Settings size={14} />
+              </button>
             </span>
+            {newTagAt && (
+              <NewChooser at={newTagAt} onClose={() => setNewTagAt(null)}>
+                <button className="new-pop-row" onClick={() => (setNewTagAt(null), newTag())}>
+                  <span className="new-pop-icon">
+                    <Tag size={18} />
+                  </span>
+                  <span className="new-pop-text">
+                    <b>{t("Tag")}</b>
+                    <span>{t("A word you put on items to find them later.")}</span>
+                  </span>
+                </button>
+                <button className="new-pop-row" onClick={() => (setNewTagAt(null), newTagGroup())}>
+                  <span className="new-pop-icon">
+                    <FolderIcon size={18} />
+                  </span>
+                  <span className="new-pop-text">
+                    <b>{t("Tag Group")}</b>
+                    <span>{t("Keeps related tags together, like “People” or “Places”.")}</span>
+                  </span>
+                </button>
+              </NewChooser>
+            )}
           </div>
           {tagTotal > 8 && (
             <input
@@ -424,6 +461,77 @@ export function Sidebar() {
         </button>
       </div>
     </aside>
+  );
+}
+
+// ----- imports: the items that came in together (see batches.ts) -----
+
+const IMPORTS_STEP = 12;
+/** Smaller imports (a paste, a few files) are left out of the list. */
+const BATCH_MIN = 10;
+
+/** What an import brought: "12 Images, 3 Videos". */
+function batchSummary(b: Batch) {
+  return Object.entries(b.kinds)
+    .sort((x, y) => (y[1] ?? 0) - (x[1] ?? 0))
+    .map(([k, n]) => `${n} ${kindLabel(k as Kind)}`)
+    .join(", ");
+}
+
+/** "Import Batches" in the left panel (only imports of BATCH_MIN items or more): opens into the list of imports, newest first; each one shows its items. */
+function ImportsList() {
+  const items = useStore((s) => s.items);
+  const folders = useStore((s) => s.folders);
+  const open = useStore((s) => !!s.expanded["imports"]);
+  const current = useStore((s) => (s.source.kind === "batch" ? s.source.key : null));
+  const [shown, setShown] = useState(IMPORTS_STEP);
+  const batches = useMemo(() => (open || current ? importBatches(items).filter((b) => b.ids.length >= BATCH_MIN) : []), [items, open, current]);
+  return (
+    <>
+      {/* Lined up with the lists above it; the arrow that opens it is on the right. */}
+      <div
+        className="nav-item imports-head"
+        title={t("Imports of {n} items or more, newest first: click one to see what came in with it", { n: BATCH_MIN })}
+        onClick={() => useStore.getState().toggleExpanded("imports", !open)}
+      >
+        <span className="nav-icon">
+          <Imports size={15} />
+        </span>
+        <span className="nav-label">{t("Import Batches")}</span>
+        <span className={`twisty ${open ? "open" : ""}`}>
+          <ChevronRight size={12} />
+        </span>
+      </div>
+      {open && (
+        <div className="folder-children" style={{ "--guide-x": "17px" } as React.CSSProperties}>
+          {batches.slice(0, shown).map((b) => {
+            const folder = b.folder ? folders.find((f) => f.id === b.folder)?.name : null;
+            const summary = batchSummary(b);
+            return (
+              <div
+                key={b.key}
+                className={`nav-item folder import-row ${current === b.key ? "active" : ""}`}
+                style={{ paddingLeft: 24 }}
+                title={folder ? `${summary} · ${t("in “{name}”", { name: folder })}` : summary}
+                onClick={() => useStore.getState().setSource({ kind: "batch", key: b.key })}
+              >
+                <span className="twisty hidden">
+                  <ChevronRight size={12} />
+                </span>
+                <span className="nav-label">{batchWhen(b.start)}</span>
+                <span className="nav-count">{b.ids.length}</span>
+              </div>
+            );
+          })}
+          {batches.length > shown && (
+            <button className="side-more" onClick={() => setShown(shown + IMPORTS_STEP * 2)}>
+              {t("Show more ({n})", { n: batches.length - shown })}
+            </button>
+          )}
+          {!batches.length && <div className="side-note">{t("No imports of 10 items or more yet.")}</div>}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -612,7 +720,7 @@ export function TagDragGhost() {
   const hex = tagHex(d.id);
   return (
     <div className="tag-drag-ghost" style={{ left: d.x + 12, top: d.y + 8 }}>
-      <Tag size={12} weight={hex ? "fill" : "regular"} style={hex ? { color: hex } : undefined} /> {tagName(d.id)}
+      <Tag size={12} weight={tagById(d.id)?.fav ? "fill" : "regular"} style={hex ? { color: hex } : undefined} /> {tagName(d.id)}
     </div>
   );
 }
@@ -630,13 +738,14 @@ function TagRow({ id, count, indent }: { id: string; count: number; indent: bool
       }}
     >
       <NavItem
-        icon={<Tag size={14} weight={hex ? "fill" : "regular"} style={hex ? { color: hex } : undefined} />}
+        // Filled: a favorite tag; its color, if it has one.
+        icon={<Tag size={14} weight={tag?.fav ? "fill" : "regular"} style={hex ? { color: hex } : undefined} />}
         label={tagName(id)}
         count={count}
         source={{ kind: "tag", tag: id }}
         drop={`tag:${id}`}
         pick={{ type: "tag", tag: id }}
-        mark={tag?.fav ? <Star size={10} weight="fill" className="tag-fav-mark" /> : undefined}
+        hint={tag?.fav ? t("Favorite tag") : undefined}
       />
     </div>
   );

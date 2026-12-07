@@ -2,20 +2,21 @@
 // lays the rows out, shows only those on screen, and handles selection, the selection box,
 // dragging and the keyboard exactly as for the mosaic and the grid.
 //
-// Two row heights (the size slider, J, or ⌘/Alt + wheel): tall rows show a picture and a second
-// line with the tags and folders; short rows fit many items at once. A click on a heading sorts
-// by it (the same sort as the toolbar's); a right-click chooses the columns; dragging a heading's
-// edge makes it wider or narrower. Columns and widths are kept on this computer.
+// One short row per item. A click on a heading sorts by it (the same sort as the toolbar's); a
+// right-click chooses the columns; dragging the line at a heading's right edge makes it wider or
+// narrower, the Name column too (double-click that line and Name takes the room left again). The
+// columns never get wider than the gallery: a drag stops where they would reach the end.
+// Columns and widths are kept on this computer.
 
 import { memo } from "react";
 import { thumbUrl, type Item, type LibInfo } from "../api";
-import { aspectLabel, dims, formatBytes, formatDuration, hostOf, kindLabel, LABELS, type SortKey } from "../filter";
+import { aspectLabel, dims, formatBytes, formatDuration, hostOf, kindLabel, LABELS, pinPlace, type SortKey } from "../filter";
 import { DEFAULT_LIST_COLS, useStore, type ListColKey } from "../store";
 import { useThumbSrc } from "../thumbCache";
 import { useUi } from "../actions";
 import { itemMenu } from "./menus";
 import { StarIcon } from "./common";
-import { CheckCircle, Columns, FilePdf, FileText, Film, Folder, Globe, Heart, ImageIcon, Play, SortIcon, TextT } from "../icons";
+import { CheckCircle, Columns, FilePdf, FileText, Film, Folder, Globe, Heart, ImageIcon, Pin, Play, SortIcon, TextT } from "../icons";
 import { tagHex, tagName } from "../tags";
 import { shortDate, watchDrag } from "./Mosaic";
 import { t } from "../i18n";
@@ -47,17 +48,24 @@ const COLS: Record<ListColKey, ColDef> = {
 const ALL_KEYS = Object.keys(COLS) as ListColKey[];
 
 /** Room for the check circle (selection mode) and the picture, before the name. */
-const lead = (dense: boolean, selectMode: boolean) => (selectMode ? 30 : 0) + (dense ? 30 : 66);
+const lead = (selectMode: boolean) => (selectMode ? 30 : 0) + 30;
+/** The columns button at the end of the headings. */
+const END_W = 34;
+const NAME_MIN = 120;
 
 function colStyle(key: string, w: number): React.CSSProperties {
   return { width: `var(--lc-${key}, ${w}px)` };
 }
+/** Name fills the room left, unless it was given a width (or is being dragged: --lc-name). */
+function nameStyle(w: number | null): React.CSSProperties {
+  return w === null ? { width: "var(--lc-name, auto)" } : { width: `var(--lc-name, ${w}px)` };
+}
 
-/** The headings, kept at the top while the list scrolls. */
-export function ListHead({ width }: { width: number }) {
+/** The headings, kept at the top while the list scrolls (`stuck`: the list is scrolled under them). */
+export function ListHead({ width, stuck }: { width: number; stuck: boolean }) {
   const cols = useStore((s) => s.prefs.listCols);
   const sort = useStore((s) => s.prefs.sort);
-  const dense = useStore((s) => s.prefs.listDense);
+  const nameW = useStore((s) => s.prefs.listNameW);
   const selectMode = useStore((s) => s.selectMode);
   const setPrefs = useStore((s) => s.setPrefs);
 
@@ -83,19 +91,41 @@ export function ListHead({ width }: { width: number }) {
           }),
       })),
       { divider: true },
-      { label: t("Reset Columns"), onClick: () => setPrefs({ listCols: DEFAULT_LIST_COLS }) },
+      { label: t("Reset Columns"), onClick: () => setPrefs({ listCols: DEFAULT_LIST_COLS, listNameW: null }) },
     ]);
   };
 
-  /** Drag a heading's right edge: the width follows live (a CSS variable), and is saved at the end. */
-  const resize = (e: React.PointerEvent, key: ListColKey, w0: number) => {
+  /**
+   * Drag a heading's right edge: the width follows live (a CSS variable), and is saved at the end.
+   * The Name column starts from the width it has on screen, and from then on keeps its own.
+   */
+  const resize = (e: React.PointerEvent, key: ListColKey | "name", w0: number) => {
     e.preventDefault();
     e.stopPropagation();
-    const host = (e.currentTarget as HTMLElement).closest<HTMLElement>(".mosaic");
+    const grip = e.currentTarget as HTMLElement;
+    const host = grip.closest<HTMLElement>(".mosaic");
+    if (key === "name" && nameW === null) w0 = Math.round(grip.parentElement?.getBoundingClientRect().width ?? 300);
     const x0 = e.clientX;
     let w = w0;
+    const min = key === "name" ? NAME_MIN : COLS[key].min;
+    // As wide as the room left allows: the free space at the end, and, when Name fills the rest,
+    // what Name can give up (down to its smallest). Past that the drag just stops.
+    const head = grip.closest<HTMLElement>(".list-head");
+    let max = key === "name" ? 1200 : 600;
+    if (head) {
+      const cs = getComputedStyle(head);
+      const inner = head.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      let used = 0;
+      for (const el of Array.from(head.children)) used += (el as HTMLElement).getBoundingClientRect().width;
+      let room = Math.max(0, inner - used);
+      const nameEl = head.querySelector<HTMLElement>(".lh-name");
+      if (key !== "name" && nameW === null && nameEl) room += Math.max(0, nameEl.getBoundingClientRect().width - NAME_MIN);
+      max = Math.min(max, Math.floor(w0 + room));
+    }
+    // While the Name column is dragged it already has a width: the rows stop stretching it.
+    if (key === "name") host?.classList.add("fixed-name");
     const move = (ev: PointerEvent) => {
-      w = Math.max(COLS[key].min, Math.min(600, Math.round(w0 + ev.clientX - x0)));
+      w = Math.max(min, Math.min(Math.max(max, min), Math.round(w0 + ev.clientX - x0)));
       host?.style.setProperty(`--lc-${key}`, `${w}px`);
     };
     const up = () => {
@@ -103,8 +133,9 @@ export function ListHead({ width }: { width: number }) {
       window.removeEventListener("pointerup", up, true);
       document.body.classList.remove("col-resizing");
       host?.style.removeProperty(`--lc-${key}`);
-      const now = useStore.getState().prefs.listCols;
-      setPrefs({ listCols: now.map((c) => (c.key === key ? { ...c, w } : c)) });
+      const pr = useStore.getState().prefs;
+      if (key === "name") setPrefs({ listNameW: w });
+      else setPrefs({ listCols: pr.listCols.map((c) => (c.key === key ? { ...c, w } : c)) });
       // The click that ends the drag must not sort.
       const stop = (ev: Event) => ev.stopPropagation();
       window.addEventListener("click", stop, { capture: true, once: true });
@@ -116,12 +147,27 @@ export function ListHead({ width }: { width: number }) {
   };
 
   return (
-    <div className="list-head" style={{ marginLeft: PAD, width }} onContextMenu={chooseCols} title={t("Click to sort · right-click to choose the columns")}>
-      <span className="lh-lead" style={{ width: lead(dense, selectMode) }} />
-      <button className={`lh-cell lh-name ${sort.key === "name" ? "on" : ""}`} onClick={() => sortBy("name")}>
-        {t("Name")}
-        {arrow("name")}
-      </button>
+    <div
+      className={`list-head ${stuck ? "stuck" : ""}`}
+      // Stuck to the top, the headings run the full width (the padding keeps the columns in line).
+      style={stuck ? { marginLeft: 0, width: width + PAD * 2, paddingLeft: PAD, paddingRight: PAD } : { marginLeft: PAD, width }}
+      onContextMenu={chooseCols}
+      title={t("Click to sort · right-click to choose the columns")}
+    >
+      <span className="lh-lead" style={{ width: lead(selectMode) }} />
+      <div className={`lh-cell lh-name ${sort.key === "name" ? "on" : ""}`} style={nameStyle(nameW)}>
+        <button onClick={() => sortBy("name")}>
+          {t("Name")}
+          {arrow("name")}
+        </button>
+        <span
+          className="lh-grip"
+          title={t("Drag to resize Name · double-click: fill the room left")}
+          onPointerDown={(e) => resize(e, "name", nameW ?? 0)}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => (e.stopPropagation(), setPrefs({ listNameW: null }))}
+        />
+      </div>
       {cols.map((c) => {
         const def = COLS[c.key];
         if (!def) return null;
@@ -141,6 +187,7 @@ export function ListHead({ width }: { width: number }) {
       })}
       <button
         className="lh-cols"
+        style={{ width: END_W }}
         title={t("Choose the columns")}
         onClick={(e) => {
           const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -212,7 +259,6 @@ interface RowProps {
   item: Item;
   pos: { x: number; y: number; w: number; h: number };
   lib: LibInfo;
-  dense: boolean;
   selected: boolean;
   focused: boolean;
   selectMode: boolean;
@@ -221,8 +267,14 @@ interface RowProps {
   onPress?: (e: React.PointerEvent, id: string) => void;
 }
 
-export const ListRow = memo(function ListRow({ item, pos, lib, dense, selected, focused, selectMode, onClick, onOpen, onPress }: RowProps) {
+export const ListRow = memo(function ListRow({ item, pos, lib, selected, focused, selectMode, onClick, onOpen, onPress }: RowProps) {
   const cols = useStore((s) => s.prefs.listCols);
+  const nameW = useStore((s) => s.prefs.listNameW);
+  const dense = true;
+  const pinned = useStore((s) => {
+    const place = pinPlace(s.source);
+    return !!place && item.pins?.[place] !== undefined;
+  });
   const folders = useStore((s) => s.folders);
   const thumb = thumbUrl(lib, item, item.media?.phash ?? 0);
   const shown = useThumbSrc(thumb);
@@ -336,8 +388,9 @@ export const ListRow = memo(function ListRow({ item, pos, lib, dense, selected, 
           </span>
         )}
       </span>
-      <span className="lr-name">
+      <span className="lr-name" style={nameStyle(nameW)}>
         <span className="lr-title">
+          {pinned && <Pin size={11} weight="fill" className="lr-pin" />}
           {item.flag === 1 && <Heart size={11} fill="currentColor" className="lr-fav" />}
           <span className="lr-text" title={item.name}>
             {item.name || t("Untitled")}

@@ -115,6 +115,7 @@ export function changeLabel(field: string, value: unknown, n: number): string {
     const name = f?.name ?? t("folder");
     return (value ? t("add to “{name}”", { name }) : t("remove from “{name}”", { name })) + what;
   }
+  if (field.startsWith("pin:")) return t(value === null ? "unpin" : "pin to the top") + what;
   const names: Record<string, string> = {
     rating: "rating",
     flag: value === 1 ? "add to favorites" : "remove from favorites",

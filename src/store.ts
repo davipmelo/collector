@@ -34,12 +34,14 @@ export interface Prefs {
   videoSound: boolean;
   /** How the gallery lays out items: by their own proportions, all square, or as a list. */
   gallery: "mosaic" | "grid" | "list";
-  /** The list's rows: short (many at once) instead of tall (with a picture). */
-  listDense: boolean;
+  /** Width of the list's Name column (px); null: it takes whatever room the other columns leave. */
+  listNameW: number | null;
   /** The list's columns, in order, with their widths (px). */
   listCols: ListCol[];
   /** Which defaults the columns were last brought up to (2: the Type column). */
   listColsV?: number;
+  /** The right panel shows the selected item's picture (it can be folded away). */
+  inspPreview: boolean;
   /** Every tag list's order: by name, or by how many items have each tag. */
   tagSort: TagSort;
   /** Favorite tags come first in every tag list. */
@@ -83,7 +85,8 @@ const defaultPrefs: Prefs = {
   videoSound: true,
   gallery: "mosaic",
   gridInfo: 0,
-  listDense: false,
+  listNameW: null,
+  inspPreview: true,
   listCols: DEFAULT_LIST_COLS,
   listColsV: 2,
   tagSort: "name",
@@ -260,6 +263,14 @@ function applyLocal(item: Item, field: string, value: unknown): Item {
     it.folders = value ? Array.from(new Set([...it.folders, f])) : it.folders.filter((x) => x !== f);
     return it;
   }
+  if (field.startsWith("pin:")) {
+    const place = field.slice(4);
+    const pins = { ...it.pins };
+    if (typeof value === "number") pins[place] = value;
+    else delete pins[place];
+    it.pins = pins;
+    return it;
+  }
   (it as unknown as Record<string, unknown>)[field] = value;
   return it;
 }
@@ -427,7 +438,9 @@ export const useStore = create<State>((set, get) => ({
           ? it.tags.includes(field.slice(4))
           : field.startsWith("folder:")
             ? it.folders.includes(field.slice(7))
-            : ((it as unknown as Record<string, unknown>)[field] ?? null);
+            : field.startsWith("pin:")
+              ? (it.pins?.[field.slice(4)] ?? null)
+              : ((it as unknown as Record<string, unknown>)[field] ?? null);
       const changed = before.filter((it) => prev(it) !== value);
       record(
         changeLabel(field, value, changed.length),

@@ -365,6 +365,7 @@ fn apply_changes(state: State<AppState>, changes: Vec<Change>) -> Res<()> {
                 library::ITEM_FIELDS.contains(&c.f.as_str())
                     || c.f.starts_with("tag:")
                     || c.f.starts_with("folder:")
+                    || c.f.starts_with("pin:")
             }
             "folder" => library::FOLDER_FIELDS.contains(&c.f.as_str()),
             "tag" => library::TAG_FIELDS.contains(&c.f.as_str()) && !c.e.trim().is_empty(),

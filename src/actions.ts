@@ -727,3 +727,54 @@ export function textName(text: string): string {
   const chars = Array.from(first);
   return chars.length > 60 ? chars.slice(0, 60).join("").trimEnd() + "…" : first;
 }
+
+// ----- copying tags from item to item ------------------------------------------
+
+/** The tags last copied with Copy Tags (kept until the app closes). */
+let copiedTags: string[] | null = null;
+export const hasCopiedTags = () => copiedTags !== null;
+
+/** Copy Tags: the tags of these items (all of them, when several are selected). */
+export function copyTags(ids: string[]) {
+  const items = itemsByIds(ids);
+  if (!items.length) return;
+  copiedTags = [...new Set(items.flatMap((it) => it.tags))];
+  const n = copiedTags.length;
+  useStore.getState().toast(n ? tn(n, "1 tag copied", "{n} tags copied") : t("Copied: no tags (Paste Tags (Replace) clears them)"), "info");
+}
+
+/** Paste Tags: the copied tags go on these items too; with `replace`, the items keep only those. */
+export async function pasteTags(ids: string[], replace = false) {
+  const s = useStore.getState();
+  const tags = copiedTags;
+  if (!tags) return s.toast(t("Copy the tags of an item first (Copy Tags)"), "info");
+  const items = itemsByIds(ids).filter((it) => it.deletedAt === null);
+  if (!items.length) return;
+  await undoGroup(replace ? "replace tags" : "paste tags", async () => {
+    if (replace) {
+      const extra = new Set(items.flatMap((it) => it.tags.filter((tg) => !tags.includes(tg))));
+      for (const tg of extra) await s.change(items.filter((it) => it.tags.includes(tg)).map((it) => it.id), `tag:${tg}`, false);
+    }
+    for (const tg of tags) {
+      const need = items.filter((it) => !it.tags.includes(tg)).map((it) => it.id);
+      if (need.length) await s.change(need, `tag:${tg}`, true);
+    }
+  });
+  s.toast(tn(items.length, "Tags pasted on 1 item", "Tags pasted on {n} items"), "ok");
+}
+
+// ----- pinning items to the top of a place -------------------------------------
+
+/** Pin these items to the top of the open place, or unpin them if they all are pinned already. */
+export function togglePin(ids: string[], place: string) {
+  const s = useStore.getState();
+  const items = itemsByIds(ids);
+  if (!items.length) return;
+  const pinned = items.every((it) => it.pins?.[place] !== undefined);
+  if (pinned) return s.change(ids, `pin:${place}`, null);
+  // Pinned in the order they are selected; each new pin goes after those already there.
+  const base = Date.now();
+  return undoGroup(tn(ids.length, "pin 1 item", "pin {n} items"), async () => {
+    for (const [i, it] of items.filter((x) => x.pins?.[place] === undefined).entries()) await s.change([it.id], `pin:${place}`, base + i);
+  });
+}
