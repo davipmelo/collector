@@ -3,7 +3,7 @@
 // Useful first: a click on a tag puts it in the Tags filter (the filter bar shows it too), and
 // the items with all the picked tags appear next to them; "Open in the gallery" goes on from
 // there. The tags that still go with the picked ones stay lit, with how many items each would
-// leave. Opened from an item, it shows that item's tags and the items most like it by tags.
+// leave; a tag that would leave the same items (all of them have it) goes dark. Opened from an item, it shows that item's tags and the items most like it by tags.
 // Tidy Up lists tags that are almost always together, tags on one item, and untagged items.
 //
 // Light: the graph is built and laid out in a worker (cloud/engine.ts) and kept; drawing is one
@@ -331,6 +331,10 @@ export default function Cloud({ base, visible, scope, hidden }: { base: Item[]; 
     } else if (picked.length || excluded.length) {
       const m = new Map<string, number>();
       for (const it of visible) for (const x of it.tags) m.set(x, (m.get(x) ?? 0) + 1);
+      // A tag every shown item has leads nowhere: picking it would show the same items. It goes
+      // dark with the rest, so only tags that narrow the pick stay lit (with one item, none do).
+      const pk = new Set(picked);
+      for (const [x, n] of m) if (n === visible.length && !pk.has(x)) m.delete(x);
       lit.current = m;
     } else lit.current = null;
     const box = retarget();

@@ -72,9 +72,22 @@ export interface Filters {
   /** Tag ids the items must not have. */
   tagsNot: string[];
   /** How many tags the items have: none, exactly one, or fewer than n. */
-  tagCount: { op: "eq" | "lt"; n: number } | null;
+  tagCount: { op: TagCountOp; n: number } | null;
   minWidth: number | null;
   site: string;
+}
+
+/** How the number of tags is compared: <, ≤, =, ≥, >. */
+export type TagCountOp = "lt" | "le" | "eq" | "ge" | "gt";
+
+export function tagCountMatches(n: number, c: { op: TagCountOp; n: number }): boolean {
+  switch (c.op) {
+    case "lt": return n < c.n;
+    case "le": return n <= c.n;
+    case "ge": return n >= c.n;
+    case "gt": return n > c.n;
+    default: return n === c.n;
+  }
 }
 
 export const emptyFilters: Filters = {
@@ -407,10 +420,7 @@ export function matches(it: Item, f: Filters): boolean {
       return false;
   }
   if (f.tagsNot.length && f.tagsNot.some((t) => it.tags.includes(t))) return false;
-  if (f.tagCount) {
-    const n = it.tags.length;
-    if (f.tagCount.op === "eq" ? n !== f.tagCount.n : n >= f.tagCount.n) return false;
-  }
+  if (f.tagCount && !tagCountMatches(it.tags.length, f.tagCount)) return false;
   if (f.minWidth && Math.max(...dims(it)) < f.minWidth) return false;
   if (f.site.trim() && !hostOf(it.sourceUrl).includes(f.site.trim().toLowerCase())) return false;
   return true;

@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Circle, Heart, Minus, Palette, Search, Shapes, Star, Tag, X, Film, SlidersHorizontal, ChevronRight } from "../icons";
 import { useStore } from "../store";
-import { LABELS, activeFilterCount, isSpan, kindLabel, type Filters, type Orientation } from "../filter";
+import { useDrop } from "./dropState";
+import { LABELS, activeFilterCount, isSpan, kindLabel, type Filters, type Orientation, type TagCountOp } from "../filter";
 import { HueSlider, Popover, RangeSlider, StarIcon, ValueSlider } from "./common";
 import { t } from "../i18n";
 import { useInSource } from "../source";
@@ -127,6 +128,7 @@ function LookSubSpan({ title, value, first, onChange }: { title: string; value: 
 export function FilterBar() {
   const f = useStore((s) => s.filters);
   const set = useStore((s) => s.setFilters);
+  const searchDrop = useDrop((s) => s.target === "search");
   const n = activeFilterCount(f);
   const tagsOn = f.tags.length > 0 || f.tagsNot.length > 0 || !!f.tagCount;
 
@@ -174,7 +176,7 @@ export function FilterBar() {
 
   return (
     <div ref={bar} className={`filterbar ${compact ? "compact" : ""}`}>
-      <div className="search">
+      <div className={`search ${searchDrop ? "drop" : ""}`} data-drop="search">
         <Search size={14} />
         <input
           id="search-input"
@@ -412,18 +414,72 @@ export function FilterBar() {
   );
 }
 
-const TAG_COUNTS: { key: string; v: Filters["tagCount"] }[] = [
-  { key: "any", v: null },
-  { key: "0", v: { op: "eq", n: 0 } },
-  { key: "1", v: { op: "eq", n: 1 } },
-  { key: "lt3", v: { op: "lt", n: 3 } },
-  { key: "lt5", v: { op: "lt", n: 5 } },
+const TAG_OPS: { op: TagCountOp; sign: string }[] = [
+  { op: "lt", sign: "<" },
+  { op: "le", sign: "≤" },
+  { op: "eq", sign: "=" },
+  { op: "ge", sign: "≥" },
+  { op: "gt", sign: ">" },
 ];
 
 function tagCountLabel(c: NonNullable<Filters["tagCount"]>): string {
   if (c.op === "eq" && c.n === 0) return t("No tags");
   if (c.op === "eq") return c.n === 1 ? t("1 tag") : t("{n} tags", { n: c.n });
-  return t("Fewer than {n} tags", { n: c.n });
+  return t("{op} {n} tags", { op: TAG_OPS.find((o) => o.op === c.op)!.sign, n: c.n });
+}
+
+/** Number of tags: Any, None, or a comparison (<, ≤, =, ≥, >) with a number typed in. */
+function TagCountRow() {
+  const c = useStore((s) => s.filters.tagCount);
+  const set = useStore((s) => s.setFilters);
+  const none = !!c && c.op === "eq" && c.n === 0;
+  const custom = !!c && !none;
+  // What is typed, kept while the box is empty or being edited.
+  const [txt, setTxt] = useState(custom ? String(c!.n) : "");
+  useEffect(() => {
+    if (custom) setTxt(String(c!.n));
+  }, [c?.op, c?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  const op = custom ? c!.op : null;
+  const apply = (o: TagCountOp, v: string) => {
+    const n = parseInt(v, 10);
+    set({ tagCount: Number.isFinite(n) && n >= 0 ? { op: o, n } : null });
+  };
+  return (
+    <div className="tag-count-row">
+      <div className="tag-count-ctl">
+        <span className="muted small">{t("Number of tags")}</span>
+        <div className="seg small">
+          <button className={!c ? "on" : ""} onClick={() => set({ tagCount: null })} title={t("Any number of tags")}>
+            {t("Any")}
+          </button>
+          <button className={none ? "on" : ""} onClick={() => set({ tagCount: { op: "eq", n: 0 } })} title={t("No tags")}>
+            {t("None")}
+          </button>
+        </div>
+      </div>
+      <div className="tag-count-ctl">
+        <div className="seg small">
+          {TAG_OPS.map((o) => (
+            <button key={o.op} className={op === o.op ? "on" : ""} onClick={() => apply(o.op, txt || "1")} title={tagCountLabel({ op: o.op, n: Number(txt) || 1 })}>
+              {o.sign}
+            </button>
+          ))}
+        </div>
+        <input
+          className="field tag-count-n"
+          type="number"
+          min={0}
+          step={1}
+          placeholder="n"
+          value={txt}
+          onChange={(e) => {
+            setTxt(e.target.value);
+            apply(op ?? "eq", e.target.value);
+          }}
+        />
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -546,21 +602,7 @@ function TagsMenu() {
             }
           }}
         />
-        <div className="tag-count-row">
-          <span className="muted small">{t("Number of tags")}</span>
-          <div className="seg small">
-            {TAG_COUNTS.map((c) => (
-              <button
-                key={c.key}
-                className={JSON.stringify(f.tagCount) === JSON.stringify(c.v) ? "on" : ""}
-                onClick={() => set({ tagCount: c.v })}
-                title={c.v ? tagCountLabel(c.v) : t("Any number of tags")}
-              >
-                {c.key === "any" ? t("Any") : c.key === "0" ? t("None") : c.key === "1" ? "1" : c.key === "lt3" ? "<3" : "<5"}
-              </button>
-            ))}
-          </div>
-        </div>
+        <TagCountRow />
       </div>
       <div className="pop-scroll tags-menu-list">
         {picked.length > 0 && (

@@ -8,6 +8,7 @@
 import { useMemo } from "react";
 import type { Item, Tag, TagGroup } from "./api";
 import { FOLDER_COLORS } from "./folderColor";
+import { batchOf } from "./batches";
 
 let byId = new Map<string, Tag>();
 let byName = new Map<string, Tag>();
@@ -124,46 +125,134 @@ function phashDistance(a: string, b: string): number {
   return d;
 }
 
+/** Lowercase, no accents, words split on anything that is not a letter or digit. */
+function words(s: string): string {
+  return ` ${s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
+}
+
+function hostOf(url: string | null): string | null {
+  if (!url || !/^https?:/i.test(url)) return null;
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Tags worth offering for some items, best first: tags that often go with the tags they already
- * have, and tags of pictures that look like them.
+ * Tags to suggest for some items, best first. Each clue gives every tag a share between 0 and 1,
+ * and the shares add up with a weight per clue:
+ * - items with tags like theirs (weighted by how rare each shared tag is, so a combination like
+ *   Moda + Camiseta counts more than a tag half the catalog has): their other tags;
+ * - the import they came in with, their folders and the site they came from: how many of the
+ *   other items there have each tag (a batch of Doré drawings says "Doré" loudly; a mixed batch
+ *   says little);
+ * - a tag's name in the file name or the link ("simon-stalenhag-04.jpg");
+ * - pictures that look alike (close perceptual hashes).
+ * Tags most of the catalog has are held back a little, so they do not crowd out the useful ones.
  */
 export function suggestTags(targets: Item[], all: Item[], limit = 8): string[] {
   if (!targets.length) return [];
   const have = new Set(targets.flatMap((i) => i.tags));
+  const ids = new Set(targets.map((i) => i.id));
+  const live = all.filter((it) => it.deletedAt === null);
+  const N = Math.max(1, live.length);
+  const count = new Map<string, number>();
+  for (const it of live) for (const t of it.tags) count.set(t, (count.get(t) ?? 0) + 1);
+  const idf = (t: string) => Math.log(1 + N / (count.get(t) ?? 1));
+
   const score = new Map<string, number>();
   const add = (t: string, s: number) => {
-    if (!have.has(t) && byId.has(t)) score.set(t, (score.get(t) ?? 0) + s);
+    if (s > 0 && !have.has(t) && byId.has(t)) score.set(t, (score.get(t) ?? 0) + s);
   };
-  // Tags that go together: of the items with one of these tags, how many also have the other.
+
+  // 1. Items tagged like these: their other tags, by how alike they are.
   if (have.size) {
-    const withTag = new Map<string, number>();
-    const together = new Map<string, number>();
-    for (const it of all) {
-      if (it.deletedAt !== null) continue;
-      const shared = it.tags.filter((t) => have.has(t)).length;
-      for (const t of it.tags) if (have.has(t)) withTag.set(t, (withTag.get(t) ?? 0) + 1);
-      if (shared) for (const t of it.tags) if (!have.has(t)) together.set(t, (together.get(t) ?? 0) + shared);
+    let haveW = 0;
+    for (const t of have) haveW += idf(t);
+    const near: { it: Item; sim: number }[] = [];
+    for (const it of live) {
+      if (ids.has(it.id) || !it.tags.length) continue;
+      let shared = 0,
+        other = 0;
+      for (const t of it.tags) have.has(t) ? (shared += idf(t)) : (other += idf(t));
+      if (!shared || !other) continue;
+      near.push({ it, sim: shared / (haveW + other) });
     }
-    const base = Math.max(1, ...[...have].map((t) => withTag.get(t) ?? 0));
-    for (const [t, n] of together) add(t, (n / base) * 2);
+    near.sort((a, b) => b.sim - a.sim);
+    const top = near.slice(0, 40);
+    const total = top.reduce((n, x) => n + x.sim, 0);
+    const vote = new Map<string, number>();
+    for (const { it, sim } of top) for (const t of it.tags) if (!have.has(t)) vote.set(t, (vote.get(t) ?? 0) + sim);
+    if (total) for (const [t, v] of vote) add(t, (v / total) * 2);
   }
-  // Pictures that look alike (their perceptual hashes are close).
+
+  // 2. Where they came from: their import, folders and site. Each place gives the share of its
+  // other items with each tag; with many targets, it is their average.
+  const batchOfIt = (it: Item) => batchOf(all, it.id);
+  const places = (it: Item): string[] => {
+    const out: string[] = [];
+    const b = batchOfIt(it);
+    if (b) out.push(`b:${b}`);
+    for (const f of it.folders) out.push(`f:${f}`);
+    const h = hostOf(it.sourceUrl);
+    if (h) out.push(`s:${h}`);
+    return out;
+  };
+  const wanted = new Set(targets.flatMap(places));
+  if (wanted.size) {
+    const size = new Map<string, number>();
+    const tagsIn = new Map<string, Map<string, number>>();
+    for (const it of live) {
+      if (ids.has(it.id)) continue;
+      for (const p of places(it)) {
+        if (!wanted.has(p)) continue;
+        size.set(p, (size.get(p) ?? 0) + 1);
+        let m = tagsIn.get(p);
+        if (!m) tagsIn.set(p, (m = new Map()));
+        for (const t of it.tags) m.set(t, (m.get(t) ?? 0) + 1);
+      }
+    }
+    const weight = (p: string) => (p[0] === "b" ? 1.5 : 1);
+    const sum = new Map<string, number>();
+    for (const it of targets)
+      for (const p of places(it)) {
+        const n = size.get(p) ?? 0;
+        if (n < 2) continue;
+        for (const [t, k] of tagsIn.get(p)!) sum.set(t, (sum.get(t) ?? 0) + (k / n) * weight(p));
+      }
+    for (const [t, v] of sum) add(t, v / targets.length);
+  }
+
+  // 3. A tag's name in the file name or the link.
+  const text = targets.map((it) => words(`${it.name} ${it.sourceUrl ?? ""}`));
+  for (const [id, tag] of byId) {
+    if (have.has(id) || tag.name.length < 3) continue;
+    const w = words(tag.name);
+    const hits = text.filter((x) => x.includes(w)).length;
+    if (hits) add(id, (hits / targets.length) * 2.5);
+  }
+
+  // 4. Pictures that look alike (their perceptual hashes are close).
   const hashes = targets.map((i) => i.media?.phash).filter((h): h is string => !!h && h.length === 16);
   if (hashes.length) {
-    const ids = new Set(targets.map((i) => i.id));
     const near: { it: Item; d: number }[] = [];
-    for (const it of all) {
-      if (it.deletedAt !== null || ids.has(it.id) || !it.tags.length) continue;
+    for (const it of live) {
+      if (ids.has(it.id) || !it.tags.length) continue;
       const h = it.media?.phash;
       if (!h || h.length !== 16) continue;
       const d = Math.min(...hashes.map((x) => phashDistance(x, h)));
       if (d <= 12) near.push({ it, d });
     }
     near.sort((a, b) => a.d - b.d);
-    for (const { it, d } of near.slice(0, 20)) for (const t of it.tags) add(t, (13 - d) / 13);
+    const top = near.slice(0, 20);
+    const total = top.reduce((n, x) => n + (13 - x.d), 0);
+    if (total) for (const { it, d } of top) for (const t of it.tags) add(t, ((13 - d) / total) * 1.5);
   }
+
   return [...score.entries()]
+    .map(([t, s]) => [t, s * (1 - 0.5 * ((count.get(t) ?? 0) / N))] as const)
+    .filter(([, s]) => s >= 0.12)
     .sort((a, b) => b[1] - a[1] || tagName(a[0]).localeCompare(tagName(b[0])))
     .slice(0, limit)
     .map(([t]) => t);

@@ -2,6 +2,49 @@
 
 Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.5.1 — 2026-12-08
+
+A Cloud trail that ends where it should, a number of tags you type yourself, filtering by dragging items, and better tag suggestions.
+
+### New
+- **Drag items onto the search box to see their kind.** Select some items, drag them and let go on the search box: the Tags filter becomes every tag *all* of them have (with "all" picked), so you see just the items that share them. The search box lights up while you hold them over it. If they have no tag in common, a note says so and the filter stays as it was.
+- **Number of tags, typed in.** In the Tags filter, **Number of tags** now has **Any** and **None** on top, and below them a comparison (**<**, **≤**, **=**, **≥**, **>**) with a box to type any number. For example, ≤ 2 shows the items with two tags or fewer. Typing a number without picking a comparison uses =.
+
+### Better
+- **The Cloud's trail.** As you pick tags, only the tags that would narrow the items down further stay lit. A tag that *every* item shown already has goes dark, because picking it would show the same items. With a single item left, only the tags you picked stay lit: the trail ends there, with nothing left to click that changes nothing.
+- **Smarter tag suggestions** in the right panel. They weigh several clues together:
+  - items tagged like this one, where a rare tag counts more than one half the catalog has (Moda + Camiseta says more than Arte);
+  - where the item came from: the other items of its import, its folders and the site of its link. A batch of Doré drawings suggests "Doré" loudly, while a mixed batch suggests little;
+  - a tag's name in the file name or the link (simon-stalenhag-04.jpg → Simon Stalenhag);
+  - pictures that look alike, as before.
+  Tags most of the catalog has are held back a little, and weak guesses are not shown. Items with no tags at all now get suggestions too.
+
+### Fixed
+- The Number of tags row no longer spills out of the Tags menu.
+
+---
+
+<!-- pt-BR -->
+**Em português**
+
+Uma trilha na nuvem que termina onde deve, número de etiquetas digitado por você, filtrar arrastando itens e sugestões de etiquetas melhores.
+
+### Novidades
+- **Arraste itens para a busca para ver os parecidos.** Selecione alguns itens, arraste e solte na caixa de busca: o filtro de Etiquetas passa a ser todas as etiquetas que *todos* eles têm (no modo "todas"), e você vê só os itens que têm essas etiquetas. A caixa de busca acende enquanto você segura os itens sobre ela. Se eles não tiverem nenhuma etiqueta em comum, um aviso diz isso e o filtro fica como estava.
+- **Número de etiquetas digitado.** No filtro de Etiquetas, **Número de etiquetas** agora tem **Qualquer** e **Nenhuma** em cima e, embaixo, uma comparação (**<**, **≤**, **=**, **≥**, **>**) com um campo para digitar qualquer número. Por exemplo, ≤ 2 mostra os itens com duas etiquetas ou menos. Digitar um número sem escolher a comparação usa =.
+
+### Melhorias
+- **A trilha da nuvem.** Conforme você escolhe etiquetas, só continuam acesas as que ainda diminuem os itens. Uma etiqueta que *todos* os itens mostrados já têm se apaga, porque escolhê-la mostraria os mesmos itens. Quando sobra um item só, só as etiquetas escolhidas ficam acesas: a trilha termina ali, sem bolinha acesa que não muda nada.
+- **Sugestões de etiquetas mais espertas** no painel direito. Elas juntam várias pistas:
+  - itens tagueados parecido com este, em que uma etiqueta rara pesa mais do que uma que metade do catálogo tem (Moda + Camiseta diz mais que Arte);
+  - de onde o item veio: os outros itens da mesma importação, as pastas e o site do link. Um lote de desenhos do Doré sugere "Doré" com força; um lote misturado sugere pouco;
+  - o nome de uma etiqueta no nome do arquivo ou no link (simon-stalenhag-04.jpg → Simon Stalenhag);
+  - imagens parecidas, como antes.
+  Etiquetas que estão na maior parte do catálogo pesam um pouco menos, e palpites fracos não aparecem. Itens sem nenhuma etiqueta agora também recebem sugestões.
+
+### Correções
+- A linha de Número de etiquetas não sai mais para fora do menu de Etiquetas.
+
 ## 0.5.0 — 2026-12-07
 
 The Cloud: your tags as a map, to see what goes with what and get to the items from there.

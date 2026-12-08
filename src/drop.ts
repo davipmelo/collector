@@ -38,6 +38,7 @@ function dropHint(target: string | null, shift: boolean): string | null {
   if (!target) return null;
   const st = useStore.getState();
   if (target === "favorites") return t("Add to Favorites");
+  if (target === "search") return t("Filter by the tags they share");
   if (target.startsWith("tag:")) return t("Tag “{tag}”", { tag: tagName(target.slice(4)) });
   const name = st.folders.find((f) => f.id === target.slice(7))?.name ?? "";
   if (st.source.kind === "folder" && st.source.id === target.slice(7)) return t("Already in “{name}”", { name });
@@ -57,10 +58,32 @@ async function leaveFolder(ids: string[], from: string) {
   for (const [f, list] of byFolder) await st.change(list, `folder:${f}`, false);
 }
 
+/** The tags all these items have. */
+function sharedTags(ids: string[]): string[] {
+  const want = new Set(ids);
+  let common: Set<string> | null = null;
+  for (const it of useStore.getState().items) {
+    if (!want.has(it.id)) continue;
+    common = common ? new Set(it.tags.filter((x) => common!.has(x))) : new Set(it.tags);
+    if (!common.size) break;
+  }
+  return [...(common ?? [])];
+}
+
+/** Dropped on the search box: filter by the tags all the dragged items have in common. */
+function filterByShared(ids: string[]) {
+  const st = useStore.getState();
+  const tags = sharedTags(ids);
+  if (!tags.length) return st.toast(ids.length === 1 ? t("This item has no tags") : t("These items have no tags in common"), "info");
+  st.setFilters({ text: "", tags, tagsNot: [], tagMode: "all" });
+  st.toast(tn(tags.length, "Showing the items with the tag “{tag}”", "Showing the items with these {n} tags", { tag: tagName(tags[0]) }), "ok");
+}
+
 /** File items in a sidebar target: a folder, a tag or Favorites. With move, they also leave the open folder. */
 async function fileInto(ids: string[], target: string, move = false) {
   const st = useStore.getState();
   const n = ids.length;
+  if (target === "search") return filterByShared(ids);
   if (target === "favorites") {
     await st.change(ids, "flag", 1);
     st.toast(tn(n, "Added the item to Favorites", "Added {n} items to Favorites"), "ok");
