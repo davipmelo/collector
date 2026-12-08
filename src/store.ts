@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { api, errorText, type Bin, type OfflineCheck, type AppInfo, type Change, type Folder, type ImportReport, type Item, type LibInfo, type Tag, type TagGroup } from "./api";
-import { setTagIndex, type TagSort } from "./tags";
+import { setTagIndex, tagName, type TagSort } from "./tags";
 import { autoMergeTags } from "./tagActions";
 import { emptyFilters, type Filters, type Sort, type Source } from "./filter";
 import { processPending } from "./clientMedia";
@@ -187,6 +187,8 @@ interface State {
   refreshTags(): Promise<void>;
   /** Folder new items go into: the folder being viewed, if any. */
   currentFolder(): string | null;
+  /** Tags new items get: the tags being viewed or filtered by, when it is clear which. */
+  currentTags(): string[];
 }
 
 let dupTimer: number | undefined;
@@ -523,17 +525,40 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  handleReport(r) {
+  async handleReport(r) {
     const { toast } = get();
+    // Added while viewing or filtering by tags: the new items get those tags, so they show up
+    // where they were added instead of vanishing behind the filter (like the open folder).
+    const tags = r.imported.length ? get().currentTags() : [];
     if (r.imported.length) {
       const now = Date.now();
+      const tagChanges: Change[] = tags.flatMap((tag) => r.imported.map((e): Change => ({ x: "item", e, f: `tag:${tag}`, v: true })));
+      // One undo step: undoing the import also takes the tags off.
       record(
         tn(r.imported.length, "import 1 item", "import {n} items"),
-        r.imported.map((e) => ({ x: "item", e, f: "deletedAt", v: now })),
-        r.imported.map((e) => ({ x: "item", e, f: "deletedAt", v: null })),
+        [
+          ...r.imported.map((e): Change => ({ x: "item", e, f: "deletedAt", v: now })),
+          ...tagChanges.map((c) => ({ ...c, v: false })),
+        ],
+        [...r.imported.map((e): Change => ({ x: "item", e, f: "deletedAt", v: null })), ...tagChanges],
       );
+      if (tagChanges.length) {
+        try {
+          await api.applyChanges(tagChanges);
+        } catch (e) {
+          toast(errorText(e), "error");
+        }
+      }
     }
-    if (r.imported.length) toast(tn(r.imported.length, "Added 1 item", "Added {n} items"), "ok");
+    if (r.imported.length && tags.length) {
+      const names = tags.map(tagName).join(", ");
+      toast(
+        tags.length === 1
+          ? tn(r.imported.length, "Added 1 item with the tag “{tags}”", "Added {n} items with the tag “{tags}”", { tags: names })
+          : tn(r.imported.length, "Added 1 item with the tags {tags}", "Added {n} items with the tags {tags}", { tags: names }),
+        "ok",
+      );
+    } else if (r.imported.length) toast(tn(r.imported.length, "Added 1 item", "Added {n} items"), "ok");
     const linkDup = r.duplicates.length === 1 && get().items.find((i) => i.id === r.duplicates[0].existingId)?.kind === "link";
     if (linkDup) toast(t("This link was already in the catalog. Both are kept: delete one if you don’t need it."), "warn");
     else if (r.duplicates.length) {
@@ -600,5 +625,16 @@ export const useStore = create<State>((set, get) => ({
   currentFolder() {
     const src = get().source;
     return src.kind === "folder" ? src.id : null;
+  },
+  currentTags() {
+    const { source: src, filters: f } = get();
+    const out: string[] = [];
+    // A tag open in the left panel, or several picked with "all".
+    if (src.kind === "tag") out.push(src.tag);
+    if (src.kind === "multi" && (src.mode === "all" || (src.tags.length === 1 && !src.folders.length))) out.push(...src.tags);
+    // The Tags filter: all of them with "all", or the only one with "any". With "any" and several,
+    // there is no telling which one the new item should get, so it gets none.
+    if (f.tagMode === "all" || f.tags.length === 1) out.push(...f.tags);
+    return [...new Set(out)].filter((id) => !f.tagsNot.includes(id));
   },
 }));

@@ -2,6 +2,31 @@
 
 Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.5.2 — 2026-12-08
+
+New items take the tags you are looking at.
+
+### Better
+- **Adding items while filtering by tags gives them those tags.** Before, an item added with a Tags filter on went into the catalog but vanished from view at once, because it did not have the tags. Now it gets them, like an item added in an open folder goes into that folder. It works for every way of adding: dragging in, pasting, importing files, links, YouTube videos and new texts.
+  - With **all** picked in the Tags filter, the new items get every tag in it. With **any**, they get the tag only when there is just one: with several, there is no telling which one you meant, so they get none.
+  - A tag open in the left panel counts too, and so do several tags picked there with **all**.
+  - Tags you excluded and the Number of tags are left alone.
+  - The note after adding says which tags the items got, and undoing the import takes the tags off with it, in one step.
+
+---
+
+<!-- pt-BR -->
+**Em português**
+
+Itens novos ganham as etiquetas que você está vendo.
+
+### Melhorias
+- **Adicionar itens com um filtro de etiquetas ativo dá a eles essas etiquetas.** Antes, um item adicionado com o filtro de Etiquetas ligado entrava no catálogo mas sumia da tela na hora, porque não tinha as etiquetas. Agora ele ganha as etiquetas, do mesmo jeito que um item adicionado com uma pasta aberta entra nessa pasta. Vale para todo jeito de adicionar: arrastar, colar, importar arquivos, links, vídeos do YouTube e textos novos.
+  - Com **todas** no filtro de Etiquetas, os itens novos ganham todas as etiquetas dele. Com **qualquer**, ganham a etiqueta só quando há uma: com várias, não dá para saber qual você quis, então não ganham nenhuma.
+  - Uma etiqueta aberta no painel esquerdo também conta, assim como várias escolhidas ali com **todas**.
+  - Etiquetas excluídas e o Número de etiquetas ficam de fora.
+  - O aviso depois de adicionar diz quais etiquetas os itens ganharam, e desfazer a importação tira as etiquetas junto, num passo só.
+
 ## 0.5.1 — 2026-12-08
 
 A Cloud trail that ends where it should, a number of tags you type yourself, filtering by dragging items, and better tag suggestions.

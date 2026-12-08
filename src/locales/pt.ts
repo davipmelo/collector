@@ -521,6 +521,10 @@ export const PT: Record<string, string> = {
   "Press F or Esc to show the panels again": "Pressione F ou Esc para mostrar os painéis de novo",
   "Added 1 item": "1 item adicionado",
   "Added {n} items": "{n} itens adicionados",
+  "Added 1 item with the tag “{tags}”": "1 item adicionado com a etiqueta “{tags}”",
+  "Added {n} items with the tag “{tags}”": "{n} itens adicionados com a etiqueta “{tags}”",
+  "Added 1 item with the tags {tags}": "1 item adicionado com as etiquetas {tags}",
+  "Added {n} items with the tags {tags}": "{n} itens adicionados com as etiquetas {tags}",
   "1 is identical to an item already in the catalog. See Possible Duplicates.":
     "1 é idêntico a um item que já está no catálogo. Veja Possíveis duplicados.",
   "{n} are identical to items already in the catalog. See Possible Duplicates.":
