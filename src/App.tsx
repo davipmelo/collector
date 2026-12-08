@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { installTooltips } from "./tooltip";
 import { t, useLang } from "./i18n";
 import { Guide } from "./components/Guide";
@@ -30,6 +30,11 @@ import { TagManager } from "./components/TagManager";
 import { ShortcutsSheet } from "./components/Shortcuts";
 import { SelectBar } from "./components/SelectBar";
 import { autoHide, useLayout } from "./layout";
+import { cloudEscape, openCloud } from "./cloud/state";
+
+// The Cloud's code (canvas drawing, worker) loads the first time it is shown, or when the app is
+// idle a few seconds after a catalog opens (see cloud/engine.ts).
+const Cloud = lazy(() => import("./components/Cloud"));
 
 function sourceTitle(src: Source, folders: { id: string; name: string }[], bins: { id: string; name: string }[]) {
   switch (src.kind) {
@@ -60,6 +65,27 @@ function sourceTitle(src: Source, folders: { id: string; name: string }[], bins:
         src.mode === "all" ? " & " : " + ",
       );
   }
+}
+
+/**
+ * What the Cloud is drawn from: the open place with every filter except the tag filters (those are
+ * what the Cloud picks), and a name for that place, so each place keeps its own layout.
+ */
+function useCloudBase(on: boolean): { base: Item[]; scope: string } {
+  const items = useStore((s) => s.items);
+  const source = useStore((s) => s.source);
+  const filters = useStore((s) => s.filters);
+  const inPlace = useInSource();
+  const rest = useMemo(() => ({ ...filters, tags: [], tagsNot: [], tagMode: "all" as const }), [filters]);
+  const restKey = JSON.stringify(rest);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const stableRest = useMemo(() => rest, [restKey]);
+  return useMemo(() => {
+    if (!on) return { base: [], scope: "" };
+    const base = items.filter((it) => it.deletedAt === null && inPlace(it) && matches(it, stableRest));
+    const plain = source.kind === "all" && activeFilterCount(stableRest) === 0;
+    return { base, scope: plain ? "all" : JSON.stringify(source) + restKey };
+  }, [on, items, source, inPlace, stableRest, restKey]);
 }
 
 /** A folder and all the folders under it, at any depth. */
@@ -266,6 +292,7 @@ function Main() {
         else if (s.focusMode) s.setFocusMode(false);
         else if (s.selectMode) s.setSelectMode(false);
         else if (s.selection.length) s.select([], null, null);
+        else if (cloudEscape()) return;
         else s.goBack();
         return;
       }
@@ -291,6 +318,8 @@ function Main() {
         if (s.prefs.gallery !== layouts[k]) s.setPrefs({ gallery: layouts[k] });
         return s.setView("mosaic");
       }
+      // N: the Cloud of tags.
+      if (k === "n") return openCloud();
       // C clears the filters (in the single view C takes a video frame instead: see Viewer).
       if (k === "c") {
         if (s.view === "single") return;
@@ -410,6 +439,8 @@ function Main() {
   const peek = useEdgePeek({ left: !showLeft, right: !showRight, top: focusMode, leftW, rightW });
 
   const galleryBg = useStore((s) => s.prefs.galleryBg);
+  const cloudOn = prefs.gallery === "cloud" && source.kind !== "similar";
+  const { base: cloudBase, scope: cloudScope } = useCloudBase(cloudOn);
   const isMac = useStore((s) => s.app?.platform) === "macos";
   return (
     <div
@@ -459,10 +490,15 @@ function Main() {
           }}
         >
           {/* The mosaic stays mounted (hidden) under the single view, so going back to it is instant. */}
-          {source.kind !== "similar" && visible.length > 0 && <Mosaic items={visible} hidden={view === "single"} />}
+          {cloudOn && total > 0 && (
+            <Suspense fallback={<div className="empty"><div className="spinner" /></div>}>
+              <Cloud base={cloudBase} visible={visible} scope={cloudScope} hidden={view === "single"} />
+            </Suspense>
+          )}
+          {!cloudOn && source.kind !== "similar" && visible.length > 0 && <Mosaic items={visible} hidden={view === "single"} />}
           {view === "single" ? (
             source.kind === "similar" ? <DuplicateCompare items={visible} /> : <Viewer items={visible} />
-          ) : visible.length ? (
+          ) : visible.length || (cloudOn && total > 0) ? (
             source.kind === "similar" ? <DuplicateList items={visible} /> : null
           ) : (
             <Empty

@@ -2,6 +2,65 @@
 
 Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.5.0 — 2026-12-07
+
+The Cloud: your tags as a map, to see what goes with what and get to the items from there.
+
+### New
+- **The Cloud** (**N**, or the new button next to List): every tag of what is open, as a point. The bigger the point, the more items have that tag. Two tags are joined by a line when items have both, and the thicker the line, the more often they go together. Each tag keeps only its strongest lines, so the Cloud shows the groups in your collection instead of a tangle. Each theme draws it in two colors of its own: a striking one for the points and a quiet, low-saturation one for the connections. The theme's accent marks the tags you pick.
+- **Click tags to see what they have in common.** A click puts the tag in the Tags filter (the filter bar shows it too), and the items with all the picked tags appear in a bar at the bottom of the window, which scrolls sideways (up to 150, with a "+N" that opens the rest). The bar never covers the tags, so you can keep clicking more of them. The tags the picked ones have in common gather around them in rings, and go back to their places when you let go. The tags that still go with the picked ones stay lit, each with how many of those items have it. Everything else fades. **Open in the gallery** goes back to the mosaic, grid or list with that filter. **Alt+click** leaves a tag out instead.
+- In the Cloud, **double-click a tag** to open it in the gallery. Right-click a tag for its usual menu (rename, color, merge…). Click an item in the bar to see it in the right panel, double-click it to open it large, or right-click it for its menu.
+- **Show in the Cloud**, in an item's right-click menu: the item's tags lit, and, in the bar at the bottom, the item and up to 24 items that share the most tags with it.
+- **Tidy Up** (the broom at the top right of the Cloud): tags that are almost always together (80% or more), with a button to merge them, tags on a single item, and how many items have no tags. Tidy Up only suggests: nothing changes until you click, and merging asks first.
+- **Drag** to move around the Cloud, and use the mouse wheel to zoom. The Cloud's tools sit folded in one small button at its top right corner: its arrow slides them open, and closes them again. **Show the whole Cloud** (or double-click an empty spot) fits everything in the window. **Lay the Cloud out again** rearranges it.
+- **Every Cloud keeps the same proportions**: a folder's or a tag's Cloud is never shown closer than the whole catalog's, and a tag's point is sized by how many items it has against the whole catalog. What you set in the settings looks the same everywhere.
+- The Cloud follows what is open: a folder, a smart bin, an import, and the other filters (search, stars, type, look…). Each place keeps its own arrangement, starting from the whole catalog's, so a tag is in about the same spot everywhere.
+- **Cloud settings** (the sliders button at the top right of the Cloud), in sections that fold away: the points in one color or in the tags' own colors; the points' and the connections' colors (a few of the theme's own, or any other, kept per theme); background (the theme's, or a soft light in a color you pick, with its strength); point size (from very small up), how much bigger the big tags are (at 0 every point is the same size), glow (a light fading out around each point: its opacity and how far it reaches) and spacing; how many of the connections show (from each tag's strongest to all of them), their opacity and thickness; names on or off, their size and how many show. **Back to the defaults** is there too. Everything is saved on this computer as you change it.
+- **Moves smoothly**: tags glide to their places like springs, picked tags gather the ones they share, things fade in and out, the camera eases, and panels slide in and out. Picking a tag centers it and its rings spread out to fill the window, at a zoom where every point is easy to see, whether it shares a few tags or many; letting go zooms back out to the whole Cloud, filling the window.
+- **The "i" button** next to the settings explains the Cloud, with its mouse and keyboard moves laid out as keys.
+- **Esc** in the Cloud takes back the item it was opened from, then the picked tags.
+
+### Light
+- The Cloud's code loads only when it is first shown, or a few seconds after a catalog opens, while the app is idle.
+- **Tags that go together sit together, in neighborhoods.** The Cloud is laid out with ForceAtlas2 (Gephi's layout), and two tags come closer the more they show up together *beyond chance*: a tag on nearly everything (like Vibes) no longer pulls everything toward it. Cars with cars, fashion with fashion, photography with photography. A tag on a single item sits next to that item's other tags. Clouds laid out before this version are laid out again once, on their own.
+- Working out the Cloud happens in the background, away from the window: the app keeps responding even on a large catalog. It is worked out once and kept on this computer, so the next time it opens at once. Then only new tags are placed, next to the tags they go with.
+- Nothing moves while you just look at it: the Cloud is drawn only when something changes. Items are drawn only when asked for, and only their thumbnails.
+- In tests with made-up catalogs: 2,500 items and 300 tags take about 0.15 s; 20,000 items and 1,500 tags take under a second, once.
+
+### Compatibility
+- The Cloud is only on computers with 0.5.0, and nothing in the catalog changes for it. Where each tag sits is kept on each computer.
+
+---
+
+<!-- pt-BR -->
+**Em português**
+
+A nuvem: suas etiquetas como um mapa, para ver o que combina com o quê e chegar aos itens a partir dali.
+
+### Novidades
+- **A nuvem** (**N**, ou o novo botão ao lado de Lista): cada etiqueta do que está aberto vira um ponto. Quanto maior o ponto, mais itens têm aquela etiqueta. Duas etiquetas ficam ligadas por uma linha quando há itens com as duas, e quanto mais grossa a linha, mais vezes elas aparecem juntas. Cada etiqueta guarda só as ligações mais fortes, então a nuvem mostra os grupos da sua coleção em vez de um emaranhado. Cada tema desenha a nuvem com duas cores próprias: uma marcante para os pontos e uma sutil, pouco saturada, para as conexões. A cor de destaque do tema marca as etiquetas escolhidas.
+- **Clique nas etiquetas para ver o que elas têm em comum.** O clique põe a etiqueta no filtro de Etiquetas (a barra de filtros mostra também), e os itens com todas as etiquetas escolhidas aparecem numa barra embaixo da janela, que rola para o lado (até 150, com um "+N" que abre o resto). A barra nunca cobre as etiquetas, então dá para continuar clicando em outras. As etiquetas em comum com as escolhidas se juntam em anéis em volta delas e voltam para o lugar quando você solta. As etiquetas que ainda combinam com as escolhidas continuam acesas, cada uma com quantos desses itens têm ela. O resto fica apagado. **Abrir na galeria** volta ao mosaico, à grade ou à lista com esse filtro. **Alt+clique** deixa uma etiqueta de fora.
+- Na nuvem, **clique duas vezes numa etiqueta** para abri-la na galeria. Clique com o botão direito numa etiqueta para o menu de sempre (renomear, cor, juntar…). Clique num item da barra para vê-lo no painel direito, clique duas vezes para abri-lo grande, ou use o botão direito para o menu dele.
+- **Mostrar na nuvem**, no menu do botão direito de um item: as etiquetas dele acesas e, na barra de baixo, o item e até 24 itens que têm mais etiquetas em comum com ele.
+- **Arrumar** (a vassoura no canto de cima da nuvem): etiquetas que quase sempre aparecem juntas (80% ou mais), com um botão para juntar, etiquetas com um item só e quantos itens não têm etiqueta. O Arrumar só sugere: nada muda até você clicar, e juntar pede confirmação.
+- **Arraste** para andar pela nuvem, e use a rodinha do mouse para aproximar. As ferramentas da nuvem ficam recolhidas num botãozinho no canto de cima, à direita: a setinha abre elas deslizando, e fecha de novo. **Mostrar a nuvem inteira** (ou clique duas vezes num espaço vazio) cabe tudo na janela. **Reorganizar a nuvem** arruma ela de novo.
+- **Toda nuvem mantém as mesmas proporções**: a nuvem de uma pasta ou de uma etiqueta nunca aparece mais perto que a do catálogo inteiro, e o ponto de cada etiqueta tem o tamanho de quantos itens ela tem comparado ao catálogo todo. O que você ajusta nas configurações fica igual em todo lugar.
+- A nuvem segue o que está aberto: uma pasta, uma pasta inteligente, uma importação, e os outros filtros (busca, estrelas, tipo, aparência…). Cada lugar guarda a sua arrumação, começando pela do catálogo inteiro, então uma etiqueta fica mais ou menos no mesmo lugar em todos.
+- **Configurações da nuvem** (o botão de controles no canto de cima da nuvem), em seções que abrem e fecham: pontos numa cor só ou nas cores das etiquetas; a cor dos pontos e a das conexões (algumas do próprio tema, ou qualquer outra, lembradas por tema); fundo (o do tema, ou uma luz suave na cor que você escolher, com intensidade); tamanho dos pontos (de bem pequenos para cima), o quanto as etiquetas grandes crescem (no 0 todos os pontos têm o mesmo tamanho), brilho (uma luz que se desfaz em volta de cada ponto: a opacidade e até onde vai) e espaçamento; quantas conexões aparecem (das mais fortes de cada etiqueta até todas), a opacidade e a espessura; nomes ligados ou não, o tamanho e quantos aparecem. **Voltar ao padrão** também está lá. Tudo fica salvo neste computador assim que você muda.
+- **Movimento fluido**: as etiquetas deslizam para o lugar como molas, as escolhidas juntam as que têm em comum, tudo aparece e some suavemente, a câmera desliza e os painéis entram e saem deslizando. Escolher uma etiqueta centraliza ela e os anéis se abrem até ocupar a janela, num zoom em que todos os pontos aparecem bem, tenha ela poucas ou muitas etiquetas em comum; soltar afasta de volta para a nuvem inteira, ocupando a janela.
+- **O botão "i"** ao lado das configurações explica a nuvem, com os atalhos de mouse e teclado mostrados como teclas.
+- **Esc** na nuvem desfaz primeiro o item de onde ela foi aberta e depois as etiquetas escolhidas.
+
+### Leve
+- O código da nuvem só é carregado quando ela aparece pela primeira vez, ou alguns segundos depois que um catálogo abre, enquanto o app está parado.
+- **Etiquetas que combinam ficam juntas, em bairros.** A nuvem é arrumada pelo ForceAtlas2 (o algoritmo do Gephi), e duas etiquetas se aproximam quanto mais aparecem juntas *além do acaso*: uma etiqueta que está em quase tudo (como Vibes) não puxa mais tudo para perto dela. Carros com carros, moda com moda, fotografia com fotografia. Uma etiqueta de um item só fica ao lado das etiquetas desse item. As nuvens arrumadas antes desta versão são arrumadas de novo uma vez, sozinhas.
+- A nuvem é montada em segundo plano, fora da janela: o app continua respondendo mesmo num catálogo grande. Ela é montada uma vez e guardada neste computador, então da próxima vez abre na hora. Depois disso, só as etiquetas novas são posicionadas, perto das etiquetas com que combinam.
+- Nada se mexe enquanto você só olha: a nuvem só é redesenhada quando algo muda. Os itens só são desenhados quando pedidos, e só as miniaturas.
+- Em testes com catálogos inventados: 2.500 itens e 300 etiquetas levam cerca de 0,15 s; 20.000 itens e 1.500 etiquetas levam menos de um segundo, uma vez.
+
+### Compatibilidade
+- A nuvem só existe nos computadores com a 0.5.0, e nada no catálogo muda por causa dela. A posição de cada etiqueta fica guardada em cada computador.
+
 ## 0.4.1 — 2026-12-07
 
 Pin items to the top, see each import, copy tags between items, and a tidier list.

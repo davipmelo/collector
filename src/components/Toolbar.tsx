@@ -6,6 +6,7 @@ import {
   FolderInput,
   LinkIcon,
   ListRows,
+  Graph,
   Plus,
   ImagePlus,
   LayoutGrid,
@@ -25,6 +26,7 @@ import { type SortKey } from "../filter";
 import { Popover, StepSlider } from "./common";
 import { useLayout } from "../layout";
 import { t, tn } from "../i18n";
+import { openCloud } from "../cloud/state";
 
 /** Thumbnail sizes (px) the mosaic zoom slider snaps to. */
 export const ZOOM_STEPS = [100, 140, 190, 250, 330, 440, 560];
@@ -151,6 +153,13 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
             <ListRows size={15} />
           </button>
           <button
+            className={view === "mosaic" && prefs.gallery === "cloud" ? "on" : ""}
+            onClick={() => openCloud()}
+            title={t("Cloud (N): the tags and what they have in common")}
+          >
+            <Graph size={15} />
+          </button>
+          <button
             className={view === "single" ? "on" : ""}
             disabled={!focusId}
             onClick={() => useStore.getState().setView("single")}
@@ -168,7 +177,7 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
           <SelectMode size={16} />
         </button>
 
-        {view === "mosaic" && prefs.gallery !== "list" && (
+        {view === "mosaic" && prefs.gallery !== "list" && prefs.gallery !== "cloud" && (
           <StepSlider
             className="zoom-slider"
             steps={ZOOM_STEPS}

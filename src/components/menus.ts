@@ -1,4 +1,5 @@
 import { refreshLinkItem } from "./LinkView";
+import { showInCloud } from "../cloud/state";
 import {
   copyFiles,
   copyImage,
@@ -105,6 +106,7 @@ export function itemMenu(x: number, y: number, clickedId: string) {
     entries.push({ label: t("Copy Tags"), hint: `${modShift}C`, onClick: () => copyTags(ids) });
     entries.push({ label: t("Paste Tags"), hint: `${modShift}V`, disabled: !hasCopiedTags(), onClick: () => pasteTags(ids) });
     entries.push({ label: t("Paste Tags (Replace)"), disabled: !hasCopiedTags(), onClick: () => pasteTags(ids, true) });
+    if (!many && first.tags.length) entries.push({ label: t("Show in the Cloud"), hint: "N", onClick: () => showInCloud(first.id) });
     if (src.kind === "tag") {
       entries.push({ label: t("Remove Tag “{tag}”", { tag: tagName(src.tag) }), hint: "Del", onClick: () => s.change(ids, `tag:${src.tag}`, false) });
     }

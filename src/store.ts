@@ -7,6 +7,7 @@ import { processPending } from "./clientMedia";
 import { clearThumbCache } from "./thumbCache";
 import { changeLabel, clearHistory, record, withoutHistory } from "./history";
 import { t, tn } from "./i18n";
+import { prewarmCloud, resetCloud } from "./cloud/engine";
 
 export type Playback = "hover" | "always";
 import type { Theme } from "./themes";
@@ -32,8 +33,8 @@ export interface Prefs {
   rightWidth: number;
   /** Videos in the single view start with sound (false: muted). */
   videoSound: boolean;
-  /** How the gallery lays out items: by their own proportions, all square, or as a list. */
-  gallery: "mosaic" | "grid" | "list";
+  /** How the gallery lays out items: by their own proportions, all square, as a list, or the Cloud of tags. */
+  gallery: "mosaic" | "grid" | "list" | "cloud";
   /** Width of the list's Name column (px); null: it takes whatever room the other columns leave. */
   listNameW: number | null;
   /** The list's columns, in order, with their widths (px). */
@@ -315,6 +316,7 @@ export const useStore = create<State>((set, get) => ({
     if (lib?.path !== get().lib?.path) {
       clearThumbCache();
       clearHistory();
+      resetCloud();
     }
     set({ lib, items: [], folders: [], bins: [], selection: [], focusId: null, source: { kind: "all" }, backStack: [], similarGroups: null, offline: null, expanded: lib ? loadExpanded(lib.id) : {} });
     if (lib) {
@@ -325,6 +327,7 @@ export const useStore = create<State>((set, get) => ({
       if (rejected.length) await withoutHistory(() => get().change(rejected, "flag", 0));
       checkOffline(lib.path);
       refreshDuplicates(1500);
+      prewarmCloud(lib.id, () => get().items);
     }
   },
 

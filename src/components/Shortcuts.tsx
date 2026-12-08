@@ -21,6 +21,7 @@ function groups(): { title: string; rows: Row[] }[] {
         [["M"], t("Mosaic")],
         [["G"], t("Grid")],
         [["L"], t("List")],
+        [["N"], t("Cloud of tags")],
         [["E"], t("Single item (double-click too)")],
         [["J"], t("Grid: show information")],
         [["F"], t("Only the pictures")],
