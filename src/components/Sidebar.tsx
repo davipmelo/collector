@@ -19,6 +19,7 @@ import {
   SmartFolder,
   SortAsc,
   SortDesc,
+  Sparkle,
   Tag,
   Trash2,
 } from "../icons";
@@ -293,6 +294,7 @@ export function Sidebar() {
           <NavItem icon={<Heart size={15} />} label={t("Favorites")} count={counts.favorites} source={{ kind: "favorites" }} drop="favorites" hint={t("Items marked as favorite (P adds, U removes). Drop items here to add them")} />
           <NavItem icon={<FolderX size={15} />} label={t("Uncategorized")} count={counts.uncategorized} source={{ kind: "uncategorized" }} hint={t("Items that are not in any folder")} />
           <NavItem icon={<Hash size={15} />} label={t("Untagged")} count={counts.untagged} source={{ kind: "untagged" }} hint={t("Items that have no tags yet")} />
+          <NavItem icon={<Sparkle size={15} />} label={t("Tagging")} source={{ kind: "tagging", tag: null }} hint={t("Pick a tag and the local AI shows the pictures that look like they fit it, to tag many at once")} />
           <NavItem icon={<Copy size={15} />} label={t("Possible Duplicates")} count={dupGroups ?? undefined} source={{ kind: "similar" }} hint={t("Groups of items that look the same or nearly the same, to review and clean up")} />
           <div
             onContextMenu={(e) => {

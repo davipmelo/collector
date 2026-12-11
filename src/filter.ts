@@ -41,7 +41,9 @@ export type Source =
   /** The items that came in with one import (see batches.ts). */
   | { kind: "batch"; key: string }
   /** Several folders and tags picked with Ctrl/Shift in the left panel: items in any of them, or in all. */
-  | { kind: "multi"; folders: string[]; tags: string[]; mode: "any" | "all" };
+  | { kind: "multi"; folders: string[]; tags: string[]; mode: "any" | "all" }
+  /** Tagging: the items the local AI thinks fit `tag` and don't have it yet (null: pick a tag first). */
+  | { kind: "tagging"; tag: string | null };
 
 export interface Filters {
   text: string;
@@ -367,6 +369,8 @@ export function inSource(it: Item, src: Source, similar: Set<string> | null, now
       const tests = [...src.folders.map((f) => it.folders.includes(f)), ...src.tags.map((tag) => it.tags.includes(tag))];
       return src.mode === "all" ? tests.every(Boolean) : tests.some(Boolean);
     }
+    case "tagging":
+      return !!src.tag && !it.tags.includes(src.tag) && !(it.notTags ?? []).includes(src.tag);
   }
 }
 

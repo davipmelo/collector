@@ -27,7 +27,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub const FORMAT_VERSION: i64 = 1;
-const SCHEMA_VERSION: &str = "10";
+const SCHEMA_VERSION: &str = "11";
 const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 const SNAPSHOTS_KEPT: usize = 30;
 
@@ -116,6 +116,8 @@ pub struct ItemDto {
     pub batch: Option<String>,
     /// Where it is pinned to the top: place ("all", a folder id, "bin:<id>"…) → when it was pinned.
     pub pins: HashMap<String, i64>,
+    /// Tags the user said this item doesn't fit (Tagging): never suggested for it again.
+    pub not_tags: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -282,6 +284,7 @@ impl Library {
              CREATE TABLE IF NOT EXISTS item_tags(item_id TEXT, tag TEXT, PRIMARY KEY(item_id, tag));
              CREATE TABLE IF NOT EXISTS item_folders(item_id TEXT, folder_id TEXT, PRIMARY KEY(item_id, folder_id));
              CREATE TABLE IF NOT EXISTS item_pins(item_id TEXT, place TEXT, at INTEGER, PRIMARY KEY(item_id, place));
+             CREATE TABLE IF NOT EXISTS item_not_tags(item_id TEXT, tag TEXT, PRIMARY KEY(item_id, tag));
              CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY, name TEXT, parent TEXT,
                 deleted INTEGER NOT NULL DEFAULT 0, color TEXT, note TEXT, cover TEXT, cover_pos TEXT, created_at INTEGER);
              CREATE TABLE IF NOT EXISTS tags(id TEXT PRIMARY KEY, name TEXT, live INTEGER NOT NULL DEFAULT 0,
@@ -338,6 +341,40 @@ impl Library {
             items_dir: self.root.join("items").to_string_lossy().to_string(),
             sep: std::path::MAIN_SEPARATOR.to_string(),
         }
+    }
+
+    /// Items that can have a picture embedding (local AI): (id, thumbnail path).
+    pub fn ai_candidates(&self) -> Result<Vec<(String, PathBuf)>> {
+        let mut st = self.db.prepare(
+            "SELECT id, json_extract(media, '$.thumb') FROM items
+             WHERE deleted_at IS NULL AND ext IS NOT NULL AND kind IS NOT 'text' AND has_media = 1
+               AND json_extract(media, '$.thumb') IS NOT NULL",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, ext) = row?;
+            out.push((id.clone(), self.item_dir(&id).join(format!("thumb.{ext}"))));
+        }
+        Ok(out)
+    }
+
+    /// For Tagging: the live items that have `tag`, and the ones the user said don't fit it.
+    pub fn tag_evidence(&self, tag: &str) -> Result<(Vec<String>, Vec<String>)> {
+        let ids = |sql: &str| -> Result<Vec<String>> {
+            let mut st = self.db.prepare(sql)?;
+            let rows = st.query_map([tag], |r| r.get::<_, String>(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        };
+        let has = ids(
+            "SELECT t.item_id FROM item_tags t JOIN items i ON i.id = t.item_id
+             WHERE t.tag = ?1 AND i.deleted_at IS NULL",
+        )?;
+        let not = ids(
+            "SELECT n.item_id FROM item_not_tags n JOIN items i ON i.id = n.item_id
+             WHERE n.tag = ?1 AND i.deleted_at IS NULL",
+        )?;
+        Ok((has, not))
     }
 
     pub fn item_dir(&self, id: &str) -> PathBuf {
@@ -578,6 +615,15 @@ impl Library {
                 pins.entry(id).or_default().insert(place, at);
             }
         }
+        let mut not_tags: HashMap<String, Vec<String>> = HashMap::new();
+        {
+            let mut st = self.db.prepare("SELECT item_id, tag FROM item_not_tags")?;
+            let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            for row in rows {
+                let (id, tag) = row?;
+                not_tags.entry(id).or_default().push(tag);
+            }
+        }
         let mut st = self.db.prepare(
             "SELECT id, name, ext, kind, size, width, height, duration, source_url, imported_at,
                     created_at, rating, flag, label, note, deleted_at, has_media, media, created_from, text,
@@ -614,6 +660,7 @@ impl Library {
                 folders: Vec::new(),
                 batch: r.get(21)?,
                 pins: HashMap::new(),
+                not_tags: Vec::new(),
                 id,
             })
         })?;
@@ -623,6 +670,7 @@ impl Library {
             item.tags = tags.remove(&item.id).unwrap_or_default();
             item.folders = folders.remove(&item.id).unwrap_or_default();
             item.pins = pins.remove(&item.id).unwrap_or_default();
+            item.not_tags = not_tags.remove(&item.id).unwrap_or_default();
             out.push(item);
         }
         Ok(out)
@@ -1105,6 +1153,7 @@ fn apply(tx: &Transaction, op: &Op) -> Result<()> {
             tx.execute("DELETE FROM item_tags WHERE item_id=?1", [&op.e])?;
             tx.execute("DELETE FROM item_folders WHERE item_id=?1", [&op.e])?;
             tx.execute("DELETE FROM item_pins WHERE item_id=?1", [&op.e])?;
+            tx.execute("DELETE FROM item_not_tags WHERE item_id=?1", [&op.e])?;
             tx.execute("DELETE FROM clocks WHERE x='item' AND e=?1", [&op.e])?;
         }
         ("add", "item") => {
@@ -1294,6 +1343,15 @@ fn set_item_field(tx: &Transaction, id: &str, f: &str, v: &Value) -> Result<()> 
                 "DELETE FROM item_folders WHERE item_id=?1 AND folder_id=?2",
                 params![id, folder],
             )?;
+        }
+        return Ok(());
+    }
+    // A tag the user said this item doesn't fit (Tagging): true, or false when taken back.
+    if let Some(tag) = f.strip_prefix("notTag:") {
+        if v.as_bool().unwrap_or(false) {
+            tx.execute("INSERT OR IGNORE INTO item_not_tags(item_id, tag) VALUES(?1, ?2)", params![id, tag])?;
+        } else {
+            tx.execute("DELETE FROM item_not_tags WHERE item_id=?1 AND tag=?2", params![id, tag])?;
         }
         return Ok(());
     }

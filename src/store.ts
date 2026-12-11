@@ -266,6 +266,12 @@ function applyLocal(item: Item, field: string, value: unknown): Item {
     it.folders = value ? Array.from(new Set([...it.folders, f])) : it.folders.filter((x) => x !== f);
     return it;
   }
+  if (field.startsWith("notTag:")) {
+    const t = field.slice(7);
+    const have = it.notTags ?? [];
+    it.notTags = value ? Array.from(new Set([...have, t])) : have.filter((x) => x !== t);
+    return it;
+  }
   if (field.startsWith("pin:")) {
     const place = field.slice(4);
     const pins = { ...it.pins };
@@ -445,7 +451,9 @@ export const useStore = create<State>((set, get) => ({
             ? it.folders.includes(field.slice(7))
             : field.startsWith("pin:")
               ? (it.pins?.[field.slice(4)] ?? null)
-              : ((it as unknown as Record<string, unknown>)[field] ?? null);
+              : field.startsWith("notTag:")
+                ? (it.notTags ?? []).includes(field.slice(7))
+                : ((it as unknown as Record<string, unknown>)[field] ?? null);
       const changed = before.filter((it) => prev(it) !== value);
       record(
         changeLabel(field, value, changed.length),

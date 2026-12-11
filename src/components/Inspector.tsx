@@ -1207,8 +1207,13 @@ function TagPanel({ id }: { id: string }) {
         />
       </Section>
 
-      <Section title={t("Notes")}>
-        <TextField value={tag.note ?? ""} placeholder={t("Write a note about this tag…")} multiline onCommit={(v) => changeTag(id, "note", v || null)} />
+      <Section title={t("Description")}>
+        <TextField
+          value={tag.note ?? ""}
+          placeholder={t("What this tag means, in your words. Tagging's AI reads it to find the pictures that fit.")}
+          multiline
+          onCommit={(v) => changeTag(id, "note", v.trim() || null)}
+        />
       </Section>
 
       {info.related.length > 0 && (

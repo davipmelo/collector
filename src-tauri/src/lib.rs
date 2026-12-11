@@ -1,3 +1,4 @@
+mod ai;
 mod clip;
 mod dups;
 mod export;
@@ -37,6 +38,14 @@ pub struct AppState {
     pub config_path: PathBuf,
     pub index_dir: PathBuf,
     pub uploads_dir: PathBuf,
+    /// Where the local AI's model is kept (downloaded on request, see ai.rs).
+    pub models_dir: PathBuf,
+    pub ai_model: Mutex<Option<std::sync::Arc<ai::Model>>>,
+    /// The picture embeddings of the open catalog: (catalog id, store).
+    pub ai_store: Mutex<Option<(String, ai::Store)>>,
+    pub ai_download: Mutex<Option<(u64, u64)>>,
+    pub ai_cancel: std::sync::atomic::AtomicBool,
+    pub ai_indexing: std::sync::atomic::AtomicBool,
 }
 
 type Res<T> = Result<T, String>;
@@ -349,6 +358,220 @@ fn get_tag_groups(state: State<AppState>) -> Res<Vec<library::TagGroupDto>> {
     state.with_lib(|l| l.tag_groups())
 }
 
+// ----- local AI (see ai.rs) ------------------------------------------------------
+
+impl AppState {
+    fn model_dir(&self) -> PathBuf {
+        self.models_dir.join(ai::MODEL_DIR)
+    }
+
+    /// The model, loaded the first time it is needed.
+    fn ai_model(&self) -> Res<std::sync::Arc<ai::Model>> {
+        let mut g = self.ai_model.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(m) = g.as_ref() {
+            return Ok(m.clone());
+        }
+        if !ai::installed(&self.model_dir()) {
+            return Err("The AI is not installed".into());
+        }
+        let m = std::sync::Arc::new(ai::Model::load(&self.model_dir()).map_err(anyerr)?);
+        *g = Some(m.clone());
+        Ok(m)
+    }
+
+    /// Runs `f` on the embeddings of the open catalog (opened the first time).
+    fn with_ai_store<T>(&self, f: impl FnOnce(&mut ai::Store) -> anyhow::Result<T>) -> Res<T> {
+        let lib_id = self.with_lib(|l| Ok(l.id.clone()))?;
+        let mut g = self.ai_store.lock().unwrap_or_else(|e| e.into_inner());
+        if g.as_ref().map(|(id, _)| id != &lib_id).unwrap_or(true) {
+            let store = ai::Store::open(&ai::store_path(&self.index_dir, &lib_id)).map_err(anyerr)?;
+            *g = Some((lib_id, store));
+        }
+        f(&mut g.as_mut().unwrap().1).map_err(anyerr)
+    }
+
+    /// A text's embedding (kept, so a tag's name and description are only read once).
+    fn ai_text(&self, text: &str) -> Res<Vec<f32>> {
+        let key = text.trim().to_lowercase();
+        if let Some(v) = self.with_ai_store(|s| Ok(s.text_cache.get(&key).cloned()))? {
+            return Ok(v);
+        }
+        let v = self.ai_model()?.embed_text(&key).map_err(anyerr)?;
+        self.with_ai_store(|s| {
+            s.text_cache.insert(key, v.clone());
+            Ok(())
+        })?;
+        Ok(v)
+    }
+}
+
+#[derive(Serialize)]
+struct AiStatus {
+    /// The model can run on this computer (not on Intel Macs, see ai.rs).
+    available: bool,
+    installed: bool,
+    download: Option<Progress>,
+    indexed: usize,
+    total: usize,
+    size: u64,
+    /// Pictures run on the graphics card (None until the model is loaded).
+    gpu: Option<bool>,
+}
+
+#[derive(Serialize, Clone)]
+struct Progress {
+    done: u64,
+    total: u64,
+}
+
+#[tauri::command]
+fn ai_status(state: State<AppState>) -> Res<AiStatus> {
+    // An earlier model's files are of no use any more.
+    for old in ai::OLD_MODEL_DIRS {
+        let dir = state.models_dir.join(old);
+        if dir.is_dir() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+    let installed = ai::installed(&state.model_dir());
+    let download = state.ai_download.lock().unwrap_or_else(|e| e.into_inner()).map(|(done, total)| Progress { done, total });
+    let size = ai::FILES.iter().map(|f| f.2).sum();
+    let cands = state.with_lib(|l| l.ai_candidates()).unwrap_or_default();
+    let indexed = if installed {
+        state.with_ai_store(|s| Ok(cands.iter().filter(|(id, _)| s.vecs.contains_key(id)).count())).unwrap_or(0)
+    } else {
+        0
+    };
+    let gpu = state.ai_model.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.on_gpu());
+    Ok(AiStatus { available: ai::AVAILABLE, installed, download, indexed, total: cands.len(), size, gpu })
+}
+
+/// Downloads the model (once), reporting "ai-download" progress.
+#[tauri::command]
+async fn ai_install(app: AppHandle) -> Res<()> {
+    tauri::async_runtime::spawn_blocking(move || -> Res<()> {
+        if !ai::AVAILABLE {
+            return Err("The local AI is not available on this computer".into());
+        }
+        let state = app.state::<AppState>();
+        {
+            let mut d = state.ai_download.lock().unwrap_or_else(|e| e.into_inner());
+            if d.is_some() {
+                return Err("Already downloading".into());
+            }
+            *d = Some((0, ai::FILES.iter().map(|f| f.2).sum()));
+        }
+        state.ai_cancel.store(false, std::sync::atomic::Ordering::SeqCst);
+        let dir = state.model_dir();
+        let r = ai::download(
+            &dir,
+            |done, total| {
+                *state.ai_download.lock().unwrap_or_else(|e| e.into_inner()) = Some((done, total));
+                let _ = app.emit("ai-download", Progress { done, total });
+            },
+            &|| state.ai_cancel.load(std::sync::atomic::Ordering::SeqCst),
+        );
+        *state.ai_download.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        r.map_err(anyerr)?;
+        // Check it loads now, so a broken download shows up here and not later.
+        if let Err(e) = state.ai_model() {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+fn ai_cancel_install(state: State<AppState>) {
+    state.ai_cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Analyzes the pictures of the open catalog that have no embedding yet, reporting "ai-progress".
+/// Returns how many were done.
+#[tauri::command]
+async fn ai_index(app: AppHandle) -> Res<usize> {
+    tauri::async_runtime::spawn_blocking(move || -> Res<usize> {
+        use std::sync::atomic::Ordering;
+        let state = app.state::<AppState>();
+        if state.ai_indexing.swap(true, Ordering::SeqCst) {
+            return Ok(0);
+        }
+        let run = || -> Res<usize> {
+            let model = state.ai_model()?;
+            let lib_id = state.with_lib(|l| Ok(l.id.clone()))?;
+            let cands = state.with_lib(|l| l.ai_candidates())?;
+            let todo: Vec<(String, PathBuf)> = state.with_ai_store(|s| {
+                Ok(cands.iter().filter(|(id, _)| !s.vecs.contains_key(id) && !s.failed.contains(id)).cloned().collect())
+            })?;
+            let total = cands.len() as u64;
+            let mut done = total - todo.len() as u64;
+            let mut made = 0;
+            for chunk in todo.chunks(ai::BATCH) {
+                // Another catalog was opened meanwhile: stop.
+                if state.with_lib(|l| Ok(l.id != lib_id)).unwrap_or(true) {
+                    break;
+                }
+                let paths: Vec<&Path> = chunk.iter().map(|(_, p)| p.as_path()).collect();
+                let mut batch = Vec::new();
+                let mut failed = Vec::new();
+                for ((id, _), r) in chunk.iter().zip(model.embed_images(&paths).map_err(anyerr)?) {
+                    match r {
+                        Ok(v) => batch.push((id.clone(), v)),
+                        Err(_) => failed.push(id.clone()),
+                    }
+                }
+                made += batch.len();
+                done += chunk.len() as u64;
+                state.with_ai_store(|s| {
+                    s.failed.extend(failed);
+                    s.save(batch)
+                })?;
+                let _ = app.emit("ai-progress", Progress { done, total });
+            }
+            Ok(made)
+        };
+        let r = run();
+        state.ai_indexing.store(false, Ordering::SeqCst);
+        r
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Tagging: the live items that don't have `tag` (and weren't turned down for it), with their
+/// chance (0–1) of fitting it, most likely first: see `ai::classify_tag`.
+#[tauri::command]
+async fn ai_rank_tag(app: AppHandle, tag: String, name: String, description: Option<String>) -> Res<Vec<(String, f32)>> {
+    tauri::async_runtime::spawn_blocking(move || -> Res<Vec<(String, f32)>> {
+        let state = app.state::<AppState>();
+        let description = description.filter(|d| !d.trim().is_empty());
+        let (wn, wd) = ai::text_weights(description.is_some());
+        let mut texts = Vec::new();
+        if wn > 0.0 && !name.trim().is_empty() {
+            texts.push((state.ai_text(&name)?, wn));
+        }
+        if let Some(d) = description {
+            texts.push((state.ai_text(&d)?, wd));
+        }
+        let (has, not) = state.with_lib(|l| l.tag_evidence(&tag))?;
+        let all = state.with_lib(|l| l.ai_candidates())?;
+        let all: Vec<&str> = all.iter().map(|(id, _)| id.as_str()).collect();
+        let skip: std::collections::HashSet<&str> = has.iter().chain(not.iter()).map(|s| s.as_str()).collect();
+        let cands: std::collections::HashSet<&str> = all.iter().copied().filter(|id| !skip.contains(id)).collect();
+        let ev = ai::TagEvidence {
+            texts,
+            positives: has.iter().map(|s| s.as_str()).collect(),
+            negatives: not.iter().map(|s| s.as_str()).collect(),
+        };
+        state.with_ai_store(|s| Ok(ai::classify_tag(&s.vecs, &all, &cands, &ev, ai::CLF)))
+    })
+    .await
+    .map_err(err)?
+}
+
 #[derive(Deserialize)]
 struct Change {
     x: String,
@@ -366,6 +589,7 @@ fn apply_changes(state: State<AppState>, changes: Vec<Change>) -> Res<()> {
                     || c.f.starts_with("tag:")
                     || c.f.starts_with("folder:")
                     || c.f.starts_with("pin:")
+                    || c.f.starts_with("notTag:")
             }
             "folder" => library::FOLDER_FIELDS.contains(&c.f.as_str()),
             "tag" => library::TAG_FIELDS.contains(&c.f.as_str()) && !c.e.trim().is_empty(),
@@ -1261,6 +1485,12 @@ pub fn run() {
                 config_path,
                 index_dir,
                 uploads_dir,
+                models_dir: app.path().app_local_data_dir()?.join("models"),
+                ai_model: Mutex::new(None),
+                ai_store: Mutex::new(None),
+                ai_download: Mutex::new(None),
+                ai_cancel: std::sync::atomic::AtomicBool::new(false),
+                ai_indexing: std::sync::atomic::AtomicBool::new(false),
             };
             state.save_config();
             app.manage(state);
@@ -1345,6 +1575,11 @@ pub fn run() {
             purge_items,
             find_similar,
             sync_now,
+            ai_status,
+            ai_install,
+            ai_cancel_install,
+            ai_index,
+            ai_rank_tag,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Collector");

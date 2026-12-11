@@ -1,10 +1,10 @@
 // Manage Tags…: every tag in a table, to tidy many at once (color, group, favorite, merge,
-// delete). Opened from the Tags sort button, a tag's right-click menu, or the right panel.
+// delete), and to write what each tag means (its description, which Tagging's AI reads). Opened from the Tags sort button, a tag's right-click menu, or the right panel.
 
 import { useEffect, useMemo, useState } from "react";
 import { useStore } from "../store";
 import { useUi } from "../actions";
-import { changeTags, deleteTags, newTag, newTagGroup, promptMerge, renameTag } from "../tagActions";
+import { changeTag, changeTags, deleteTags, newTag, newTagGroup, promptMerge, renameTag } from "../tagActions";
 import { listedTagIds, sortGroups, tagById, tagCounts, tagHex, tagName } from "../tags";
 import { FOLDER_COLORS } from "../folderColor";
 import { ArrowDown, ArrowUp, Star, Tag, Trash2, X, ArrowsMerge, Pencil, Plus } from "../icons";
@@ -32,6 +32,8 @@ function Manager() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      // Esc in a description puts the text back (see DescCell), it doesn't close the window.
+      if ((e.target as HTMLElement | null)?.classList?.contains("tm-desc-input")) return;
       if (e.key === "Escape" && !useUi.getState().prompt && !useUi.getState().menu) (e.stopPropagation(), close());
     };
     window.addEventListener("keydown", key, true);
@@ -148,6 +150,9 @@ function Manager() {
               />
             </span>
             {head("name", t("Name"), "tm-name")}
+            <span className="tm-th tm-desc" title={t("What the tag means, in your words. Tagging's AI reads it to find the pictures that fit.")}>
+              {t("Description")}
+            </span>
             <span className="tm-th tm-fav">
               <Star size={11} />
             </span>
@@ -192,6 +197,7 @@ function Manager() {
                     </button>
                     <span className="tm-label">{tagName(id)}</span>
                   </span>
+                  <DescCell id={id} value={tag?.note ?? ""} />
                   <span className="tm-fav">
                     <button
                       className={`icon-btn tiny ${tag?.fav ? "fav-on" : ""}`}
@@ -240,5 +246,35 @@ function Manager() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** A tag's description, written right in its row (Enter or leaving the field saves it). Also in Tagging's list of tags. */
+export function DescCell({ id, value, placeholder }: { id: string; value: string; placeholder?: string }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  const commit = () => {
+    const next = v.trim();
+    if (next !== value.trim()) changeTag(id, "note", next || null);
+  };
+  return (
+    <span className="tm-desc" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+      <input
+        className="tm-desc-input"
+        value={v}
+        placeholder={placeholder ?? t("Add a description…")}
+        title={v || undefined}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Enter") (e.target as HTMLElement).blur();
+          if (e.key === "Escape") {
+            setV(value);
+            setTimeout(() => (e.target as HTMLElement).blur());
+          }
+        }}
+      />
+    </span>
   );
 }

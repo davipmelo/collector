@@ -84,6 +84,23 @@ export interface Item {
   batch: string | null;
   /** Where it is pinned to the top ("all", a folder id, "bin:<id>"…) → when it was pinned. */
   pins: Record<string, number>;
+  /** Tags the user said this item doesn't fit (Tagging): the AI never suggests them for it again. */
+  notTags: string[];
+}
+
+/** The local AI (see ai.rs): whether the model is here, and how many pictures it has analyzed. */
+export interface AiStatus {
+  /** The model can run on this computer (not on Intel Macs). */
+  available: boolean;
+  installed: boolean;
+  /** Downloading the model now: bytes so far of the total. */
+  download: { done: number; total: number } | null;
+  indexed: number;
+  total: number;
+  /** Size of the download, bytes. */
+  size: number;
+  /** Pictures run on the graphics card (null until the model is loaded). */
+  gpu: boolean | null;
 }
 
 export interface Folder {
@@ -260,6 +277,13 @@ export const api = {
   emptyTrash: () => invoke<number>("empty_trash"),
   purgeItems: (ids: string[]) => invoke<void>("purge_items", { ids }),
   findSimilar: (level: string) => invoke<string[][]>("find_similar", { level }),
+  aiStatus: () => invoke<AiStatus>("ai_status"),
+  aiInstall: () => invoke<void>("ai_install"),
+  aiCancelInstall: () => invoke<void>("ai_cancel_install"),
+  aiIndex: () => invoke<number>("ai_index"),
+  /** Tagging: items without `tag`, most likely to fit first: [id, score]. */
+  aiRankTag: (tag: string, name: string, description: string | null) =>
+    invoke<[string, number][]>("ai_rank_tag", { tag, name, description }),
 };
 
 export function originalPath(lib: LibInfo, item: Pick<Item, "id" | "ext">) {

@@ -1,7 +1,9 @@
 // Selection mode's bar, along the bottom of the gallery: how many items are marked, and what
 // to do with them (tag, file in a folder, favorite, more, Trash). Done (or X, or Esc) leaves.
 
-import { DotsThree, Folder, Heart, RotateCcw, Tag, Trash2, X } from "../icons";
+import { Check, DotsThree, Folder, Heart, RotateCcw, Tag, Trash2, X } from "../icons";
+import { acceptForTag, rejectForTag } from "../ai";
+import { tagName } from "../tags";
 import { useStore } from "../store";
 import { getVisibleOrder, openingAbove, restore, trash, useUi } from "../actions";
 import { folderPickMenu, itemMenu } from "./menus";
@@ -13,6 +15,7 @@ export function SelectBar() {
   const selection = useStore((s) => s.selection);
   const items = useStore((s) => s.items);
   const inTrash = useStore((s) => s.source.kind === "trash");
+  const taggingTag = useStore((s) => (s.source.kind === "tagging" ? s.source.tag : null));
   if (!on || view !== "mosaic") return null;
   const n = selection.length;
   const sel = new Set(selection);
@@ -44,7 +47,18 @@ export function SelectBar() {
         {t("Select none")}
       </button>
       <span className="sb-sep" />
-      {!inTrash && (
+      {taggingTag && (
+        <>
+          <button className="ghost-btn small" disabled={!n} onClick={() => rejectForTag(selection)} title={t("These pictures don't fit this tag: they leave the list and are not suggested for it again")}>
+            <X size={13} /> {t("Doesn't fit")}
+          </button>
+          <button className="primary-btn small" disabled={!n} onClick={() => acceptForTag(selection)}>
+            <Check size={14} /> {t("Add “{tag}”", { tag: tagName(taggingTag) })}
+          </button>
+          <span className="sb-sep" />
+        </>
+      )}
+      {!inTrash && !taggingTag && (
         <>
           <button className="ghost-btn small" disabled={!n} onClick={() => useUi.getState().openTagDialog(selection)}>
             <Tag size={13} /> {t("Tag…")}

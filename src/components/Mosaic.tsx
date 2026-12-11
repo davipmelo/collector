@@ -13,6 +13,7 @@ import { ZOOM_STEPS } from "./Toolbar";
 import { isZoomWheel } from "../platform";
 import { thumbSrc, useThumbSrc, warm } from "../thumbCache";
 import { locale, t, tn } from "../i18n";
+import { useAi } from "../ai";
 
 const PAD = 18;
 /** The list's row height and its headings' height. */
@@ -543,6 +544,9 @@ interface TileProps {
 }
 
 const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, focused, thumbVersion, onClick, onOpen, info, square, selectMode, onPress }: TileProps) {
+  // Tagging: the AI's chance that this picture fits the open tag.
+  const taggingTag = useStore((s) => (s.source.kind === "tagging" ? s.source.tag : null));
+  const chance = useAi((s) => (taggingTag && s.rank?.tag === taggingTag ? s.rank.scores.get(item.id) : undefined));
   const pinned = useStore((s) => {
     const place = pinPlace(s.source);
     return !!place && item.pins?.[place] !== undefined;
@@ -642,6 +646,11 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
         )}
       </div>
       <div className="tile-marks">
+        {chance !== undefined && (
+          <span className="mark chance" title={t("How likely the AI thinks this picture fits the tag")}>
+            {Math.round(chance * 100)}%
+          </span>
+        )}
         {pinned && (
           <span className="mark pin" title={t("Pinned to the top")}>
             <Pin size={12} weight="fill" />

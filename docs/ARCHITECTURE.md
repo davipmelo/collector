@@ -50,6 +50,7 @@ O índice SQLite fica **fora do Drive**, na pasta local do app em cada computado
 | Importação | `src-tauri/src/importer.rs` | Cópia byte a byte, hash SHA-256, duplicatas |
 | Mídia | `src-tauri/src/media.rs` | Decodificação, miniaturas, EXIF, hash perceptual |
 | Cor | `src-tauri/src/color.rs` | Paleta (k-means em Lab), famílias de cor, brilho |
+| IA local | `src-tauri/src/ai.rs`, `src/ai.ts` | SigLIP 2 So400m (ONNX) neste computador, imagens na placa de vídeo (DirectML/CoreML, volta ao processador): embeddings e classificador por etiqueta de Etiquetar |
 | Área de transferência | `src-tauri/src/clip.rs` | Colar e copiar, baixar originais de links |
 | Exportação | `src-tauri/src/export.rs` | ZIP com os originais, sem compressão |
 | Arrastar e soltar | `src/drop.ts` | Drop HTML5: links do navegador e arquivos enviados em blocos |

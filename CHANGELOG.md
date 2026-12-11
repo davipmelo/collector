@@ -2,6 +2,45 @@
 
 Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.6.0 — 2026-12-10
+
+Tagging: a local AI, running on your graphics card, shows the pictures that fit a tag, so you tag many at once.
+
+### New
+- **Tagging**, in the left panel. Pick one of your tags and the gallery shows every picture that doesn't have it yet, from the most likely to fit to the least.
+  - Select with **X** as anywhere else (Select all, then unmark the wrong ones), then **Add “tag”**: they all get it and leave the list.
+  - **Doesn't fit** takes the marked pictures out of the list for good: they are never suggested for that tag again. This is kept in the catalog, so it holds on every computer, and Undo takes it back.
+  - The list learns as you go: after each Add or Doesn't fit, a small classifier is trained for that tag on the spot, from the pictures that have it and the ones that don't fit.
+  - Each picture shows the **chance that it fits the tag**, from 0 to 100%, in a small label in the theme's color.
+  - The list of tags shows each tag's description, and you can write or change it right there.
+  - The filter bar still works there, to look only among some pictures (a folder, a tag such as Vibes, the untagged ones…).
+- **Tag descriptions.** Manage Tags has a **Description** column, and a tag opened in the left panel shows it in the right panel (it was "Notes"). Write what the tag means to you: the AI reads it to find the first pictures. A tag with a description is judged by it; a tag without one, by its name. Descriptions in English work best: the AI understands other languages, but less well.
+- **The local AI** (SigLIP 2 So400m) runs on this computer: nothing is sent anywhere and it costs nothing. It is a one-time download of about 1.6 GB, offered in Tagging the first time. Then it analyzes your pictures in the background, and new ones as they come in.
+  - **It uses the graphics card**: DirectML on Windows (any recent NVIDIA, AMD or Intel card, nothing else to install) and CoreML on Macs with Apple Silicon. On an RTX 3060 a picture takes about 20 ms, so a few thousand are done in about a minute; on the processor it is about 30 times slower. If the graphics card can't run it, the AI falls back to the processor by itself. Tagging shows which one is in use while it analyzes.
+  - On a real catalog (29 tags, four rounds of 50 suggestions) it found 79% of each tag's pictures, against 56% for a first version with a smaller model and no classifier.
+  - It needs Windows or a Mac with Apple Silicon (M1 or newer): on Intel Macs, Tagging says it isn't available and the rest of the app works as before.
+
+---
+
+<!-- pt-BR -->
+**Em português**
+
+Etiquetar: uma IA local, rodando na sua placa de vídeo, mostra as imagens que combinam com uma etiqueta, para você etiquetar muitas de uma vez.
+
+### Novidades
+- **Etiquetar**, no painel esquerdo. Escolha uma das suas etiquetas e a galeria mostra todas as imagens que ainda não a têm, da mais provável de combinar para a menos.
+  - Selecione com **X**, como em qualquer lugar (Selecionar tudo e depois desmarcar as erradas), e clique em **Adicionar “etiqueta”**: todas ganham a etiqueta e saem da lista.
+  - **Não combina** tira as imagens marcadas da lista de vez: elas nunca mais são sugeridas para aquela etiqueta. Isso fica guardado no catálogo, então vale em todos os computadores, e o Desfazer volta atrás.
+  - A lista aprende enquanto você usa: depois de cada Adicionar ou Não combina, um pequeno classificador é treinado na hora para aquela etiqueta, com as imagens que já a têm e as que não combinam.
+  - Cada imagem mostra a **chance de combinar com a etiqueta**, de 0 a 100%, numa etiquetinha na cor do tema.
+  - A lista de etiquetas mostra a descrição de cada uma, e dá para escrever ou mudar ali mesmo.
+  - A barra de filtros continua valendo ali, para procurar só entre algumas imagens (uma pasta, uma etiqueta como Vibes, as sem etiqueta…).
+- **Descrição das etiquetas.** Gerenciar Etiquetas ganhou a coluna **Descrição**, e uma etiqueta aberta no painel esquerdo mostra a descrição no painel direito (era "Notas"). Escreva o que a etiqueta significa para você: a IA lê isso para achar as primeiras imagens. Uma etiqueta com descrição é julgada por ela; sem descrição, pelo nome. Descrições em inglês funcionam melhor: a IA entende outras línguas, mas menos bem.
+- **A IA local** (SigLIP 2 So400m) roda neste computador: nada é enviado para lugar nenhum e não custa nada. É um download único de cerca de 1,6 GB, oferecido em Etiquetar na primeira vez. Depois ela analisa suas imagens em segundo plano, e as novas conforme chegam.
+  - **Ela usa a placa de vídeo**: DirectML no Windows (qualquer placa NVIDIA, AMD ou Intel recente, sem instalar mais nada) e CoreML nos Macs com Apple Silicon. Numa RTX 3060 cada imagem leva uns 20 ms, então alguns milhares ficam prontos em cerca de um minuto; no processador é umas 30 vezes mais lento. Se a placa de vídeo não der conta, a IA passa sozinha para o processador. Etiquetar mostra qual dos dois está em uso enquanto analisa.
+  - Num catálogo de verdade (29 etiquetas, quatro rodadas de 50 sugestões), ela achou 79% das imagens de cada etiqueta, contra 56% de uma primeira versão com um modelo menor e sem o classificador.
+  - Ela precisa de Windows ou de um Mac com Apple Silicon (M1 ou mais novo): em Macs com Intel, Etiquetar avisa que ela não está disponível e o resto do app funciona como antes.
+
 ## 0.5.2 — 2026-12-08
 
 New items take the tags you are looking at.

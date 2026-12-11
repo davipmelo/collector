@@ -29,6 +29,8 @@ import { BinEditor } from "./components/BinEditor";
 import { TagManager } from "./components/TagManager";
 import { ShortcutsSheet } from "./components/Shortcuts";
 import { SelectBar } from "./components/SelectBar";
+import { TaggingBar, TaggingEmpty, TaggingHome } from "./components/Tagging";
+import { installAi, useAi } from "./ai";
 import { autoHide, useLayout } from "./layout";
 import { cloudEscape, openCloud } from "./cloud/state";
 
@@ -60,6 +62,8 @@ function sourceTitle(src: Source, folders: { id: string; name: string }[], bins:
       return bins.find((b) => b.id === src.id)?.name ?? t("Smart Bin");
     case "batch":
       return batchTitle(src.key);
+    case "tagging":
+      return src.tag ? t("Tagging: {tag}", { tag: tagName(src.tag) }) : t("Tagging");
     case "multi":
       return [...src.folders.map((id) => folders.find((f) => f.id === id)?.name ?? t("Folder")), ...src.tags.map((tag) => `#${tagName(tag)}`)].join(
         src.mode === "all" ? " & " : " + ",
@@ -96,8 +100,20 @@ function useVisible(): Item[] {
   const sort = useStore((s) => s.prefs.sort);
   const seed = useStore((s) => s.randomSeed);
   const groups = useStore((s) => s.similarGroups);
+  const rank = useAi((s) => s.rank);
   const inPlace = useInSource();
   return useMemo(() => {
+    if (source.kind === "tagging") {
+      // Most likely to fit first; what the user tags or turns down leaves the list at once.
+      if (!source.tag || rank?.tag !== source.tag) return [];
+      const byId = new Map(items.map((i) => [i.id, i]));
+      const out: Item[] = [];
+      for (const id of rank.order) {
+        const it = byId.get(id);
+        if (it && it.deletedAt === null && inPlace(it) && matches(it, filters)) out.push(it);
+      }
+      return out;
+    }
     if (source.kind === "similar") {
       // Keep each group of look-alikes together.
       const byId = new Map(items.map((i) => [i.id, i]));
@@ -118,7 +134,7 @@ function useVisible(): Item[] {
       ),
       pinPlace(source),
     );
-  }, [items, source, filters, sort, seed, groups, inPlace]);
+  }, [items, source, filters, sort, seed, groups, rank, inPlace]);
 }
 
 function isTyping(t: EventTarget | null) {
@@ -146,11 +162,13 @@ export default function App() {
       ),
     ];
     const stopUpdates = startUpdateChecks();
+    const stopAi = installAi();
     const stopDrop = installDrop();
     return () => {
       offs.forEach((p) => p.then((f) => f()));
       stopUpdates();
       stopDrop();
+      stopAi();
     };
   }, []);
 
@@ -439,7 +457,9 @@ function Main() {
   const peek = useEdgePeek({ left: !showLeft, right: !showRight, top: focusMode, leftW, rightW });
 
   const galleryBg = useStore((s) => s.prefs.galleryBg);
-  const cloudOn = prefs.gallery === "cloud" && source.kind !== "similar";
+  const tagging = source.kind === "tagging";
+  const taggingHome = tagging && !source.tag;
+  const cloudOn = prefs.gallery === "cloud" && source.kind !== "similar" && !tagging;
   const { base: cloudBase, scope: cloudScope } = useCloudBase(cloudOn);
   const isMac = useStore((s) => s.app?.platform) === "macos";
   return (
@@ -471,7 +491,8 @@ function Main() {
         {/* macOS draws its window buttons over the top-left corner: keep that strip free when nothing else does. */}
         {isMac && focusMode && <div className="mac-titlebar" data-tauri-drag-region />}
         {!focusMode && <Toolbar title={title} count={visible.length} />}
-        {view === "mosaic" && !focusMode && <FilterBar />}
+        {view === "mosaic" && !focusMode && !taggingHome && <FilterBar />}
+        {view === "mosaic" && !focusMode && tagging && <TaggingBar count={visible.length} />}
         {focusMode && peek.top && (
           <div className="peek peek-top">
             <Toolbar title={title} count={visible.length} />
@@ -498,6 +519,10 @@ function Main() {
           {!cloudOn && source.kind !== "similar" && visible.length > 0 && <Mosaic items={visible} hidden={view === "single"} />}
           {view === "single" ? (
             source.kind === "similar" ? <DuplicateCompare items={visible} /> : <Viewer items={visible} />
+          ) : taggingHome ? (
+            <TaggingHome />
+          ) : tagging && !visible.length && !activeFilterCount(useStore.getState().filters) ? (
+            <TaggingEmpty />
           ) : visible.length || (cloudOn && total > 0) ? (
             source.kind === "similar" ? <DuplicateList items={visible} /> : null
           ) : (

@@ -130,6 +130,7 @@ export function SmartBin({ size = 16, ...rest }: { size?: number; className?: st
   );
 }
 export const Sparkle = wrap(P.Sparkle);
+export const Check = wrap(P.Check);
 export const DotsThree = wrap(P.DotsThree);
 
 /** Mosaic: columns of pictures of different heights (the grid is LayoutGrid's even squares). */
