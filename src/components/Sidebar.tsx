@@ -205,6 +205,8 @@ export function Sidebar() {
     return { all, uncategorized, untagged, recent, favorites, trash, folder, tags };
   }, [items]);
 
+  const folderDragging = useFolderDrag((s) => !!s.id);
+  const folderTopOver = useFolderDrag((s) => s.over === "top");
   const children = useMemo(() => {
     const m = new Map<string | null, Folder[]>();
     const ids = new Set(folders.map((f) => f.id));
@@ -307,7 +309,7 @@ export function Sidebar() {
         </div>
 
         <div className="side-section">
-          <div className="side-head">
+          <div className={`side-head ${folderTopOver ? "folder-top-drop" : ""}`} data-folder-drop="top" title={folderDragging ? t("Drop here to make it a top folder") : undefined}>
             <span>{t("Folders")}</span>
             <button
               className="icon-btn"
@@ -611,14 +613,18 @@ function FolderRow({
   const expanded = useStore((s) => s.expanded[folder.id]);
   const current = useStore((s) => s.source);
   const dropOn = useDrop((s) => s.target === `folder:${folder.id}`);
+  const folderDropOn = useFolderDrag((s) => s.over === folder.id);
+  const dragged = useFolderDrag((s) => s.id === folder.id);
   const kids = tree.get(folder.id) ?? [];
   const active = (current.kind === "folder" && current.id === folder.id) || (current.kind === "multi" && current.folders.includes(folder.id));
   return (
     <>
       <div
-        className={`nav-item folder ${active ? "active" : ""} ${dropOn ? "drop" : ""}`}
+        className={`nav-item folder ${active ? "active" : ""} ${dropOn || folderDropOn ? "drop" : ""} ${dragged ? "folder-dragged" : ""}`}
         style={{ paddingLeft: 10 + depth * 14 }}
         data-drop={`folder:${folder.id}`}
+        data-folder-drop={folder.id}
+        onMouseDown={(e) => startFolderDrag(e, folder.id)}
         onClick={(e) => pickClick(e, { type: "folder", id: folder.id })}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -659,6 +665,99 @@ function FolderRow({
         </div>
       )}
     </>
+  );
+}
+
+// ----- dragging a folder: onto another to put it inside, onto the Folders heading to bring it to the top -----
+
+const useFolderDrag = create<{ id: string | null; over: string | null; x: number; y: number }>(() => ({ id: null, over: null, x: 0, y: 0 }));
+
+/** The folder and every folder under it, at any depth. */
+function folderAndBelow(id: string): Set<string> {
+  const folders = useStore.getState().folders;
+  const out = new Set([id]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const f of folders) {
+      if (f.parent && out.has(f.parent) && !out.has(f.id)) {
+        out.add(f.id);
+        grew = true;
+      }
+    }
+  }
+  return out;
+}
+
+function startFolderDrag(e: React.MouseEvent, id: string) {
+  if (e.button !== 0 || (e.target as HTMLElement).closest(".twisty")) return;
+  const x0 = e.clientX,
+    y0 = e.clientY;
+  let moving = false;
+  // A folder can't go into itself or into one of its own subfolders.
+  let blocked: Set<string> | null = null;
+  // Holding over a closed folder opens it, so a subfolder deep down can be reached.
+  let openTimer: number | undefined;
+  const move = (ev: MouseEvent) => {
+    if (!moving && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+    if (!moving) {
+      moving = true;
+      blocked = folderAndBelow(id);
+      document.body.classList.add("dragging-tag");
+    }
+    const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-folder-drop]");
+    let over = el?.dataset.folderDrop ?? null;
+    if (over && blocked!.has(over)) over = null;
+    const parent = useStore.getState().folders.find((f) => f.id === id)?.parent ?? null;
+    // Already there: nothing would change.
+    if (over === (parent ?? "top")) over = null;
+    const prev = useFolderDrag.getState().over;
+    if (over !== prev) {
+      clearTimeout(openTimer);
+      if (over && over !== "top" && !useStore.getState().expanded[over]) {
+        const target = over;
+        openTimer = window.setTimeout(() => useStore.getState().toggleExpanded(target, true), 700);
+      }
+    }
+    useFolderDrag.setState({ id, over, x: ev.clientX, y: ev.clientY });
+  };
+  const up = async () => {
+    window.removeEventListener("mousemove", move);
+    window.removeEventListener("mouseup", up, true);
+    clearTimeout(openTimer);
+    document.body.classList.remove("dragging-tag");
+    const { over } = useFolderDrag.getState();
+    useFolderDrag.setState({ id: null, over: null });
+    if (!moving) return;
+    // The click that ends a drag must not open the folder.
+    const swallow = (ev: MouseEvent) => (ev.stopPropagation(), ev.preventDefault());
+    window.addEventListener("click", swallow, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener("click", swallow, true), 50);
+    if (!over) return;
+    const st = useStore.getState();
+    const into = over === "top" ? null : over;
+    await st.changeFolder(id, "parent", into);
+    if (into) st.toggleExpanded(into, true);
+    const name = st.folders.find((f) => f.id === id)?.name ?? "";
+    st.toast(
+      into
+        ? t("Moved “{folder}” into “{into}”", { folder: name, into: st.folders.find((f) => f.id === into)?.name ?? "" })
+        : t("“{folder}” is now a top folder", { folder: name }),
+      "ok",
+    );
+  };
+  window.addEventListener("mousemove", move);
+  window.addEventListener("mouseup", up, true);
+}
+
+/** The name of the folder being dragged, following the pointer. */
+export function FolderDragGhost() {
+  const d = useFolderDrag();
+  const name = useStore((s) => (d.id ? s.folders.find((f) => f.id === d.id)?.name : null));
+  if (!d.id || !name) return null;
+  return (
+    <div className="tag-drag-ghost" style={{ left: d.x + 12, top: d.y + 8 }}>
+      <FolderIcon size={13} /> {name}
+    </div>
   );
 }
 

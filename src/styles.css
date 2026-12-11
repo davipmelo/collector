@@ -4906,6 +4906,13 @@ body.dragging-tag,
 body.dragging-tag * {
   cursor: grabbing !important;
 }
+.nav-item.folder-dragged {
+  opacity: 0.45;
+}
+.side-head.folder-top-drop {
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
 .tag-drag-ghost {
   position: fixed;
   z-index: 200;
@@ -7445,6 +7452,10 @@ button.lh-name.on {
 .tagging-desc.field {
   width: 100%;
   font-size: 12.5px;
+}
+.tagging-bar-top .link-btn {
+  font-size: inherit;
+  text-decoration: underline;
 }
 .tagging-progress {
   display: inline-flex;

@@ -1415,7 +1415,11 @@ async fn find_similar(app: AppHandle, level: Option<String>) -> Res<Vec<Vec<Stri
         if !fresh.is_empty() {
             save(&mut fresh, &mut prints)?;
         }
-        Ok(dups::find(items, &prints, &not_dup, dups::Level::named(level.as_deref().unwrap_or("normal"))))
+        // With the local AI installed, its embeddings find copies the prints miss (zoomed,
+        // cropped top and bottom, regraded). Pictures it hasn't analyzed yet are just left to the prints.
+        let level = dups::Level::named(level.as_deref().unwrap_or("normal"));
+        let vecs = if ai::installed(&state.model_dir()) { state.with_ai_store(|s| Ok(s.vecs.clone())).ok() } else { None };
+        Ok(dups::find(items, &prints, &not_dup, vecs.as_ref(), level))
     })
     .await
     .map_err(err)?

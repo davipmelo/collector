@@ -17,7 +17,7 @@ import { redo, undo } from "./history";
 import { backgroundMenu } from "./components/menus";
 import { DuplicateCompare, DuplicateList } from "./components/Duplicates";
 import { startUpdateChecks } from "./updater";
-import { TagDragGhost, Sidebar } from "./components/Sidebar";
+import { FolderDragGhost, TagDragGhost, Sidebar } from "./components/Sidebar";
 import { Inspector } from "./components/Inspector";
 import { Toolbar } from "./components/Toolbar";
 import { FilterBar } from "./components/FilterBar";
@@ -92,8 +92,16 @@ function useCloudBase(on: boolean): { base: Item[]; scope: string } {
   }, [on, items, source, inPlace, stableRest, restKey]);
 }
 
-/** A folder and all the folders under it, at any depth. */
-function useVisible(): Item[] {
+/** Tagging: the pictures shown hold at least this much chance of fitting the tag… */
+const TAGGING_MIN_CHANCE = 0.1;
+/** …but never fewer than this many (while there are), so a tag the AI is unsure about still gets a list. */
+const TAGGING_MIN_SHOWN = 100;
+
+/**
+ * The items the gallery shows, and in Tagging how many there are before the pictures with little
+ * chance are left out (the same number elsewhere).
+ */
+function useVisible(): [Item[], number] {
   const items = useStore((s) => s.items);
   const source = useStore((s) => s.source);
   const filters = useStore((s) => s.filters);
@@ -101,18 +109,23 @@ function useVisible(): Item[] {
   const seed = useStore((s) => s.randomSeed);
   const groups = useStore((s) => s.similarGroups);
   const rank = useAi((s) => s.rank);
+  const showAll = useAi((s) => s.showAll);
   const inPlace = useInSource();
-  return useMemo(() => {
+  return useMemo((): [Item[], number] => {
     if (source.kind === "tagging") {
       // Most likely to fit first; what the user tags or turns down leaves the list at once.
-      if (!source.tag || rank?.tag !== source.tag) return [];
+      if (!source.tag || rank?.tag !== source.tag) return [[], 0];
       const byId = new Map(items.map((i) => [i.id, i]));
       const out: Item[] = [];
       for (const id of rank.order) {
         const it = byId.get(id);
         if (it && it.deletedAt === null && inPlace(it) && matches(it, filters)) out.push(it);
       }
-      return out;
+      if (showAll) return [out, out.length];
+      // The order is by chance: the likely ones are a head of the list.
+      let likely = 0;
+      while (likely < out.length && (rank.scores.get(out[likely].id) ?? 0) >= TAGGING_MIN_CHANCE) likely++;
+      return [out.slice(0, Math.max(likely, TAGGING_MIN_SHOWN)), out.length];
     }
     if (source.kind === "similar") {
       // Keep each group of look-alikes together.
@@ -124,9 +137,9 @@ function useVisible(): Item[] {
           if (it && it.deletedAt === null && matches(it, filters)) out.push(it);
         }
       }
-      return out;
+      return [out, out.length];
     }
-    return pinnedFirst(
+    const out = pinnedFirst(
       sortItems(
         items.filter((it) => inPlace(it) && matches(it, filters)),
         sort,
@@ -134,7 +147,8 @@ function useVisible(): Item[] {
       ),
       pinPlace(source),
     );
-  }, [items, source, filters, sort, seed, groups, rank, inPlace]);
+    return [out, out.length];
+  }, [items, source, filters, sort, seed, groups, rank, showAll, inPlace]);
 }
 
 function isTyping(t: EventTarget | null) {
@@ -183,6 +197,7 @@ export default function App() {
       <TagManager />
       <ShortcutsSheet />
       <TagDragGhost />
+      <FolderDragGhost />
       <Toasts />
       <UpdatePrompt />
       <OfflineNotice />
@@ -192,7 +207,7 @@ export default function App() {
 }
 
 function Main() {
-  const visible = useVisible();
+  const [visible, unfiltered] = useVisible();
   setVisibleOrder(visible.map((i) => i.id));
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
@@ -492,7 +507,7 @@ function Main() {
         {isMac && focusMode && <div className="mac-titlebar" data-tauri-drag-region />}
         {!focusMode && <Toolbar title={title} count={visible.length} />}
         {view === "mosaic" && !focusMode && !taggingHome && <FilterBar />}
-        {view === "mosaic" && !focusMode && tagging && <TaggingBar count={visible.length} />}
+        {view === "mosaic" && !focusMode && tagging && <TaggingBar count={visible.length} total={unfiltered} />}
         {focusMode && peek.top && (
           <div className="peek peek-top">
             <Toolbar title={title} count={visible.length} />

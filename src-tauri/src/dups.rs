@@ -42,16 +42,23 @@ pub struct Level {
     aspect: f64,
     /// Share of the 512 edge bits that may disagree, at the best position.
     edges: f64,
+    /// With the AI: how well two pictures must agree at their best overlap (see `look_alike`).
+    /// None: the AI is not asked.
+    ai: Option<f32>,
 }
 
 impl Level {
     pub fn named(s: &str) -> Level {
         match s {
             // The same picture, at most a different size or format.
-            "strict" => Level { aspect: 0.04, edges: 0.07 },
+            "strict" => Level { aspect: 0.04, edges: 0.07, ai: None },
             // Also loose versions: cropped, with bars, retouched, made black and white.
-            "loose" => Level { aspect: 0.36, edges: 0.19 },
-            _ => Level { aspect: 0.25, edges: 0.13 },
+            // The AI's thresholds were set by looking at every pair it proposed on a real catalog
+            // (2 661 pictures): from 0.86 up nearly all were copies (cropped, zoomed, regraded,
+            // black and white, with or without bars); between 0.82 and 0.86 about half; below,
+            // mostly other shots of a similar scene.
+            "loose" => Level { aspect: 0.36, edges: 0.19, ai: Some(0.82) },
+            _ => Level { aspect: 0.25, edges: 0.13, ai: Some(0.86) },
         }
     }
 }
@@ -239,8 +246,9 @@ fn distance(a: &Prepared, b: &Prepared, level: Level) -> Option<f64> {
 }
 
 /// Groups of item ids that are probably the same picture. `prints` holds the print of each
-/// item that has one; `not_dup` holds "a|b" pairs (a < b) the user marked as different.
-pub fn find(items: Vec<Candidate>, prints: &HashMap<String, Print>, not_dup: &HashSet<String>, level: Level) -> Vec<Vec<String>> {
+/// item that has one; `not_dup` holds "a|b" pairs (a < b) the user marked as different;
+/// `vecs`, the local AI's embeddings, if it is installed (it finds copies the edges miss).
+pub fn find(items: Vec<Candidate>, prints: &HashMap<String, Print>, not_dup: &HashSet<String>, vecs: Option<&HashMap<String, Vec<f32>>>, level: Level) -> Vec<Vec<String>> {
     let n = items.len();
     let prepared: Vec<Option<Arc<Prepared>>> = {
         let mut cache = prepared_cache().lock().unwrap_or_else(|e| e.into_inner());
@@ -304,6 +312,15 @@ pub fn find(items: Vec<Candidate>, prints: &HashMap<String, Print>, not_dup: &Ha
             .collect();
         workers.into_iter().flat_map(|w| w.join().unwrap_or_default()).collect()
     });
+    let mut pairs = pairs;
+    if let (Some(vecs), Some(min)) = (vecs, level.ai) {
+        let have: HashSet<(usize, usize)> = pairs.iter().copied().collect();
+        for (i, j, _) in ai_pairs(&items, prints, vecs, min) {
+            if !have.contains(&(i, j)) && !marked(&items[i].id, &items[j].id) {
+                pairs.push((i, j));
+            }
+        }
+    }
     let mut same = vec![Vec::<usize>::new(); n];
     for (i, j) in pairs {
         same[i].push(j);
@@ -332,6 +349,191 @@ pub fn find(items: Vec<Candidate>, prints: &HashMap<String, Print>, not_dup: &Ha
         }
     }
     groups
+}
+
+
+// ----- with the AI: copies the edges above miss -----
+//
+// The edge hashes need the two copies framed alike, give or take a crop at the sides. A copy
+// that was zoomed in, cropped at the top and the bottom, moved, or regraded hard slips through.
+// The local AI sees what a picture shows, not its pixels, so each picture's nearest neighbors in
+// its embeddings are the candidates. But the AI alone can't tell a copy from another shot of the
+// same scene (a series, the same place a minute later): on a real catalog such shots were closer
+// (0.95–0.98) than a cropped and regraded copy (0.91). So each candidate pair is then checked
+// picture against picture: one is slid over the other at several sizes, and at the best overlap
+// the tones (equalized, so a regrade or black and white doesn't count) and the edges must agree.
+
+/// Candidates: each picture's nearest neighbors in the AI's embeddings, this many...
+const AI_NEIGHBORS: usize = 5;
+/// ...if at least this close.
+const AI_MIN_SIM: f32 = 0.85;
+/// Long side of the small copies slid over each other.
+const AL: f32 = 20.0;
+/// Sizes tried (of one copy against the other): from 0.6 to 1/0.6, evenly on a log scale.
+const AI_SCALES: usize = 9;
+/// The overlap must cover at least this share of the smaller copy.
+const AI_MIN_OVERLAP: f32 = 0.6;
+
+/// A small grey copy at one size: tones equalized, and its edges across and down.
+struct Plane {
+    w: usize,
+    h: usize,
+    v: Vec<f32>,
+    gx: Vec<f32>,
+    gy: Vec<f32>,
+}
+
+impl Plane {
+    fn new(p: &Print, scale: f32) -> Option<Plane> {
+        let img = GrayImage::from_raw(p.w, p.h, p.px.clone())?;
+        let k = AL * scale / p.w.max(p.h) as f32;
+        let (w, h) = (((p.w as f32 * k).round() as u32).max(3), ((p.h as f32 * k).round() as u32).max(3));
+        let r = image::imageops::resize(&img, w, h, FilterType::Triangle);
+        // Equalized: each tone becomes the share of the picture darker than it.
+        let mut hist = [0u32; 256];
+        for px in r.pixels() {
+            hist[px[0] as usize] += 1;
+        }
+        let mut cdf = [0f32; 256];
+        let mut acc = 0u32;
+        let total = (w * h) as f32;
+        for (i, c) in hist.iter().enumerate() {
+            cdf[i] = (acc as f32 + *c as f32 / 2.0) / total;
+            acc += c;
+        }
+        let v: Vec<f32> = r.pixels().map(|px| cdf[px[0] as usize]).collect();
+        let (w, h) = (w as usize, h as usize);
+        let mut gx = vec![0f32; w * h];
+        let mut gy = vec![0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                if x + 1 < w {
+                    gx[y * w + x] = v[y * w + x + 1] - v[y * w + x];
+                }
+                if y + 1 < h {
+                    gy[y * w + x] = v[(y + 1) * w + x] - v[y * w + x];
+                }
+            }
+        }
+        Some(Plane { w, h, v, gx, gy })
+    }
+}
+
+/// A print at every size tried.
+struct Look {
+    sizes: Vec<Plane>,
+}
+
+fn ai_scale(k: usize) -> f32 {
+    let lo = 0.6f32.ln();
+    (lo + (-2.0 * lo) * k as f32 / (AI_SCALES - 1) as f32).exp()
+}
+
+impl Look {
+    fn new(p: &Print) -> Option<Look> {
+        Some(Look { sizes: (0..AI_SCALES).map(|k| Plane::new(p, ai_scale(k))).collect::<Option<Vec<_>>>()? })
+    }
+    fn base(&self) -> &Plane {
+        &self.sizes[AI_SCALES / 2]
+    }
+}
+
+/// Correlation of `a` and `b` (each a plane's values) over the overlap where b's corner sits at
+/// (dx, dy) on a.
+#[allow(clippy::too_many_arguments)]
+fn corr(a: &[f32], aw: usize, b: &[f32], bw: usize, x0: usize, x1: usize, y0: usize, y1: usize, dx: isize, dy: isize) -> f32 {
+    let (mut sx, mut sy, mut sxx, mut syy, mut sxy) = (0f32, 0f32, 0f32, 0f32, 0f32);
+    for y in y0..y1 {
+        let by = (y as isize - dy) as usize;
+        let ra = &a[y * aw + x0..y * aw + x1];
+        let bx0 = (x0 as isize - dx) as usize;
+        let rb = &b[by * bw + bx0..by * bw + bx0 + (x1 - x0)];
+        for (p, q) in ra.iter().zip(rb) {
+            sx += p;
+            sy += q;
+            sxx += p * p;
+            syy += q * q;
+            sxy += p * q;
+        }
+    }
+    let n = ((x1 - x0) * (y1 - y0)) as f32;
+    let cov = sxy - sx * sy / n;
+    let var = ((sxx - sx * sx / n) * (syy - sy * sy / n)).max(0.0).sqrt();
+    if var < 1e-6 { 0.0 } else { cov / var }
+}
+
+/// How well two pictures agree at their best overlap (−1–1): one slid over the other at every
+/// size tried and every position where the overlap covers enough of the smaller one.
+fn look_alike(a: &Look, b: &Look) -> f32 {
+    let pa = a.base();
+    let mut best = -1f32;
+    for pb in &b.sizes {
+        let (aw, ah, bw, bh) = (pa.w as isize, pa.h as isize, pb.w as isize, pb.h as isize);
+        let need = AI_MIN_OVERLAP * (aw * ah).min(bw * bh) as f32;
+        for dy in (1 - bh)..ah {
+            let (y0, y1) = (dy.max(0), (dy + bh).min(ah));
+            if y1 - y0 < 3 {
+                continue;
+            }
+            for dx in (1 - bw)..aw {
+                let (x0, x1) = (dx.max(0), (dx + bw).min(aw));
+                if x1 - x0 < 3 || (((x1 - x0) * (y1 - y0)) as f32) < need {
+                    continue;
+                }
+                let (x0, x1, y0, y1) = (x0 as usize, x1 as usize, y0 as usize, y1 as usize);
+                let tone = corr(&pa.v, pa.w, &pb.v, pb.w, x0, x1, y0, y1, dx, dy);
+                // The edges only where both have them: the last column (and row) has none.
+                let ex = corr(&pa.gx, pa.w, &pb.gx, pb.w, x0, x1 - 1, y0, y1, dx, dy);
+                let ey = corr(&pa.gy, pa.w, &pb.gy, pb.w, x0, x1, y0, y1 - 1, dx, dy);
+                let s = 0.5 * tone + 0.25 * ex + 0.25 * ey;
+                if s > best {
+                    best = s;
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Pairs (indexes into `items`) the AI finds and the pictures confirm, with how well they agree.
+fn ai_pairs(items: &[Candidate], prints: &HashMap<String, Print>, vecs: &HashMap<String, Vec<f32>>, min_alike: f32) -> Vec<(usize, usize, f32)> {
+    use rayon::prelude::*;
+    let usable: Vec<usize> = (0..items.len()).filter(|&i| !items[i].video && prints.contains_key(&items[i].id) && vecs.contains_key(&items[i].id)).collect();
+    let near: Vec<(usize, usize)> = usable
+        .par_iter()
+        .flat_map_iter(|&i| {
+            let v = &vecs[&items[i].id];
+            let mut top: Vec<(f32, usize)> = Vec::with_capacity(AI_NEIGHBORS + 1);
+            for &j in &usable {
+                if j == i {
+                    continue;
+                }
+                let s = crate::ai::dot(v, &vecs[&items[j].id]);
+                if s < AI_MIN_SIM || (top.len() == AI_NEIGHBORS && s <= top[AI_NEIGHBORS - 1].0) {
+                    continue;
+                }
+                top.push((s, j));
+                top.sort_by(|a, b| b.0.total_cmp(&a.0));
+                top.truncate(AI_NEIGHBORS);
+            }
+            top.into_iter().map(move |(_, j)| (i.min(j), i.max(j)))
+        })
+        .collect();
+    let near: HashSet<(usize, usize)> = near.into_iter().collect();
+    let looks: HashMap<usize, Look> = near
+        .iter()
+        .flat_map(|&(i, j)| [i, j])
+        .collect::<HashSet<_>>()
+        .into_par_iter()
+        .filter_map(|i| Some((i, Look::new(&prints[&items[i].id])?)))
+        .collect();
+    near.into_par_iter()
+        .filter_map(|(i, j)| {
+            let (a, b) = (looks.get(&i)?, looks.get(&j)?);
+            let s = look_alike(a, b).max(look_alike(b, a));
+            (s >= min_alike).then_some((i, j, s))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -372,7 +574,7 @@ mod tests {
         for (x, y) in [("arch-0180", "arch-0726"), ("arch-0155", "arch-0642"), ("arch-0164", "INFERNO (51)"), ("arch-0772", "by_burned_2560"), ("l_ash04_big", "l_fb_10_big")] {
             let (Some(a), Some(b)) = (by_name.get(x), by_name.get(y)) else { continue };
             let (pa, pb) = (Prepared::new(&prints[*a]).unwrap(), Prepared::new(&prints[*b]).unwrap());
-            eprintln!("{x} {}x{} / {y} {}x{}: {:?}", prints[*a].w, prints[*a].h, prints[*b].w, prints[*b].h, distance(&pa, &pb, Level { aspect: 1.0, edges: 0.0 }));
+            eprintln!("{x} {}x{} / {y} {}x{}: {:?}", prints[*a].w, prints[*a].h, prints[*b].w, prints[*b].h, distance(&pa, &pb, Level { aspect: 1.0, edges: 0.0, ai: None }));
         }
         for level in ["strict", "normal", "loose"] {
             let t = std::time::Instant::now();
@@ -380,11 +582,50 @@ mod tests {
                 .iter()
                 .map(|c| Candidate { id: c.id.clone(), hash: c.hash, aspect: c.aspect, video: c.video, thumb: None, key: c.key.clone() })
                 .collect();
-            let g = find(items2, &prints, &HashSet::new(), Level::named(level));
+            let g = find(items2, &prints, &HashSet::new(), None, Level::named(level));
             eprintln!("\n{level}: {} groups in {:?}", g.len(), t.elapsed());
             for grp in g {
                 eprintln!("  {:?}", grp.iter().map(|id| names[id].as_str()).collect::<Vec<_>>());
             }
+        }
+    }
+    /// The AI's pairs on a real catalog: COLLECTOR_TEST_INDEX (the index, with its prints) and
+    /// COLLECTOR_TEST_AI (its embeddings). Prints every pair the AI proposes with how well the
+    /// pictures agree, so the threshold can be set by looking at them.
+    #[test]
+    #[ignore]
+    fn real_catalog_ai() {
+        let (Ok(db), Ok(ai)) = (std::env::var("COLLECTOR_TEST_INDEX"), std::env::var("COLLECTOR_TEST_AI")) else { return };
+        let db = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let names: HashMap<String, String> = db
+            .prepare("SELECT id, name FROM items WHERE deleted_at IS NULL")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        let prints: HashMap<String, Print> = db
+            .prepare("SELECT id, w, h, px FROM dup_prints")
+            .unwrap()
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, Print { w: r.get(1)?, h: r.get(2)?, px: r.get(3)? })))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .filter(|(id, _)| names.contains_key(id))
+            .collect();
+        let store = crate::ai::Store::open(std::path::Path::new(&ai)).unwrap();
+        let items: Vec<Candidate> = names
+            .keys()
+            .map(|id| Candidate { id: id.clone(), hash: 0, aspect: None, video: false, thumb: None, key: String::new() })
+            .collect();
+        let any = store.vecs.values().next().unwrap();
+        eprintln!("norm {}", crate::ai::dot(any, any));
+        let t = std::time::Instant::now();
+        let mut pairs = ai_pairs(&items, &prints, &store.vecs, -1.0);
+        eprintln!("{} pairs in {:?}", pairs.len(), t.elapsed());
+        pairs.sort_by(|a, b| b.2.total_cmp(&a.2));
+        for (i, j, s) in pairs {
+            let sim = crate::ai::dot(&store.vecs[&items[i].id], &store.vecs[&items[j].id]);
+            eprintln!("PAIR\t{s:.3}\t{sim:.3}\t{}\t{}", names[&items[i].id], names[&items[j].id]);
         }
     }
 }

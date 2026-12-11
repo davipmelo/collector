@@ -161,12 +161,13 @@ export function TaggingEmpty() {
 }
 
 /** The bar above the gallery while a tag is open in Tagging. */
-export function TaggingBar({ count }: { count: number }) {
+export function TaggingBar({ count, total }: { count: number; total: number }) {
   const source = useStore((s) => s.source);
   const selection = useStore((s) => s.selection);
   const selectMode = useStore((s) => s.selectMode);
   useStore((s) => s.tags); // the name, color and description shown here
   const ranking = useAi((s) => s.ranking);
+  const showAll = useAi((s) => s.showAll);
   const status = useAi((s) => s.status);
   const tag = source.kind === "tagging" ? source.tag : null;
   const note = tag ? (tagById(tag)?.note ?? "") : "";
@@ -196,8 +197,25 @@ export function TaggingBar({ count }: { count: number }) {
             <span className="tagging-progress">
               <span className="spinner tiny" /> {t("Looking for pictures…")}
             </span>
+          ) : count < total ? (
+            <>
+              {tn(count, "1 likely picture (of {total} without this tag), most likely first", "{n} likely pictures (of {total} without this tag), most likely first", { total })}{" "}
+              <button className="link-btn" onClick={() => useAi.setState({ showAll: true })} title={t("Show the pictures the AI gives little chance of fitting too")}>
+                {t("Show all")}
+              </button>
+            </>
           ) : (
-            tn(count, "1 picture without this tag, most likely to fit first", "{n} pictures without this tag, most likely to fit first")
+            <>
+              {tn(count, "1 picture without this tag, most likely to fit first", "{n} pictures without this tag, most likely to fit first")}
+              {showAll && (
+                <>
+                  {" "}
+                  <button className="link-btn" onClick={() => useAi.setState({ showAll: false })} title={t("Show only the pictures with a fair chance of fitting")}>
+                    {t("Only the likely ones")}
+                  </button>
+                </>
+              )}
+            </>
           )}
         </span>
         <Progress />

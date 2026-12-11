@@ -107,7 +107,7 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
                 {(
                   [
                     ["strict", t("Strict"), t("Only the same picture, at another size or in another format")],
-                    ["normal", t("Normal"), t("Also cropped, with bars around it, retouched or in black and white")],
+                    ["normal", t("Normal"), t("Also cropped, zoomed, with bars around it, retouched or in black and white (with the local AI, it finds more of these)")],
                     ["loose", t("Loose"), t("Also more cropped or more changed copies; some may just look alike")],
                   ] as const
                 ).map(([level, label, hint]) => (

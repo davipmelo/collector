@@ -33,6 +33,8 @@ interface AiState {
   rank: Rank | null;
   /** A ranking is being made. */
   ranking: boolean;
+  /** Tagging shows every picture without the tag, the ones with little chance too. */
+  showAll: boolean;
 
   refresh(): Promise<void>;
   install(): Promise<void>;
@@ -42,6 +44,11 @@ interface AiState {
   /** Make the ranking for the tag open in Tagging (again, if what it's made from changed). */
   loadRank(force?: boolean): Promise<void>;
 }
+
+/** Tagging's gallery, for going back to its top (set by the gallery while it is shown). */
+export const taggingView: { toTop: (() => void) | null } = { toTop: null };
+/** After Add or Doesn't fit: the next ranking starts the list again from the top. */
+let topAfterRank = false;
 
 let indexing = false;
 let rankRun = 0;
@@ -70,6 +77,7 @@ export const useAi = create<AiState>((set, get) => ({
   indexing: null,
   rank: null,
   ranking: false,
+  showAll: false,
 
   async refresh() {
     try {
@@ -131,6 +139,11 @@ export const useAi = create<AiState>((set, get) => ({
       const r = await api.aiRankTag(tag, tagName(tag), tagById(tag)?.note?.trim() || null);
       if (run !== rankRun) return;
       set({ rank: { tag, key, order: r.map((x) => x[0]), scores: new Map(r) } });
+      // The new order puts the next best pictures first: show them, once it is drawn.
+      if (topAfterRank) {
+        topAfterRank = false;
+        requestAnimationFrame(() => taggingView.toTop?.());
+      }
     } catch (e) {
       if (run === rankRun) useStore.getState().toast(errorText(e), "error");
     } finally {
@@ -153,6 +166,7 @@ export async function acceptForTag(ids: string[]) {
   await st.change(ids, `tag:${tag}`, true);
   st.select([], null, null);
   st.toast(tn(ids.length, "Added “{tag}” to 1 item", "Added “{tag}” to {n} items", { tag: tagName(tag) }), "ok");
+  topAfterRank = true;
   scheduleRank();
 }
 
@@ -164,6 +178,7 @@ export async function rejectForTag(ids: string[]) {
   await st.change(ids, `notTag:${tag}`, true);
   st.select([], null, null);
   st.toast(tn(ids.length, "1 item won't be suggested for “{tag}” again", "{n} items won't be suggested for “{tag}” again", { tag: tagName(tag) }), "ok");
+  topAfterRank = true;
   scheduleRank();
 }
 
@@ -202,6 +217,8 @@ export function installAi(): () => void {
   // Tagging opened on a tag (or its description changed, or items were tagged elsewhere).
   const unsubSrc = useStore.subscribe((s, prev) => {
     if (s.source.kind !== "tagging" || !s.source.tag) return;
+    // Another tag: back to its likely pictures only.
+    if (prev.source.kind !== "tagging" || prev.source.tag !== s.source.tag) useAi.setState({ showAll: false });
     if (s.source !== prev.source || s.tags !== prev.tags) useAi.getState().loadRank();
   });
   return () => {

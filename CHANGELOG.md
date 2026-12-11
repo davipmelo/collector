@@ -2,6 +2,43 @@
 
 Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.6.1 — 2026-12-11
+
+The local AI finds duplicates the old search missed, Tagging shows only the likely pictures, and folders can be dragged.
+
+### New
+- **Drag folders in the left panel.** Drop a folder on another to put it inside, with everything in it; drop it on the **Folders** heading to make it a top folder again. Holding it over a closed folder for a moment opens it, so a subfolder deep down can be reached. A folder can't go into itself or into one of its own subfolders, and Undo takes the move back.
+
+### Better
+- **Possible Duplicates uses the local AI**, when it is installed. The search by prints only caught copies framed almost alike; a copy that was zoomed in, cropped at the top and bottom, moved or regraded hard slipped through. Now the AI picks each picture's closest look-alikes, and each pair is then checked picture against picture (one slid over the other at several sizes, comparing tones and edges), so other shots of the same scene, such as a series, are not mistaken for copies.
+  - On a real catalog of 2,661 pictures it found about a dozen copies the old search missed (a black-and-white copy of a color picture, film stills cropped differently, a painting with and without its caption), and the search still takes about a second.
+  - **Normal** adds only the pairs the AI is sure of; **Loose** adds a few more, where some may just look alike. **Strict** doesn't use it. Pairs you marked as not duplicates stay apart.
+- **Tagging shows only the likely pictures.** Instead of every picture without the tag, the list stops where the AI gives a picture less than a 10% chance of fitting, but always shows at least 100. The bar says how many are likely out of how many there are, and **Show all** brings back the rest (**Only the likely ones** hides them again).
+- **Tagging goes back to the top after Add or Doesn't fit**, once the list is ranked again with what you just did, so you start over from the new best pictures.
+
+### Fixed
+- **Selecting in Tagging (or anywhere in the gallery) no longer makes the page jump.** Clicking a picture scrolled the gallery to show it whole, and unmarking one scrolled to another marked picture, maybe far away. Now a click never scrolls; moving with the arrow keys still does.
+
+---
+
+<!-- pt-BR -->
+**Em português**
+
+A IA local acha duplicatas que a busca antiga perdia, Etiquetar mostra só as imagens prováveis, e as pastas podem ser arrastadas.
+
+### Novidades
+- **Arraste pastas no painel esquerdo.** Solte uma pasta em outra para colocá-la dentro, com tudo o que tem; solte no título **Pastas** para ela voltar a ser uma pasta principal. Segurar sobre uma pasta fechada por um instante a abre, para chegar numa subpasta lá dentro. Uma pasta não pode ir para dentro dela mesma nem de uma subpasta sua, e o Desfazer desfaz a mudança.
+
+### Melhorias
+- **Possíveis duplicados usa a IA local**, quando ela está instalada. A busca por "impressões" só pegava cópias enquadradas quase igual; uma cópia ampliada, cortada em cima e embaixo, deslocada ou com cor muito alterada escapava. Agora a IA escolhe as imagens mais parecidas com cada uma, e cada par é conferido imagem contra imagem (uma deslizada sobre a outra em vários tamanhos, comparando tons e contornos), para que outras fotos da mesma cena, como uma série, não sejam confundidas com cópias.
+  - Num catálogo de verdade com 2.661 imagens, ela achou cerca de uma dúzia de cópias que a busca antiga perdia (uma cópia em preto e branco de uma imagem colorida, frames de filme cortados de jeitos diferentes, uma pintura com e sem a legenda), e a busca continua levando cerca de um segundo.
+  - **Normal** junta só os pares de que a IA tem certeza; **Ampla** junta mais alguns, e alguns podem ser apenas parecidos. **Rigorosa** não usa a IA. Os pares que você marcou como não duplicatas continuam separados.
+- **Etiquetar mostra só as imagens prováveis.** Em vez de todas as imagens sem a etiqueta, a lista para onde a IA dá menos de 10% de chance de combinar, mas mostra sempre pelo menos 100. A barra diz quantas são prováveis de quantas existem, e **Mostrar todas** traz o resto de volta (**Só as prováveis** esconde de novo).
+- **Etiquetar volta ao topo depois de Adicionar ou Não combina**, assim que a lista é reordenada com o que você acabou de fazer, para você recomeçar pelas novas melhores imagens.
+
+### Correções
+- **Selecionar em Etiquetar (ou em qualquer lugar da galeria) não faz mais a tela pular.** Clicar numa imagem rolava a galeria para mostrá-la inteira, e desmarcar uma rolava até outra imagem marcada, às vezes longe. Agora o clique nunca rola a tela; andar com as setas do teclado continua rolando.
+
 ## 0.6.0 — 2026-12-10
 
 Tagging: a local AI, running on your graphics card, shows the pictures that fit a tag, so you tag many at once.

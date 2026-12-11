@@ -13,7 +13,7 @@ import { ZOOM_STEPS } from "./Toolbar";
 import { isZoomWheel } from "../platform";
 import { thumbSrc, useThumbSrc, warm } from "../thumbCache";
 import { locale, t, tn } from "../i18n";
-import { useAi } from "../ai";
+import { taggingView, useAi } from "../ai";
 
 const PAD = 18;
 /** The list's row height and its headings' height. */
@@ -120,6 +120,8 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
   const playback = useStore((s) => s.prefs.playback);
   const selection = useStore((s) => s.selection);
   const focusId = useStore((s) => s.focusId);
+  /** The next focus change comes from the mouse (no scrolling to it). */
+  const mouseFocus = useRef(false);
   const thumbVersion = useStore((s) => s.thumbVersion);
   const selected = useMemo(() => new Set(selection), [selection]);
   const selectMode = useStore((s) => s.selectMode);
@@ -287,6 +289,20 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
     revealFocus();
   }, [layout, scrollKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Tagging asks for the top after a new ranking (see `taggingView`).
+  useEffect(() => {
+    const toTop = () => {
+      const el = ref.current;
+      if (!el) return;
+      el.scrollTo({ top: 0 });
+      savedScroll.set(scrollKey, 0);
+    };
+    taggingView.toTop = toTop;
+    return () => {
+      if (taggingView.toTop === toTop) taggingView.toTop = null;
+    };
+  }, [scrollKey]);
+
   // Fetch thumbnails ahead: around the screen first, then everything listed, nearest first.
   const warmedAt = useRef<{ top: number; layout: unknown } | null>(null);
   useEffect(() => {
@@ -310,8 +326,12 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
     warm(soon, rest);
   }, [layout, view.top, view.h, items, lib]);
 
-  // Keep the focused item in view when moving with the keyboard.
-  useEffect(revealFocus, [focusId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Keep the focused item in view when moving with the keyboard. A click with the mouse is on
+  // something already in view: scrolling then would make the gallery jump under the pointer.
+  useEffect(() => {
+    if (mouseFocus.current) mouseFocus.current = false;
+    else revealFocus();
+  }, [focusId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onScroll = () => {
     const el = ref.current;
@@ -334,6 +354,8 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
       // In selection mode a plain click works like Ctrl+click: it marks or unmarks one item, and
       // the others stay marked (a slip of the mouse can't lose them).
       const adding = e.ctrlKey || e.metaKey || s.selectMode;
+      // Every branch below puts the focus on the clicked item.
+      if (s.focusId !== id) mouseFocus.current = true;
       if (e.shiftKey && s.anchor && order.includes(s.anchor)) {
         const a = order.indexOf(s.anchor),
           b = order.indexOf(id);
@@ -343,7 +365,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
       } else if (adding) {
         const has = s.selection.includes(id);
         const next = has ? s.selection.filter((x) => x !== id) : [...s.selection, id];
-        s.select(next, has ? (next[next.length - 1] ?? null) : id, id);
+        s.select(next, id, id);
       } else {
         s.select([id], id, id);
       }
@@ -392,6 +414,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
         next.add(its[i].id);
       });
       const st = useStore.getState();
+      if (fromId && fromId !== st.focusId) mouseFocus.current = true;
       st.select([...next], fromId ?? st.focusId, fromId ?? st.anchor);
     };
     const tick = () => {
