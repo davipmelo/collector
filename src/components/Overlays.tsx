@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { resolveMotion, type Motion } from "../motion";
 import { ChevronRight, CloudWarning, Compass, Download, FolderOpen, Plus, X } from "../icons";
 import { useUi } from "../actions";
 import { dismissOfflineWarning, useStore, type Playback, type Theme } from "../store";
@@ -277,7 +278,7 @@ export function Toasts() {
         </div>
       )}
       {toasts.map((toast) => (
-        <div key={toast.id} className={`toast ${toast.tone}`}>
+        <div key={toast.id} className={`toast ${toast.tone} ${toast.leaving ? "leaving" : ""}`}>
           {toast.text}
         </div>
       ))}
@@ -415,6 +416,20 @@ export function Settings() {
                     onChange={(theme) => setPrefs({ theme })}
                   />
                 </div>
+              </Row>
+              <Row
+                label={t("Animations")}
+                hint={t("Fast: quick and light, for any computer. Fancy: smoother and more playful, a little heavier. Off: nothing moves.")}
+              >
+                <Seg<Motion>
+                  value={resolveMotion(prefs.motion)}
+                  options={[
+                    { v: "off", label: t("Off") },
+                    { v: "fast", label: t("Fast") },
+                    { v: "fancy", label: t("Fancy") },
+                  ]}
+                  onChange={(motion) => setPrefs({ motion })}
+                />
               </Row>
               <Row label={t("Welcome guide")} hint={t("What Collector is and how it works, Google Drive sync included.")}>
                 <button className="ghost-btn" onClick={() => (close(), useGuide.getState().show())}>

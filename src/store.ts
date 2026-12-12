@@ -49,6 +49,8 @@ export interface Prefs {
   tagFavFirst: boolean;
   /** Information under each square of the grid (J cycles): 0 none, 1 some, 2 more. */
   gridInfo: 0 | 1 | 2;
+  /** How much the app moves (see motion.ts); unset: from the system's "reduce motion". */
+  motion?: "off" | "fast" | "fancy";
 }
 
 export type ListColKey = "kind" | "size" | "dims" | "rating" | "label" | "tags" | "folders" | "imported" | "created" | "ext" | "detail" | "site";
@@ -68,6 +70,9 @@ export const DEFAULT_LIST_COLS: ListCol[] = [
 
 export const LEFT_W = { min: 200, max: 440, def: 248 };
 export const RIGHT_W = { min: 260, max: 560, def: 300 };
+
+/** Called just before the view changes between the gallery and the single view (see hero.ts). */
+export const viewChangeHooks: ((from: "mosaic" | "single", to: "mosaic" | "single", focusId: string | null) => void)[] = [];
 
 const PREFS_KEY = "collector.prefs";
 const defaultPrefs: Prefs = {
@@ -115,6 +120,7 @@ export interface Toast {
   id: number;
   text: string;
   tone: "info" | "ok" | "warn" | "error";
+  leaving?: boolean;
 }
 
 let toastSeq = 0;
@@ -427,6 +433,7 @@ export const useStore = create<State>((set, get) => ({
   setView(view) {
     const s = get();
     if (view === "single" && !s.focusId) return;
+    for (const f of viewChangeHooks) f(s.view, view, s.focusId);
     // Opening an item large ends selection mode (its marks stay).
     set(view === "single" ? { view, selectMode: false } : { view });
   },
@@ -587,7 +594,11 @@ export const useStore = create<State>((set, get) => ({
   toast(text, tone = "info") {
     const id = ++toastSeq;
     set((s) => ({ toasts: [...s.toasts.slice(-3), { id, text, tone }] }));
-    setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), tone === "error" ? 7000 : 3800);
+    // It slides away first (see .toast.leaving), then goes.
+    setTimeout(() => {
+      set((s) => ({ toasts: s.toasts.map((t) => (t.id === id ? { ...t, leaving: true } : t)) }));
+      setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), 240);
+    }, tone === "error" ? 7000 : 3800);
   },
 
   setSettings(settingsOpen) {

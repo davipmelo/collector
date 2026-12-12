@@ -14,6 +14,7 @@ import { isZoomWheel } from "../platform";
 import { thumbSrc, useThumbSrc, warm } from "../thumbCache";
 import { locale, t, tn } from "../i18n";
 import { taggingView, useAi } from "../ai";
+import { motionLevel } from "../motion";
 
 const PAD = 18;
 /** The list's row height and its headings' height. */
@@ -212,6 +213,72 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
   }, [items, width, zoom, GAP, square, info, typeface, list]);
 
   zoomRef.current = { zoom, total: layout.total + PAD * 2 };
+
+  // When the items change (a filter, items added, tagged away in Tagging…), the tiles that stay
+  // slide from their old place to the new one and the new ones fade in, instead of jumping
+  // (see motion.ts). Only tiles near the screen move, and with Fast not when very many would.
+  // Another folder or tag, or a new size or zoom, is a new gallery: it fades in as a whole.
+  const flip = useRef<{ pos: Map<string, Pos>; shape: string; key: string } | null>(null);
+  useLayoutEffect(() => {
+    const prev = flip.current;
+    const shape = JSON.stringify([width, zoom, GAP, square, info, list]);
+    const pos = new Map<string, Pos>();
+    items.forEach((it, i) => layout.pos[i] && pos.set(it.id, layout.pos[i]));
+    flip.current = { pos, shape, key: scrollKey };
+    const level = motionLevel();
+    const el = ref.current;
+    if (!el || hidden || level === "off" || !prev || !width) return;
+    if (prev.key !== scrollKey) {
+      el.querySelector(".mosaic-inner")?.animate(
+        [
+          { opacity: 0.25, transform: "translateY(10px)" },
+          { opacity: 1, transform: "none" },
+        ],
+        { duration: level === "fancy" ? 320 : 200, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
+      );
+      return;
+    }
+    if (prev.shape !== shape || list) return;
+    const top = el.scrollTop - 200;
+    const bottom = el.scrollTop + el.clientHeight + 200;
+    const near = (p: Pos) => p.y + p.h >= top && p.y <= bottom;
+    const moves: { id: string; from: Pos | null; to: Pos }[] = [];
+    let kept = 0;
+    for (const [id, to] of pos) {
+      if (!near(to)) continue;
+      const from = prev.pos.get(id) ?? null;
+      if (from) kept++;
+      if (!from) moves.push({ id, from: null, to });
+      else if (Math.abs(from.x - to.x) > 0.5 || Math.abs(from.y - to.y) > 0.5 || Math.abs(from.w - to.w) > 0.5) moves.push({ id, from, to });
+    }
+    // Almost nothing in common with what was shown: not a change to follow, a new list.
+    if (!moves.length || kept < moves.length * 0.25) return;
+    const max = level === "fancy" ? 400 : 90;
+    if (moves.length > max) return;
+    const dur = level === "fancy" ? 420 : 260;
+    const ease = level === "fancy" ? "cubic-bezier(0.3, 1.18, 0.5, 1)" : "cubic-bezier(0.32, 0.72, 0, 1)";
+    let fresh = 0;
+    for (const m of moves) {
+      const tile = el.querySelector<HTMLElement>(`.tile[data-id="${CSS.escape(m.id)}"]`);
+      if (!tile) continue;
+      const at = `translate(${m.to.x + PAD}px, ${m.to.y + PAD}px)`;
+      if (m.from) {
+        // From the old place (and size) to the new one.
+        const s = m.from.w / m.to.w;
+        const was = `translate(${m.from.x + PAD}px, ${m.from.y + PAD}px)${Math.abs(s - 1) > 0.01 ? ` scale(${s}, ${m.from.h / m.to.h})` : ""}`;
+        tile.animate([{ transform: was, transformOrigin: "0 0" }, { transform: at, transformOrigin: "0 0" }], { duration: dur, easing: ease });
+      } else {
+        const delay = level === "fancy" ? Math.min(fresh++ * 18, 260) : 0;
+        tile.animate(
+          [
+            { transform: `${at} scale(0.92)`, opacity: 0 },
+            { transform: at, opacity: 1 },
+          ],
+          { duration: dur, easing: ease, delay, fill: "backwards" },
+        );
+      }
+    }
+  }, [layout]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (hidden) return;
@@ -620,6 +687,7 @@ const Tile = memo(function Tile({ onScreen, item, pos, lib, playback, selected, 
   return (
     <div
       className={`tile ${selected ? "selected" : ""} ${focused ? "focused" : ""} ${info ? "with-info" : ""}`}
+      data-id={item.id}
       style={{ transform: `translate(${pos.x + PAD}px, ${pos.y + PAD}px)`, width: pos.w, height: pos.h }}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}

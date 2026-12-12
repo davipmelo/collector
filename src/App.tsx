@@ -25,6 +25,8 @@ import { galleryNav, Mosaic } from "./components/Mosaic";
 import { Viewer } from "./components/Viewer";
 import { ContextMenu, DropOverlay, OfflineNotice, Prompt, Settings, TagDialog, Toasts, UpdatePrompt, Welcome } from "./components/Overlays";
 import { useTheme, useWindowTitle } from "./theme";
+import { useMotion } from "./motion";
+import { installHero, useHero } from "./hero";
 import { BinEditor } from "./components/BinEditor";
 import { TagManager } from "./components/TagManager";
 import { ShortcutsSheet } from "./components/Shortcuts";
@@ -163,6 +165,8 @@ export default function App() {
   // A new language redraws everything (see i18n.ts).
   const lang = useLang((s) => s.lang);
   useTheme();
+  useMotion();
+  useHero();
   useWindowTitle();
   useEffect(installTooltips, []);
 
@@ -178,7 +182,9 @@ export default function App() {
     const stopUpdates = startUpdateChecks();
     const stopAi = installAi();
     const stopDrop = installDrop();
+    const stopHero = installHero();
     return () => {
+      stopHero();
       offs.forEach((p) => p.then((f) => f()));
       stopUpdates();
       stopDrop();

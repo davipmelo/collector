@@ -8,6 +8,7 @@ import "@fontsource-variable/space-grotesk";
 import "@fontsource-variable/playfair-display";
 import "./styles.css";
 import { applyTheme, resolveTheme } from "./themes";
+import { applyMotion, resolveMotion } from "./motion";
 import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 
@@ -17,6 +18,11 @@ try {
   applyTheme(resolveTheme(theme, window.matchMedia("(prefers-color-scheme: light)").matches));
 } catch {
   applyTheme(resolveTheme("dark", false));
+}
+try {
+  applyMotion(resolveMotion(JSON.parse(localStorage.getItem("collector.prefs") ?? "{}").motion));
+} catch {
+  applyMotion(resolveMotion(undefined));
 }
 
 // No browser context menu or reload shortcuts inside the app.

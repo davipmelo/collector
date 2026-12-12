@@ -1,6 +1,8 @@
 // The local AI on the app's side (the model itself runs in Rust: see src-tauri/src/ai.rs).
 //
-// It is used by Tagging, in the left panel: pick a tag and the gallery shows every item that
+// It is used in two ways. In the right panel, the selected items get a few suggested tags
+// (see TagSuggestions.tsx): every tag with enough examples has a small classifier, kept up to
+// date in the background, that judges any picture at once. And by Tagging, in the left panel: pick a tag and the gallery shows every item that
 // doesn't have it yet, from the most likely to fit to the least, judged by the tag's name, its
 // description (written in Manage Tags or the right panel) and the items that already have it.
 // The user marks the right ones and adds the tag, or marks the wrong ones as not fitting (never
@@ -35,6 +37,8 @@ interface AiState {
   ranking: boolean;
   /** Tagging shows every picture without the tag, the ones with little chance too. */
   showAll: boolean;
+  /** Goes up each time tag classifiers were trained (the right panel asks again). */
+  models: number;
 
   refresh(): Promise<void>;
   install(): Promise<void>;
@@ -78,6 +82,7 @@ export const useAi = create<AiState>((set, get) => ({
   rank: null,
   ranking: false,
   showAll: false,
+  models: 0,
 
   async refresh() {
     try {
@@ -124,6 +129,7 @@ export const useAi = create<AiState>((set, get) => ({
       await get().refresh();
       // New pictures were analyzed: the open tag's list may now hold more.
       get().loadRank(true);
+      scheduleTrain(500);
     }
   },
 
@@ -182,18 +188,72 @@ export async function rejectForTag(ids: string[]) {
   scheduleRank();
 }
 
+// ----- the right panel's suggestions -----------------------------------------------
+
+/** A tag needs this many items before it is suggested (fewer say too little of what it means). */
+export const SUGGEST_MIN_EXAMPLES = 5;
+/** Suggested when the chance it fits (on average, for many items) is at least this. */
+export const SUGGEST_MIN_CHANCE = 0.5;
+/** At most this many suggestions are shown. */
+export const SUGGEST_MAX = 5;
+
+/** The tags the AI may suggest: enough examples, and not turned off for suggestions. */
+export function suggestableTags(): string[] {
+  const { items, tags } = useStore.getState();
+  const n = new Map<string, number>();
+  for (const it of items) if (it.deletedAt === null) for (const t of it.tags) n.set(t, (n.get(t) ?? 0) + 1);
+  const off = new Set(tags.filter((t) => t.noSuggest).map((t) => t.id));
+  return [...n].filter(([id, c]) => c >= SUGGEST_MIN_EXAMPLES && !off.has(id)).map(([id]) => id);
+}
+
+let trainTimer: number | undefined;
+let lastTrainKey = "";
+
+/** What the classifiers learn from, in short: when it changes, they are brought up to date. */
+function trainKey(ids: string[]): string {
+  const { items } = useStore.getState();
+  let has = 0,
+    not = 0;
+  for (const it of items) {
+    if (it.deletedAt !== null) continue;
+    has += it.tags.length;
+    not += it.notTags?.length ?? 0;
+  }
+  return JSON.stringify([useStore.getState().lib?.id, has, not, useAi.getState().status?.indexed, ids.map((id) => [id, tagName(id), tagById(id)?.note ?? ""])]);
+}
+
+/** Bring the tag classifiers up to date a little later (only the tags whose evidence changed train). */
+export function scheduleTrain(delay = 4000) {
+  clearTimeout(trainTimer);
+  trainTimer = window.setTimeout(() => {
+    if (!useAi.getState().status?.installed || !useStore.getState().lib) return;
+    const ids = suggestableTags();
+    const key = trainKey(ids);
+    if (key === lastTrainKey) return;
+    lastTrainKey = key;
+    api
+      .aiTrainTags(ids.map((id) => ({ id, name: tagName(id), description: tagById(id)?.note?.trim() || null })))
+      .catch((e) => console.warn("ai train", e));
+  }, delay);
+}
+
 /** Listens for the AI's progress and keeps it in step with the catalog; call once when the app starts. */
 export function installAi(): () => void {
   const offs = [
     listen<{ done: number; total: number }>("ai-download", (e) =>
       useAi.setState((s) => ({ status: s.status ? { ...s.status, download: e.payload } : s.status })),
     ),
+    listen("ai-tag-models", () => {
+      clearTimeout(modelsTimer);
+      modelsTimer = window.setTimeout(() => useAi.setState((s) => ({ models: s.models + 1 })), 400);
+    }),
     listen<{ done: number; total: number }>("ai-progress", (e) => {
       useAi.setState({ indexing: e.payload });
       // The model is loaded by now: learn whether it runs on the graphics card.
       if (useAi.getState().status?.gpu == null) useAi.getState().refresh();
     }),
   ];
+  let modelsTimer: number | undefined;
   // A catalog opened, or items came in: analyze what is new (if the AI is here).
   let lastLib: string | null = null;
   let lastCount = -1;
@@ -212,7 +272,12 @@ export function installAi(): () => void {
       await useAi.getState().refresh();
       const st = useAi.getState().status;
       if (st?.installed && st.indexed < st.total) useAi.getState().index();
+      else scheduleTrain(0);
     }, opened ? 1500 : 3000);
+  });
+  // Tags put on or taken off, turned down, renamed or described: the classifiers learn it.
+  const unsubTrain = useStore.subscribe((s, prev) => {
+    if (s.items !== prev.items || s.tags !== prev.tags) scheduleTrain();
   });
   // Tagging opened on a tag (or its description changed, or items were tagged elsewhere).
   const unsubSrc = useStore.subscribe((s, prev) => {
@@ -225,6 +290,8 @@ export function installAi(): () => void {
     offs.forEach((p) => p.then((f) => f()));
     unsub();
     unsubSrc();
+    unsubTrain();
+    clearTimeout(trainTimer);
     clearTimeout(timer);
   };
 }

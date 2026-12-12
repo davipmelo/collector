@@ -27,7 +27,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub const FORMAT_VERSION: i64 = 1;
-const SCHEMA_VERSION: &str = "11";
+const SCHEMA_VERSION: &str = "12";
 const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 const SNAPSHOTS_KEPT: usize = 30;
 
@@ -166,6 +166,8 @@ pub struct TagDto {
     pub created_at: Option<i64>,
     /// When it was last put on an item that still has it.
     pub last_used: Option<i64>,
+    /// The AI never suggests it in the right panel (a tag too broad to guess, like a batch's).
+    pub no_suggest: bool,
 }
 
 #[derive(Serialize)]
@@ -289,7 +291,7 @@ impl Library {
                 deleted INTEGER NOT NULL DEFAULT 0, color TEXT, note TEXT, cover TEXT, cover_pos TEXT, created_at INTEGER);
              CREATE TABLE IF NOT EXISTS tags(id TEXT PRIMARY KEY, name TEXT, live INTEGER NOT NULL DEFAULT 0,
                 deleted INTEGER NOT NULL DEFAULT 0, color TEXT, fav INTEGER NOT NULL DEFAULT 0, note TEXT,
-                grp TEXT, cover TEXT, cover_pos TEXT, created_at INTEGER);
+                grp TEXT, cover TEXT, cover_pos TEXT, created_at INTEGER, nosug INTEGER NOT NULL DEFAULT 0);
              CREATE TABLE IF NOT EXISTS tgroups(id TEXT PRIMARY KEY, name TEXT, color TEXT, ord REAL,
                 deleted INTEGER NOT NULL DEFAULT 0, created_at INTEGER);
              CREATE TABLE IF NOT EXISTS bins(id TEXT PRIMARY KEY, name TEXT, rules TEXT,
@@ -375,6 +377,24 @@ impl Library {
              WHERE n.tag = ?1 AND i.deleted_at IS NULL",
         )?;
         Ok((has, not))
+    }
+
+    /// Every tag's evidence at once (see `tag_evidence`), for training many tags in a row.
+    pub fn all_tag_evidence(&self) -> Result<HashMap<String, (Vec<String>, Vec<String>)>> {
+        let mut out: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
+        for (sql, not) in [
+            ("SELECT t.tag, t.item_id FROM item_tags t JOIN items i ON i.id = t.item_id WHERE i.deleted_at IS NULL", false),
+            ("SELECT n.tag, n.item_id FROM item_not_tags n JOIN items i ON i.id = n.item_id WHERE i.deleted_at IS NULL", true),
+        ] {
+            let mut st = self.db.prepare(sql)?;
+            let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            for row in rows {
+                let (tag, id) = row?;
+                let e = out.entry(tag).or_default();
+                if not { e.1.push(id) } else { e.0.push(id) }
+            }
+        }
+        Ok(out)
     }
 
     pub fn item_dir(&self, id: &str) -> PathBuf {
@@ -790,7 +810,7 @@ impl Library {
         let mut out = Vec::new();
         {
             let mut st = self.db.prepare(
-                "SELECT id, name, live, color, fav, note, grp, cover, cover_pos, created_at FROM tags WHERE deleted = 0",
+                "SELECT id, name, live, color, fav, note, grp, cover, cover_pos, created_at, nosug FROM tags WHERE deleted = 0",
             )?;
             let rows = st.query_map([], |r| {
                 let id: String = r.get(0)?;
@@ -801,7 +821,8 @@ impl Library {
                 let note: Option<String> = r.get(5)?;
                 let group: Option<String> = r.get(6)?;
                 // A tag with anything of its own stays even when no item has it.
-                let keep = live != 0 || name.is_some() || color.is_some() || fav != 0 || note.is_some() || group.is_some();
+                let no_suggest = r.get::<_, i64>(10)? != 0;
+                let keep = live != 0 || name.is_some() || color.is_some() || fav != 0 || note.is_some() || group.is_some() || no_suggest;
                 Ok(TagDto {
                     name: name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| id.clone()),
                     keep,
@@ -813,6 +834,7 @@ impl Library {
                     cover_pos: r.get(8)?,
                     created_at: r.get(9)?,
                     last_used: None,
+                    no_suggest,
                     id,
                 })
             })?;
@@ -845,6 +867,7 @@ impl Library {
                     cover_pos: None,
                     created_at: None,
                     last_used: None,
+                    no_suggest: false,
                     id,
                 });
             }
@@ -1276,6 +1299,7 @@ fn apply(tx: &Transaction, op: &Op) -> Result<()> {
                 "name" => tx.execute("UPDATE tags SET name=?2 WHERE id=?1", params![op.e, v.as_str()])?,
                 "color" => tx.execute("UPDATE tags SET color=?2 WHERE id=?1", params![op.e, v.as_str()])?,
                 "fav" => tx.execute("UPDATE tags SET fav=?2 WHERE id=?1", params![op.e, flag(v)])?,
+                "noSuggest" => tx.execute("UPDATE tags SET nosug=?2 WHERE id=?1", params![op.e, flag(v)])?,
                 "note" => tx.execute("UPDATE tags SET note=?2 WHERE id=?1", params![op.e, v.as_str()])?,
                 "group" => tx.execute("UPDATE tags SET grp=?2 WHERE id=?1", params![op.e, v.as_str()])?,
                 "cover" => tx.execute("UPDATE tags SET cover=?2 WHERE id=?1", params![op.e, v.as_str()])?,
@@ -1319,7 +1343,7 @@ pub const FOLDER_FIELDS: &[&str] = &["name", "parent", "color", "note", "cover",
 
 pub const BIN_FIELDS: &[&str] = &["name", "rules", "deleted", "color", "note", "cover", "coverPos"];
 
-pub const TAG_FIELDS: &[&str] = &["live", "name", "color", "fav", "note", "group", "cover", "coverPos", "deleted"];
+pub const TAG_FIELDS: &[&str] = &["live", "name", "color", "fav", "note", "group", "cover", "coverPos", "deleted", "noSuggest"];
 
 pub const TAG_GROUP_FIELDS: &[&str] = &["name", "color", "order", "deleted"];
 

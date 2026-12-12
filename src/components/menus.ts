@@ -299,6 +299,7 @@ export function tagMenu(x: number, y: number, id: string) {
       ],
     },
     { label: t("Merge with…"), onClick: () => promptMerge([id]) },
+    { label: t("Suggest with the AI"), check: !tag?.noSuggest, onClick: () => changeTag(id, "noSuggest", !tag?.noSuggest) },
     { divider: true },
     {
       label: t("Export Tag as ZIP…"),

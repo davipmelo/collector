@@ -724,6 +724,8 @@ textarea.field {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
+  /* Room for the scrollbar always kept: when it came and went, the whole panel shifted sideways. */
+  scrollbar-gutter: stable;
   padding: 6px 10px 16px;
 }
 .center {
@@ -7603,4 +7605,291 @@ button.lh-name.on {
 }
 .tagging-row .tm-desc-input::placeholder {
   opacity: 1;
+}
+
+/* ===================================================================================
+   Motion (0.7.0) — see motion.ts. Every animation in the app takes its length and curve
+   from these variables, and <html data-motion> picks the level: Fast (the default),
+   Fancy (longer, springier, with extra touches) or Off (nothing moves). Only transform
+   and opacity are animated: the graphics card does those alone, so they stay smooth on
+   modest computers too.
+   =================================================================================== */
+:root {
+  /* Lengths: micro (a press), small (chips, menus), medium (panels, windows), large (views). */
+  --d1: 110ms;
+  --d2: 170ms;
+  --d3: 240ms;
+  --d4: 320ms;
+  --d-hero: 300ms;
+  /* The system's curve: quick start, long gentle landing (as on macOS and iOS). */
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  /* A spring with a hint of overshoot, for things that appear (a chip, a check mark). */
+  --spring: cubic-bezier(0.3, 1.3, 0.55, 1);
+  --spring-soft: cubic-bezier(0.32, 0.72, 0, 1);
+  --press: 0.97;
+  --stagger: 0ms;
+}
+:root[data-motion="fancy"] {
+  --d1: 140ms;
+  --d2: 230ms;
+  --d3: 330ms;
+  --d4: 440ms;
+  --d-hero: 460ms;
+  --spring: cubic-bezier(0.3, 1.55, 0.5, 1);
+  --spring-soft: cubic-bezier(0.3, 1.12, 0.45, 1);
+  --press: 0.95;
+  --stagger: 32ms;
+}
+/* Off: nothing moves, except what shows that work is going on (spinners, progress bars). */
+:root[data-motion="off"] *:not(.spinner, .spin, .indeterminate, .ai-sug-spinner, .tb-rescan.busy svg),
+:root[data-motion="off"] *::before,
+:root[data-motion="off"] *::after {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
+}
+
+/* ----- touch: buttons give way a little under the pointer ----- */
+.primary-btn,
+.ghost-btn,
+.icon-btn,
+.seg button,
+.chip,
+.nav-btn,
+.set-nav-item,
+.tag-chip button,
+.zoom-bar button {
+  transition-property: background, color, border-color, filter, opacity, box-shadow, transform;
+  transition-duration: var(--d1);
+  transition-timing-function: var(--ease);
+}
+.primary-btn:active:not(:disabled),
+.ghost-btn:active:not(:disabled),
+.icon-btn:active:not(:disabled),
+.seg button:active:not(:disabled),
+.chip:active,
+.nav-btn:active,
+.set-nav-item:active,
+.zoom-bar button:active {
+  transform: scale(var(--press));
+  transition-duration: 60ms;
+}
+.nav-item {
+  transition: background var(--d1), color var(--d1);
+}
+
+/* ----- tags: a tag just put on pops in; the AI's suggestions rise in one after another ----- */
+.tag-chip.fresh {
+  animation: chip-in var(--d3) var(--spring) both;
+}
+@keyframes chip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+.ai-sug {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  transition: opacity var(--d2) var(--ease);
+}
+/* The last item's suggestions, while this one's are on their way. */
+.ai-sug.stale {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.tag-chip.ai-sug-chip {
+  gap: 0;
+  padding: 0 4px 0 0;
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--line-3);
+  color: var(--text-3);
+  cursor: default;
+  animation: sug-in var(--d3) var(--ease) both;
+  animation-delay: calc(var(--i, 0) * var(--stagger));
+  transition: color var(--d1), border-color var(--d1), background var(--d1);
+}
+.tag-chip.ai-sug-chip.colored {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--tag-color) 35%, var(--line-2));
+}
+.tag-chip.ai-sug-chip:hover {
+  color: var(--text);
+  border-style: solid;
+  background: var(--bg-3);
+}
+@keyframes sug-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.tag-chip.ai-sug-chip .ai-sug-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  height: 100%;
+  margin: 0;
+  padding: 0 4px 0 7px;
+  border-radius: 13px 0 0 13px;
+  min-width: 0;
+  max-width: 220px;
+  color: inherit;
+  background: none;
+}
+.tag-chip.ai-sug-chip .ai-sug-add > span:not(.ai-sug-count) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tag-chip.ai-sug-chip .ai-sug-add:hover {
+  background: none;
+}
+.tag-chip.ai-sug-chip .ai-sug-add svg {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+.ai-sug-count {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+.tag-chip.ai-sug-chip .ai-sug-no {
+  margin-right: 0;
+  opacity: 0;
+}
+.tag-chip.ai-sug-chip:hover .ai-sug-no,
+.tag-chip.ai-sug-chip .ai-sug-no:focus-visible {
+  opacity: 1;
+}
+.ai-sug-wait {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 25px;
+  animation: sug-in var(--d3) var(--ease) both;
+}
+.ai-sug-spinner {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-3);
+  border-top-color: var(--text-2);
+  animation: spin 0.8s linear infinite;
+}
+
+/* ----- menus, pop-ups and windows grow from where they come from ----- */
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.97);
+  }
+}
+.context-menu {
+  transform-origin: top left;
+  animation: pop var(--d2) var(--ease);
+}
+.new-pop {
+  animation: pop var(--d2) var(--ease);
+}
+.modal-back {
+  animation: fade var(--d3) var(--ease);
+}
+.modal {
+  animation: modal-in var(--d4) var(--spring-soft);
+}
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+}
+:root[data-motion="fancy"] .modal {
+  animation-name: modal-in-fancy;
+}
+@keyframes modal-in-fancy {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.92);
+    filter: blur(6px);
+  }
+}
+.toast {
+  animation: toast-in var(--d3) var(--spring-soft);
+}
+.toast.leaving {
+  animation: toast-out var(--d2) var(--ease-in) forwards;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+}
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+}
+.app-tip,
+.app-tip.on {
+  transition-duration: var(--d1);
+}
+.select-bar {
+  animation: bar-in var(--d4) var(--spring-soft);
+}
+@keyframes bar-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 16px);
+  }
+}
+.empty > * {
+  animation: sug-in var(--d4) var(--ease) both;
+}
+.empty > :nth-child(2) {
+  animation-delay: calc(var(--stagger) + 30ms);
+}
+.empty > :nth-child(n + 3) {
+  animation-delay: calc(var(--stagger) * 2 + 60ms);
+}
+.drop-overlay {
+  animation: fade var(--d2) var(--ease);
+}
+.drop-card {
+  animation: modal-in var(--d3) var(--spring);
+}
+
+/* ----- the gallery ----- */
+/* A check mark pops when an item is marked. */
+.tile-check.on svg {
+  animation: chip-in var(--d3) var(--spring) both;
+}
+/* The single view comes in over the gallery (the picture itself flies in, see hero.ts). */
+.viewer {
+  animation: fade var(--d3) var(--ease);
+}
+.viewer-top {
+  animation: sug-in var(--d4) var(--ease) both;
+}
+.hero-ghost {
+  position: fixed;
+  z-index: 60;
+  object-fit: cover;
+  transform-origin: center;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.hero-veil {
+  position: fixed;
+  z-index: 59;
+  background: var(--viewer-bg);
+  pointer-events: none;
 }

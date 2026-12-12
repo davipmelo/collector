@@ -132,6 +132,8 @@ export interface Tag {
   createdAt: number | null;
   /** When it was last added to or removed from an item. */
   lastUsed: number | null;
+  /** The AI never suggests it in the right panel. */
+  noSuggest: boolean;
 }
 
 export interface TagGroup {
@@ -284,6 +286,11 @@ export const api = {
   /** Tagging: items without `tag`, most likely to fit first: [id, score]. */
   aiRankTag: (tag: string, name: string, description: string | null) =>
     invoke<[string, number][]>("ai_rank_tag", { tag, name, description }),
+  /** Keep these tags' classifiers up to date, in the background (for the right panel's suggestions). */
+  aiTrainTags: (tags: { id: string; name: string; description: string | null }[]) => invoke<void>("ai_train_tags", { tags }),
+  /** How likely each tag fits the items: [tag, average chance, how many it fits]. */
+  aiSuggestTags: (items: string[], tags: string[]) =>
+    invoke<{ analyzed: number; tags: [string, number, number][] }>("ai_suggest_tags", { items, tags }),
 };
 
 export function originalPath(lib: LibInfo, item: Pick<Item, "id" | "ext">) {

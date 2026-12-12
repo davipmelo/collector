@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { motionLevel } from "../motion";
 import { ArrowsOut, ChevronDown, CaretUp, Copy, ExternalLink, ImagePlus, Pencil, RotateCw, Warning, SlidersHorizontal, FolderOpen, FolderPlus, RotateCcw, Trash2, Upload, X } from "../icons";
 import { thumbSrc } from "../thumbCache";
 import { api, thumbUrl, type CatalogStats, type Folder, type Item, type Kind, type Provider } from "../api";
@@ -26,9 +27,26 @@ export function Inspector() {
     return items.filter((i) => set.has(i.id));
   }, [selection, items]);
 
+  // Fancy: the panel's content eases in when it changes to another item (Fast: it just changes,
+  // since picking items is too frequent to animate every time).
+  const scroll = useRef<HTMLDivElement>(null);
+  const showing = selected.length === 1 ? selected[0].id : selected.length > 1 ? "many" : JSON.stringify(source);
+  const firstShow = useRef(true);
+  useEffect(() => {
+    if (firstShow.current) return void (firstShow.current = false);
+    if (motionLevel() !== "fancy") return;
+    scroll.current?.animate(
+      [
+        { opacity: 0.4, transform: "translateY(4px)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 200, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
+    );
+  }, [showing]);
+
   return (
     <aside className="sidebar right">
-      <div className="side-scroll">
+      <div className="side-scroll" ref={scroll}>
         {selected.length === 0 &&
           (source.kind === "multi" && source.tags.length > 1 ? (
             <TagsPanel ids={source.tags} />

@@ -16,12 +16,13 @@ import { X } from "../icons";
 import { t } from "../i18n";
 import { listedTagIds, noteRecentTag, recentTags, sortTagIds, suggestTags, tagByName, tagCounts, tagHex, tagName } from "../tags";
 import { ensureTag } from "../tagActions";
+import { TagSuggestions } from "./TagSuggestions";
 
 /** A tag as a chip, with its color. */
-export function TagChip({ id, onClick, onRemove }: { id: string; onClick?: () => void; onRemove?: () => void }) {
+export function TagChip({ id, onClick, onRemove, fresh }: { id: string; onClick?: () => void; onRemove?: () => void; fresh?: boolean }) {
   const hex = tagHex(id);
   return (
-    <span className={`tag-chip item-tag ${hex ? "colored" : ""}`} style={hex ? ({ "--tag-color": hex } as React.CSSProperties) : undefined}>
+    <span className={`tag-chip item-tag ${hex ? "colored" : ""} ${fresh ? "fresh" : ""}`} style={hex ? ({ "--tag-color": hex } as React.CSSProperties) : undefined}>
       {hex && <i className="tag-dot" />}
       <span onClick={onClick}>{tagName(id)}</span>
       {onRemove && (
@@ -66,6 +67,13 @@ export function TagEditor({
     return items[0].tags.filter((t) => items.every((i) => i.tags.includes(t)));
   }, [items]);
   const counts = useMemo(() => tagCounts(all), [all]);
+  // Tags just put on these same items pop in (not every tag when another item is picked).
+  const shown = useRef<{ key: string; tags: Set<string> } | null>(null);
+  const fresh = new Set<string>();
+  if (shown.current?.key === ids.join(",")) for (const tg of common) if (!shown.current.tags.has(tg)) fresh.add(tg);
+  useEffect(() => {
+    shown.current = { key: ids.join(","), tags: new Set(common) };
+  });
   const ordered = useMemo(
     () => sortTagIds(listedTagIds(tags, counts), (id) => counts.get(id) ?? 0, tagSort, favFirst),
     [tags, counts, tagSort, favFirst],
@@ -132,9 +140,10 @@ export function TagEditor({
     <div className={`tag-editor ${inline ? "inline" : ""}`}>
       <div className="tag-list">
         {common.map((tag) => (
-          <TagChip key={tag} id={tag} onClick={() => useStore.getState().setSource({ kind: "tag", tag })} onRemove={() => remove(tag)} />
+          <TagChip key={tag} id={tag} fresh={fresh.has(tag)} onClick={() => useStore.getState().setSource({ kind: "tag", tag })} onRemove={() => remove(tag)} />
         ))}
       </div>
+      {!inline && <TagSuggestions items={items} />}
       <div className="tag-input-wrap">
         <input
           ref={input}

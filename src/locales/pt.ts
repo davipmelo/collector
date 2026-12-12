@@ -1301,4 +1301,17 @@ export const PT: Record<string, string> = {
   "Look for pictures for this tag": "Procurar imagens para esta etiqueta",
   "How likely the AI thinks this picture fits the tag": "O quanto a IA acha que esta imagem combina com a etiqueta",
   "It needs a Mac with Apple Silicon (M1 or newer) or Windows.": "Ela precisa de um Mac com Apple Silicon (M1 ou mais novo) ou de Windows.",
+  // ----- 0.7.0: suggested tags, animations -----
+  "Analyzing the picture…": "Analisando a imagem…",
+  "Suggested tags": "Etiquetas sugeridas",
+  "Fits {k} of {n} · {p}% on average — click to add to all": "Combina com {k} de {n} · {p}% em média — clique para adicionar a todos",
+  "{p}% chance — click to add": "{p}% de chance — clique para adicionar",
+  "Doesn't fit (not suggested again)": "Não combina (não será sugerida de novo)",
+  "Suggest with the AI": "Sugerir com a IA",
+  Animations: "Animações",
+  "Fast: quick and light, for any computer. Fancy: smoother and more playful, a little heavier. Off: nothing moves.":
+    "Rápidas: ágeis e leves, para qualquer computador. Caprichadas: mais suaves e divertidas, um pouco mais pesadas. Desligadas: nada se move.",
+  Off: "Desligadas",
+  Fast: "Rápidas",
+  Fancy: "Caprichadas",
 };

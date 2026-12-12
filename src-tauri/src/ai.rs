@@ -382,6 +382,8 @@ pub struct Store {
     pub failed: HashSet<String>,
     /// Text embeddings already made (tag names, searches), by text.
     pub text_cache: HashMap<String, Vec<f32>>,
+    /// Each tag's trained classifier, with what it was trained from (see `fit_tag`).
+    pub models: HashMap<String, (String, std::sync::Arc<TagModel>)>,
 }
 
 fn to_blob(v: &[f32]) -> Vec<u8> {
@@ -397,10 +399,12 @@ impl Store {
         let db = Connection::open(path)?;
         db.execute_batch(
             "PRAGMA journal_mode=WAL;
-             CREATE TABLE IF NOT EXISTS emb(id TEXT PRIMARY KEY, model TEXT, v BLOB);",
+             CREATE TABLE IF NOT EXISTS emb(id TEXT PRIMARY KEY, model TEXT, v BLOB);
+             CREATE TABLE IF NOT EXISTS tagmodel(tag TEXT PRIMARY KEY, key TEXT, m BLOB);",
         )?;
         // An earlier model's embeddings are of no use to this one.
         if db.execute("DELETE FROM emb WHERE model IS NOT ?1", [MODEL_KEY])? > 0 {
+            db.execute("DELETE FROM tagmodel", [])?;
             let _ = db.execute_batch("VACUUM");
         }
         let mut vecs = HashMap::new();
@@ -412,7 +416,33 @@ impl Store {
                 vecs.insert(id, from_blob(&b));
             }
         }
-        Ok(Store { db, vecs, failed: HashSet::new(), text_cache: HashMap::new() })
+        let mut models = HashMap::new();
+        {
+            let mut st = db.prepare("SELECT tag, key, m FROM tagmodel")?;
+            let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Vec<u8>>(2)?)))?;
+            for row in rows {
+                let (tag, key, b) = row?;
+                if let Some(m) = TagModel::from_blob(&b) {
+                    models.insert(tag, (key, std::sync::Arc::new(m)));
+                }
+            }
+        }
+        Ok(Store { db, vecs, failed: HashSet::new(), text_cache: HashMap::new(), models })
+    }
+
+    /// Keeps a tag's classifier (None: the tag has none any more).
+    pub fn save_model(&mut self, tag: &str, key: &str, m: Option<TagModel>) -> Result<()> {
+        match m {
+            Some(m) => {
+                self.db.execute("INSERT OR REPLACE INTO tagmodel(tag, key, m) VALUES(?1, ?2, ?3)", params![tag, key, m.to_blob()])?;
+                self.models.insert(tag.to_string(), (key.to_string(), std::sync::Arc::new(m)));
+            }
+            None => {
+                self.db.execute("DELETE FROM tagmodel WHERE tag = ?1", [tag])?;
+                self.models.remove(tag);
+            }
+        }
+        Ok(())
     }
 
     pub fn save(&mut self, batch: Vec<(String, Vec<f32>)>) -> Result<()> {
@@ -503,12 +533,18 @@ fn standardize(v: &mut [f32]) {
     if v.is_empty() {
         return;
     }
-    let n = v.len() as f32;
-    let mean = v.iter().sum::<f32>() / n;
-    let sd = (v.iter().map(|x| (x - mean) * (x - mean)).sum::<f32>() / n).sqrt().max(1e-6);
+    let (mean, sd) = stats(v);
     for x in v.iter_mut() {
         *x = (*x - mean) / sd;
     }
+}
+
+/// Mean and standard deviation (never 0).
+fn stats(v: &[f32]) -> (f32, f32) {
+    let n = v.len().max(1) as f32;
+    let mean = v.iter().sum::<f32>() / n;
+    let sd = (v.iter().map(|x| (x - mean) * (x - mean)).sum::<f32>() / n).sqrt().max(1e-6);
+    (mean, sd)
 }
 
 /// The nearest-examples ranking `classify_tag` replaced, kept to compare with in the evaluation.
@@ -616,6 +652,91 @@ fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
 
+/// Pictures are unit vectors whose differences are small: scaled up so the weights stay moderate.
+const X: f32 = 10.0;
+
+/// Trains one tag's classifier (see `classify_tag`): logistic regression over the pictures plus
+/// the closeness to the words `z`. Returns the picture weights, the words' weight and the bias.
+#[allow(clippy::too_many_arguments)]
+fn train(
+    vecs: &HashMap<String, Vec<f32>>,
+    ids: &[&str],
+    z: &[f32],
+    pos: &HashSet<&str>,
+    neg: &HashSet<&str>,
+    n_pos: usize,
+    ts: f32,
+    tb: f32,
+    c: Clf,
+) -> (Vec<f32>, f32, f32) {
+    // The training set: labels and weights.
+    let n_unl = ids.iter().filter(|id| !pos.contains(*id) && !neg.contains(*id)).count().max(1);
+    let w_unl = c.unlabeled * n_pos as f32 / n_unl as f32;
+    let mut y = vec![0f32; ids.len()];
+    let mut wt = vec![0f32; ids.len()];
+    for (i, id) in ids.iter().enumerate() {
+        if pos.contains(id) {
+            y[i] = 1.0;
+            wt[i] = 1.0;
+        } else if neg.contains(id) {
+            wt[i] = c.rejected;
+        } else {
+            wt[i] = w_unl;
+        }
+    }
+    let total: f32 = wt.iter().sum();
+    let dim = vecs[ids[0]].len();
+    // Parameters: picture weights, word weight, bias. Adam, full batch.
+    let mut w = vec![0f32; dim];
+    let (mut a, mut b) = (ts, tb);
+    let (mut mw, mut vw) = (vec![0f32; dim], vec![0f32; dim]);
+    let (mut ma, mut va, mut mb, mut vb) = (0f32, 0f32, 0f32, 0f32);
+    let (lr, b1, b2, eps) = (0.05f32, 0.9f32, 0.999f32, 1e-8f32);
+    use rayon::prelude::*;
+    for step in 1..=c.iters {
+        let (gw, ga, gb) = ids
+            .par_iter()
+            .enumerate()
+            .filter(|(i, _)| wt[*i] > 0.0)
+            .fold(
+                || (vec![0f32; dim], 0f32, 0f32),
+                |(mut gw, ga, gb), (i, id)| {
+                    let x = &vecs[*id];
+                    let logit = X * dot(&w, x) + a * z[i] + b;
+                    let g = wt[i] * (sigmoid(logit) - y[i]) / total;
+                    for (gj, xj) in gw.iter_mut().zip(x) {
+                        *gj += g * X * xj;
+                    }
+                    (gw, ga + g * z[i], gb + g)
+                },
+            )
+            .reduce(
+                || (vec![0f32; dim], 0f32, 0f32),
+                |(mut g1, a1, b1_), (g2, a2, b2_)| {
+                    for (x, y) in g1.iter_mut().zip(g2) {
+                        *x += y;
+                    }
+                    (g1, a1 + a2, b1_ + b2_)
+                },
+            );
+        let t = step as i32;
+        let (c1, c2) = (1.0 - b1.powi(t), 1.0 - b2.powi(t));
+        for j in 0..dim {
+            let g = gw[j] + c.lambda * w[j];
+            mw[j] = b1 * mw[j] + (1.0 - b1) * g;
+            vw[j] = b2 * vw[j] + (1.0 - b2) * g * g;
+            w[j] -= lr * (mw[j] / c1) / ((vw[j] / c2).sqrt() + eps);
+        }
+        ma = b1 * ma + (1.0 - b1) * ga;
+        va = b2 * va + (1.0 - b2) * ga * ga;
+        a -= lr * (ma / c1) / ((va / c2).sqrt() + eps);
+        mb = b1 * mb + (1.0 - b1) * gb;
+        vb = b2 * vb + (1.0 - b2) * gb * gb;
+        b -= lr * (mb / c1) / ((vb / c2).sqrt() + eps);
+    }
+    (w, a, b)
+}
+
 /// For one tag: each of the `candidates` (items without it) with the chance, 0–1, that it fits,
 /// most likely first.
 ///
@@ -662,73 +783,7 @@ pub fn classify_tag(
         let wn = if negv.is_empty() { 0.0 } else { 0.6 * negv.len() as f32 / (negv.len() as f32 + 2.0) };
         (0..ids.len()).map(|i| sigmoid(ts * (z[i] - wn * (near[i] - z[i]).max(0.0)) + tb)).collect()
     } else {
-        // The training set: labels and weights.
-        let n_unl = ids.iter().filter(|id| !pos.contains(*id) && !neg.contains(*id)).count().max(1);
-        let w_unl = c.unlabeled * n_pos as f32 / n_unl as f32;
-        let mut y = vec![0f32; ids.len()];
-        let mut wt = vec![0f32; ids.len()];
-        for (i, id) in ids.iter().enumerate() {
-            if pos.contains(id) {
-                y[i] = 1.0;
-                wt[i] = 1.0;
-            } else if neg.contains(id) {
-                wt[i] = c.rejected;
-            } else {
-                wt[i] = w_unl;
-            }
-        }
-        let total: f32 = wt.iter().sum();
-        let dim = vecs[ids[0]].len();
-        // Parameters: picture weights, word weight, bias. Adam, full batch.
-        let mut w = vec![0f32; dim];
-        let (mut a, mut b) = (ts, tb);
-        let (mut mw, mut vw) = (vec![0f32; dim], vec![0f32; dim]);
-        let (mut ma, mut va, mut mb, mut vb) = (0f32, 0f32, 0f32, 0f32);
-        let (lr, b1, b2, eps) = (0.05f32, 0.9f32, 0.999f32, 1e-8f32);
-        // Pictures are unit vectors whose differences are small: scale them up so the weights stay moderate.
-        const X: f32 = 10.0;
-        use rayon::prelude::*;
-        for step in 1..=c.iters {
-            let (gw, ga, gb) = ids
-                .par_iter()
-                .enumerate()
-                .filter(|(i, _)| wt[*i] > 0.0)
-                .fold(
-                    || (vec![0f32; dim], 0f32, 0f32),
-                    |(mut gw, ga, gb), (i, id)| {
-                        let x = &vecs[*id];
-                        let logit = X * dot(&w, x) + a * z[i] + b;
-                        let g = wt[i] * (sigmoid(logit) - y[i]) / total;
-                        for (gj, xj) in gw.iter_mut().zip(x) {
-                            *gj += g * X * xj;
-                        }
-                        (gw, ga + g * z[i], gb + g)
-                    },
-                )
-                .reduce(
-                    || (vec![0f32; dim], 0f32, 0f32),
-                    |(mut g1, a1, b1_), (g2, a2, b2_)| {
-                        for (x, y) in g1.iter_mut().zip(g2) {
-                            *x += y;
-                        }
-                        (g1, a1 + a2, b1_ + b2_)
-                    },
-                );
-            let t = step as i32;
-            let (c1, c2) = (1.0 - b1.powi(t), 1.0 - b2.powi(t));
-            for j in 0..dim {
-                let g = gw[j] + c.lambda * w[j];
-                mw[j] = b1 * mw[j] + (1.0 - b1) * g;
-                vw[j] = b2 * vw[j] + (1.0 - b2) * g * g;
-                w[j] -= lr * (mw[j] / c1) / ((vw[j] / c2).sqrt() + eps);
-            }
-            ma = b1 * ma + (1.0 - b1) * ga;
-            va = b2 * va + (1.0 - b2) * ga * ga;
-            a -= lr * (ma / c1) / ((va / c2).sqrt() + eps);
-            mb = b1 * mb + (1.0 - b1) * gb;
-            vb = b2 * vb + (1.0 - b2) * gb * gb;
-            b -= lr * (mb / c1) / ((vb / c2).sqrt() + eps);
-        }
+        let (w, a, b) = train(vecs, &ids, &z, &pos, &neg, n_pos, ts, tb, c);
         ids.iter().enumerate().map(|(i, id)| sigmoid(X * dot(&w, &vecs[*id]) + a * z[i] + b + c.shift)).collect()
     };
     let mut out: Vec<(String, f32)> = ids
@@ -739,6 +794,77 @@ pub fn classify_tag(
         .collect();
     out.sort_by(|a, b| b.1.total_cmp(&a.1));
     out
+}
+
+// ----- suggesting tags for a picture ----------------------------------------
+
+/// A tag's trained classifier, kept so any picture can be judged against it at once (the right
+/// panel's suggestions judge one picture against every tag, too many to train each time).
+pub struct TagModel {
+    w: Vec<f32>,
+    /// Each word embedding with its weight, and the mean and spread of the pictures' closeness to
+    /// it when the classifier was trained (so a new picture is standardized the same way).
+    texts: Vec<(Vec<f32>, f32, f32, f32)>,
+    a: f32,
+    b: f32,
+}
+
+impl TagModel {
+    /// The chance, 0–1, that a picture with embedding `x` fits the tag.
+    pub fn chance(&self, x: &[f32]) -> f32 {
+        let z: f32 = self.texts.iter().map(|(q, wt, m, sd)| wt * (dot(x, q) - m) / sd).sum();
+        sigmoid(X * dot(&self.w, x) + self.a * z + self.b)
+    }
+
+    fn to_blob(&self) -> Vec<u8> {
+        let mut v: Vec<f32> = vec![self.w.len() as f32, self.texts.len() as f32, self.a, self.b];
+        v.extend(&self.w);
+        for (q, wt, m, sd) in &self.texts {
+            v.extend([*wt, *m, *sd]);
+            v.extend(q);
+        }
+        to_blob(&v)
+    }
+
+    fn from_blob(b: &[u8]) -> Option<TagModel> {
+        let v = from_blob(b);
+        let (dim, nt) = (*v.first()? as usize, *v.get(1)? as usize);
+        if v.len() != 4 + dim + nt * (3 + dim) {
+            return None;
+        }
+        let w = v[4..4 + dim].to_vec();
+        let texts = (0..nt)
+            .map(|i| {
+                let o = 4 + dim + i * (3 + dim);
+                (v[o + 3..o + 3 + dim].to_vec(), v[o], v[o + 1], v[o + 2])
+            })
+            .collect();
+        Some(TagModel { w, texts, a: v[2], b: v[3] })
+    }
+}
+
+/// Trains a tag's classifier as `classify_tag` does, to keep (None without examples).
+pub fn fit_tag(vecs: &HashMap<String, Vec<f32>>, all: &[&str], ev: &TagEvidence, c: Clf) -> Option<TagModel> {
+    let ids: Vec<&str> = all.iter().copied().filter(|id| vecs.contains_key(*id)).collect();
+    let pos: HashSet<&str> = ev.positives.iter().copied().collect();
+    let neg: HashSet<&str> = ev.negatives.iter().copied().collect();
+    let n_pos = ids.iter().filter(|id| pos.contains(*id)).count();
+    if n_pos == 0 {
+        return None;
+    }
+    let mut z = vec![0f32; ids.len()];
+    let mut texts = Vec::new();
+    for (q, weight) in &ev.texts {
+        let s: Vec<f32> = ids.iter().map(|id| dot(&vecs[*id], q)).collect();
+        let (m, sd) = stats(&s);
+        for (zi, si) in z.iter_mut().zip(&s) {
+            *zi += weight * (si - m) / sd;
+        }
+        texts.push((q.clone(), *weight, m, sd));
+    }
+    let (ts, tb) = if ev.texts.is_empty() { (0.0, -3.0) } else { (c.text_scale, c.text_bias) };
+    let (w, a, b) = train(vecs, &ids, &z, &pos, &neg, n_pos, ts, tb, c);
+    Some(TagModel { w, texts, a, b: b + c.shift })
 }
 
 #[cfg(test)]
@@ -861,5 +987,41 @@ mod eval {
             b -= 0.5 * gb / zs.len() as f32;
         }
         println!("words alone: chance = sigmoid({a:.2}·z {b:+.2})  (z=2: {:.0}%, z=3: {:.0}%, z=4: {:.0}%)", sigmoid(a * 2.0 + b) * 100.0, sigmoid(a * 3.0 + b) * 100.0, sigmoid(a * 4.0 + b) * 100.0);
+    }
+}
+
+#[cfg(test)]
+mod model_tests {
+    use super::*;
+
+    /// A kept classifier judges a picture exactly as the Tagging ranking does, and survives saving.
+    #[test]
+    fn kept_model_matches_ranking() {
+        let dim = 16;
+        let mut seed = 7u32;
+        let mut rnd = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+        };
+        let mut vecs = HashMap::new();
+        for i in 0..60 {
+            let mut v: Vec<f32> = (0..dim).map(|_| rnd()).collect();
+            if i < 10 {
+                v[0] += 1.5;
+            }
+            let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            vecs.insert(format!("i{i}"), v.into_iter().map(|x| x / n).collect::<Vec<f32>>());
+        }
+        let ids: Vec<String> = (0..60).map(|i| format!("i{i}")).collect();
+        let all: Vec<&str> = ids.iter().map(|s| s.as_str()).collect();
+        let mut q = vec![0f32; dim];
+        q[0] = 1.0;
+        let ev = TagEvidence { texts: vec![(q, 1.0)], positives: all[..6].to_vec(), negatives: vec![all[50]] };
+        let cands: HashSet<&str> = all[6..].iter().copied().collect();
+        let ranked = classify_tag(&vecs, &all, &cands, &ev, CLF);
+        let m = TagModel::from_blob(&fit_tag(&vecs, &all, &ev, CLF).unwrap().to_blob()).unwrap();
+        for (id, p) in &ranked {
+            assert!((m.chance(&vecs[id]) - p).abs() < 1e-4, "{id}: {} vs {p}", m.chance(&vecs[id]));
+        }
     }
 }

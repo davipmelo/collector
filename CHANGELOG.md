@@ -2,6 +2,49 @@
 
 Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.7.0 — 2026-12-11
+
+The local AI now suggests tags for the pictures you select, and the whole app moves: pictures fly open from the gallery, the gallery slides into place, buttons, tags and windows answer with small springy movements.
+
+### New
+- **Suggested tags in the right panel.** Select a picture and, under its tags, the local AI shows up to five dim tags with a **+**: the ones most likely to fit it. A click puts the tag on; the **×** says it doesn't fit (it is never suggested for that picture again, and the AI learns from it, as with Doesn't fit in Tagging). Nothing is tagged without your click.
+  - **With many pictures selected**, a tag's chance is the average over them, and the tag shows how many of them it fits (for example **6/8**). A click adds it to all of them, the way you tag a batch of night pictures with "Night" at once.
+  - Pointing at a suggestion shows its chance. A new picture gets its suggestions as soon as it is analyzed, a fraction of a second after it comes in.
+  - Only tags with at least 5 pictures are suggested. A tag too broad to guess (like a batch's, such as "Vibes") can be left out: right-click it and turn off **Suggest with the AI**.
+  - Each tag's classifier is kept and brought up to date in the background, when its pictures, its description or the pictures turned down for it change, so the suggestions are instant. This training uses at most half of the processor, so scrolling and thumbnails never wait for it.
+- **Animations**, in Settings → General: **Fast** (the default: short and light, for any computer), **Fancy** (smoother and springier, with extra touches) or **Off**. If your system asks to reduce motion, the app starts with Off.
+  - **Opening a picture** makes it grow from its tile into the single view, and going back puts it back in its place in the gallery. The copy stays until the sharp picture is loaded, so the blurred placeholder doesn't flash.
+  - **The gallery slides into place**: when a filter changes or pictures leave it (tagged away in Tagging, say), the others move to their new places instead of jumping, and new ones fade in. Opening another folder or tag fades the gallery in.
+  - Buttons give way a little when pressed; a tag just added pops in; menus, windows and the selection bar grow in from where they come from; messages slide in and away; a picture's check mark pops when it is marked.
+  - With Fancy, also: tiles cascade in, windows come in with a slight blur, and the right panel eases in when you pick another item.
+  - Everything that moves only changes position, scale or transparency, which the graphics card does by itself, so it stays smooth on modest computers. The tag Cloud follows the setting too.
+
+### Better
+- **The right panel keeps still.** The room for its scrollbar is always kept, so the panel no longer shifts sideways when the scrollbar comes and goes, and the suggestions stay in place (dimmed) while the next picture's are on their way.
+
+---
+
+<!-- pt-BR -->
+**Em português**
+
+A IA local agora sugere etiquetas para as imagens que você seleciona, e o app inteiro ganhou movimento: as imagens abrem voando da galeria, a galeria desliza para o lugar, e botões, etiquetas e janelas respondem com pequenos movimentos de mola.
+
+### Novidades
+- **Etiquetas sugeridas no painel direito.** Selecione uma imagem e, abaixo das etiquetas dela, a IA local mostra até cinco etiquetas apagadas com um **+**: as mais prováveis de combinar. Um clique coloca a etiqueta; o **×** diz que não combina (ela nunca mais é sugerida para aquela imagem, e a IA aprende com isso, como no Não combina do Etiquetar). Nada é etiquetado sem o seu clique.
+  - **Com várias imagens selecionadas**, a chance de cada etiqueta é a média entre elas, e a etiqueta mostra com quantas combina (por exemplo **6/8**). Um clique adiciona a todas, do jeito que você etiqueta um lote de imagens noturnas com "Noite" de uma vez.
+  - Passar o mouse sobre uma sugestão mostra a chance dela. Uma imagem nova ganha sugestões assim que é analisada, uma fração de segundo depois de entrar.
+  - Só são sugeridas etiquetas com pelo menos 5 imagens. Uma etiqueta ampla demais para adivinhar (como a de um lote, por exemplo "Vibes") pode ficar de fora: clique com o botão direito nela e desligue **Sugerir com a IA**.
+  - O classificador de cada etiqueta fica guardado e é atualizado em segundo plano quando as imagens dela, a descrição ou as imagens recusadas mudam, por isso as sugestões aparecem na hora. Esse treino usa no máximo metade do processador, para a rolagem e as miniaturas nunca esperarem por ele.
+- **Animações**, em Configurações → Geral: **Rápidas** (o padrão: curtas e leves, para qualquer computador), **Caprichadas** (mais suaves e com mais mola, com toques extras) ou **Desligadas**. Se o sistema pedir para reduzir o movimento, o app começa com Desligadas.
+  - **Abrir uma imagem** faz ela crescer a partir da miniatura até a visualização única, e voltar a leva de volta ao lugar dela na galeria. A cópia fica até a imagem nítida carregar, para a versão borrada não piscar.
+  - **A galeria desliza para o lugar**: quando um filtro muda ou imagens saem dela (etiquetadas no Etiquetar, por exemplo), as outras vão para o novo lugar em vez de pular, e as novas aparecem suavemente. Abrir outra pasta ou etiqueta faz a galeria surgir com um fade.
+  - Os botões cedem um pouco ao clicar; uma etiqueta recém-adicionada aparece com um "pop"; menus, janelas e a barra de seleção crescem a partir de onde vêm; os avisos entram e saem deslizando; o check de uma imagem dá um "pop" ao ser marcado.
+  - No modo Caprichadas, também: as miniaturas entram em cascata, as janelas chegam com um leve desfoque e o painel direito surge suavemente ao trocar de item.
+  - Tudo o que se move só muda de posição, tamanho ou transparência, o que a placa de vídeo faz sozinha, então continua fluido em computadores mais simples. A Nuvem de etiquetas também segue essa opção.
+
+### Melhorias
+- **O painel direito fica parado.** O espaço da barra de rolagem fica sempre reservado, então o painel não pula mais para o lado quando a barra aparece e some, e as sugestões ficam no lugar (esmaecidas) enquanto as da próxima imagem chegam.
+
 ## 0.6.1 — 2026-12-11
 
 The local AI finds duplicates the old search missed, Tagging shows only the likely pictures, and folders can be dragged.

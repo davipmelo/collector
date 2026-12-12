@@ -46,6 +46,9 @@ pub struct AppState {
     pub ai_download: Mutex<Option<(u64, u64)>>,
     pub ai_cancel: std::sync::atomic::AtomicBool,
     pub ai_indexing: std::sync::atomic::AtomicBool,
+    /// The tags whose classifiers are to be kept up to date next (see `ai_train_tags`).
+    pub ai_train_pending: Mutex<Option<Vec<TagText>>>,
+    pub ai_training: std::sync::atomic::AtomicBool,
 }
 
 type Res<T> = Result<T, String>;
@@ -567,6 +570,161 @@ async fn ai_rank_tag(app: AppHandle, tag: String, name: String, description: Opt
             negatives: not.iter().map(|s| s.as_str()).collect(),
         };
         state.with_ai_store(|s| Ok(ai::classify_tag(&s.vecs, &all, &cands, &ev, ai::CLF)))
+    })
+    .await
+    .map_err(err)?
+}
+
+/// A tag, with the words it is judged by.
+#[derive(Deserialize, Clone)]
+pub struct TagText {
+    id: String,
+    name: String,
+    description: Option<String>,
+}
+
+/// Keeps the classifier of every listed tag up to date, for the right panel's suggestions: each
+/// is trained again only when what it learns from changed (its words, its examples, the pictures
+/// turned down for it), reporting "ai-tag-models" after each. Tags not listed lose theirs.
+/// Called while a run is going, the run takes the new list up when it is done with the current one.
+#[tauri::command]
+async fn ai_train_tags(app: AppHandle, tags: Vec<TagText>) -> Res<()> {
+    use std::sync::atomic::Ordering;
+    let state = app.state::<AppState>();
+    *state.ai_train_pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(tags);
+    if state.ai_training.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let take = || state.ai_train_pending.lock().unwrap_or_else(|e| e.into_inner()).take();
+        loop {
+            while let Some(tags) = take() {
+                if let Err(e) = train_tags(&state, &app, &tags) {
+                    eprintln!("training tags: {e}");
+                }
+            }
+            state.ai_training.store(false, Ordering::SeqCst);
+            // A list that came in just now, after the last look: go on (unless another run took it).
+            let more = state.ai_train_pending.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+            if !more || state.ai_training.swap(true, Ordering::SeqCst) {
+                break;
+            }
+        }
+    })
+    .await
+    .map_err(err)
+}
+
+/// Training runs on half the processor at most, so the window (thumbnails, scrolling) never
+/// waits for it.
+fn train_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads((n / 2).max(1))
+            .thread_name(|i| format!("ai-train-{i}"))
+            .build()
+            .expect("training threads")
+    })
+}
+
+fn train_tags(state: &AppState, app: &AppHandle, tags: &[TagText]) -> Res<()> {
+    let r = train_pool().install(|| train_tags_in_pool(state, tags, app));
+    // The right panel asks again once a round is done (not after every tag: its suggestions
+    // would keep changing under the pointer).
+    let _ = app.emit("ai-tag-models", ());
+    r
+}
+
+fn train_tags_in_pool(state: &AppState, tags: &[TagText], app: &AppHandle) -> Res<()> {
+    use std::hash::{Hash, Hasher};
+    let mut trained = 0usize;
+    let lib_id = state.with_lib(|l| Ok(l.id.clone()))?;
+    let evidence = state.with_lib(|l| l.all_tag_evidence())?;
+    let all = state.with_lib(|l| l.ai_candidates())?;
+    let all: Vec<&str> = all.iter().map(|(id, _)| id.as_str()).collect();
+    let listed: std::collections::HashSet<&str> = tags.iter().map(|t| t.id.as_str()).collect();
+    state.with_ai_store(|s| {
+        let gone: Vec<String> = s.models.keys().filter(|t| !listed.contains(t.as_str())).cloned().collect();
+        for t in gone {
+            s.save_model(&t, "", None)?;
+        }
+        Ok(())
+    })?;
+    let mut vecs: Option<std::collections::HashMap<String, Vec<f32>>> = None;
+    for t in tags {
+        // Another catalog was opened meanwhile: stop.
+        if state.with_lib(|l| Ok(l.id != lib_id)).unwrap_or(true) {
+            break;
+        }
+        let description = t.description.as_deref().map(str::trim).filter(|d| !d.is_empty());
+        let (mut has, mut not) = evidence.get(&t.id).cloned().unwrap_or_default();
+        has.sort();
+        not.sort();
+        // What the classifier learns from: when it is the same, the kept one is still right.
+        let analyzed = state.with_ai_store(|s| Ok(has.iter().filter(|id| s.vecs.contains_key(*id)).count()))?;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (ai::MODEL_KEY, description.map(str::to_lowercase), t.name.trim().to_lowercase(), &has, &not, analyzed).hash(&mut h);
+        let key = format!("{:016x}", h.finish());
+        if state.with_ai_store(|s| Ok(s.models.get(&t.id).is_some_and(|(k, _)| *k == key)))? {
+            continue;
+        }
+        let (wn, wd) = ai::text_weights(description.is_some());
+        let mut texts = Vec::new();
+        if wn > 0.0 && !t.name.trim().is_empty() {
+            texts.push((state.ai_text(&t.name)?, wn));
+        }
+        if let Some(d) = description {
+            texts.push((state.ai_text(d)?, wd));
+        }
+        if vecs.is_none() {
+            vecs = Some(state.with_ai_store(|s| Ok(s.vecs.clone()))?);
+        }
+        let ev = ai::TagEvidence {
+            texts,
+            positives: has.iter().map(|s| s.as_str()).collect(),
+            negatives: not.iter().map(|s| s.as_str()).collect(),
+        };
+        let m = ai::fit_tag(vecs.as_ref().unwrap(), &all, &ev, ai::CLF);
+        state.with_ai_store(|s| s.save_model(&t.id, &key, m))?;
+        // A long first round: show what is ready now and then.
+        trained += 1;
+        if trained % 25 == 0 {
+            let _ = app.emit("ai-tag-models", ());
+        }
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct TagSuggestions {
+    /// How many of the items were analyzed by the AI (0: nothing to suggest from yet).
+    analyzed: usize,
+    /// (tag, average chance over the analyzed items, how many of them it fits), most likely first.
+    tags: Vec<(String, f32, usize)>,
+}
+
+/// The right panel: how likely each of `tags` (those with a kept classifier) fits `items`.
+#[tauri::command]
+async fn ai_suggest_tags(app: AppHandle, items: Vec<String>, tags: Vec<String>) -> Res<TagSuggestions> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.with_ai_store(|s| {
+            let xs: Vec<&Vec<f32>> = items.iter().filter_map(|id| s.vecs.get(id)).collect();
+            let mut out = Vec::new();
+            if !xs.is_empty() {
+                for t in &tags {
+                    let Some((_, m)) = s.models.get(t) else { continue };
+                    let cs: Vec<f32> = xs.iter().map(|x| m.chance(x)).collect();
+                    let mean = cs.iter().sum::<f32>() / cs.len() as f32;
+                    out.push((t.clone(), mean, cs.iter().filter(|c| **c >= 0.5).count()));
+                }
+                out.sort_by(|a, b| b.1.total_cmp(&a.1));
+            }
+            Ok(TagSuggestions { analyzed: xs.len(), tags: out })
+        })
     })
     .await
     .map_err(err)?
@@ -1495,6 +1653,8 @@ pub fn run() {
                 ai_download: Mutex::new(None),
                 ai_cancel: std::sync::atomic::AtomicBool::new(false),
                 ai_indexing: std::sync::atomic::AtomicBool::new(false),
+                ai_train_pending: Mutex::new(None),
+                ai_training: std::sync::atomic::AtomicBool::new(false),
             };
             state.save_config();
             app.manage(state);
@@ -1584,6 +1744,8 @@ pub fn run() {
             ai_cancel_install,
             ai_index,
             ai_rank_tag,
+            ai_train_tags,
+            ai_suggest_tags,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Collector");

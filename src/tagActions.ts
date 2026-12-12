@@ -9,7 +9,7 @@ import { record, undoGroup, withoutHistory } from "./history";
 import { useUi } from "./actions";
 import { newTagId, sortGroups, tagById, tagByName, tagName } from "./tags";
 
-type TagField = "name" | "color" | "fav" | "note" | "group" | "cover" | "coverPos" | "live" | "deleted";
+type TagField = "name" | "color" | "fav" | "note" | "group" | "cover" | "coverPos" | "live" | "deleted" | "noSuggest";
 type GroupField = "name" | "color" | "order" | "deleted";
 
 async function send(label: string, redo: Change[], undo: Change[]) {
@@ -24,10 +24,10 @@ async function send(label: string, redo: Change[], undo: Change[]) {
 }
 
 const prevOf = (tag: Tag | undefined, f: TagField): unknown => {
-  if (!tag) return f === "fav" || f === "live" || f === "deleted" ? false : null;
+  if (!tag) return f === "fav" || f === "live" || f === "deleted" || f === "noSuggest" ? false : null;
   if (f === "deleted") return false;
   if (f === "live") return tag.keep;
-  return (tag as unknown as Record<string, unknown>)[f] ?? (f === "fav" ? false : null);
+  return (tag as unknown as Record<string, unknown>)[f] ?? (f === "fav" || f === "noSuggest" ? false : null);
 };
 
 /** Change one field of some tags. */
@@ -36,6 +36,7 @@ export async function changeTags(ids: string[], field: TagField, value: unknown,
     name: "rename tag",
     color: "tag color",
     fav: value ? "favorite tag" : "unfavorite tag",
+    noSuggest: "tag suggestions",
     note: "tag description",
     group: "tag group",
     cover: "tag cover",
