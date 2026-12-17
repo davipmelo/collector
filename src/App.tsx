@@ -7,7 +7,7 @@ import { ClipboardPaste, ImagePlus, SearchX } from "./icons";
 import { LEFT_W, RIGHT_W, useStore } from "./store";
 import { tagName } from "./tags";
 import type { Item } from "./api";
-import { activeFilterCount, matches, pinnedFirst, pinPlace, sortItems, type Source } from "./filter";
+import { activeFilterCount, matches, pinnedFirst, pinPlace, sortItems, type Source, byMeaning } from "./filter";
 import { batchTitle } from "./batches";
 import { useInSource } from "./source";
 import { copySmart, copyTags, pasteTags, importDialog, removeSmart, setVisibleOrder, useUi } from "./actions";
@@ -22,8 +22,9 @@ import { Inspector } from "./components/Inspector";
 import { Toolbar } from "./components/Toolbar";
 import { FilterBar } from "./components/FilterBar";
 import { galleryNav, Mosaic } from "./components/Mosaic";
+import { TagPanel } from "./components/TagPanel";
 import { Viewer } from "./components/Viewer";
-import { ContextMenu, DropOverlay, OfflineNotice, Prompt, Settings, TagDialog, Toasts, UpdatePrompt, Welcome } from "./components/Overlays";
+import { ContextMenu, DropOverlay, OfflineNotice, Prompt, Settings, Toasts, UpdatePrompt, Welcome } from "./components/Overlays";
 import { useTheme, useWindowTitle } from "./theme";
 import { useMotion } from "./motion";
 import { installHero, useHero } from "./hero";
@@ -77,6 +78,15 @@ function sourceTitle(src: Source, folders: { id: string; name: string }[], bins:
  * What the Cloud is drawn from: the open place with every filter except the tag filters (those are
  * what the Cloud picks), and a name for that place, so each place keeps its own layout.
  */
+/** The search by meaning's results, closest first (null: not searching by meaning). */
+function useMeaning(): string[] | null {
+  const on = useStore((s) => byMeaning(s.filters));
+  const lib = useStore((s) => s.lib?.id);
+  const search = useAi((s) => s.search);
+  return useMemo(() => (on ? (search && search.lib === lib ? search.order : NO_IDS) : null), [on, search, lib]);
+}
+const NO_IDS: string[] = [];
+
 function useCloudBase(on: boolean): { base: Item[]; scope: string } {
   const items = useStore((s) => s.items);
   const source = useStore((s) => s.source);
@@ -86,12 +96,14 @@ function useCloudBase(on: boolean): { base: Item[]; scope: string } {
   const restKey = JSON.stringify(rest);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const stableRest = useMemo(() => rest, [restKey]);
+  const found = useMeaning();
   return useMemo(() => {
     if (!on) return { base: [], scope: "" };
-    const base = items.filter((it) => it.deletedAt === null && inPlace(it) && matches(it, stableRest));
+    const ids = found && new Set(found);
+    const base = items.filter((it) => it.deletedAt === null && inPlace(it) && (!ids || ids.has(it.id)) && matches(it, stableRest));
     const plain = source.kind === "all" && activeFilterCount(stableRest) === 0;
-    return { base, scope: plain ? "all" : JSON.stringify(source) + restKey };
-  }, [on, items, source, inPlace, stableRest, restKey]);
+    return { base, scope: plain ? "all" : JSON.stringify(source) + restKey + (found ? `${found.length}:${found[0]}` : "") };
+  }, [on, items, source, inPlace, stableRest, restKey, found]);
 }
 
 /** Tagging: the pictures shown hold at least this much chance of fitting the tag… */
@@ -113,7 +125,10 @@ function useVisible(): [Item[], number] {
   const rank = useAi((s) => s.rank);
   const showAll = useAi((s) => s.showAll);
   const inPlace = useInSource();
+  const found = useMeaning();
   return useMemo((): [Item[], number] => {
+    const ids = found && new Set(found);
+    const passes = (it: Item) => (!ids || ids.has(it.id)) && matches(it, filters);
     if (source.kind === "tagging") {
       // Most likely to fit first; what the user tags or turns down leaves the list at once.
       if (!source.tag || rank?.tag !== source.tag) return [[], 0];
@@ -121,7 +136,7 @@ function useVisible(): [Item[], number] {
       const out: Item[] = [];
       for (const id of rank.order) {
         const it = byId.get(id);
-        if (it && it.deletedAt === null && inPlace(it) && matches(it, filters)) out.push(it);
+        if (it && it.deletedAt === null && inPlace(it) && passes(it)) out.push(it);
       }
       if (showAll) return [out, out.length];
       // The order is by chance: the likely ones are a head of the list.
@@ -136,9 +151,15 @@ function useVisible(): [Item[], number] {
       for (const g of groups ?? []) {
         for (const id of g) {
           const it = byId.get(id);
-          if (it && it.deletedAt === null && matches(it, filters)) out.push(it);
+          if (it && it.deletedAt === null && passes(it)) out.push(it);
         }
       }
+      return [out, out.length];
+    }
+    if (found) {
+      // By meaning: the closest first, whatever the order chosen (and the pins).
+      const byId = new Map(items.map((i) => [i.id, i]));
+      const out = found.map((id) => byId.get(id)).filter((it): it is Item => !!it && inPlace(it) && matches(it, filters));
       return [out, out.length];
     }
     const out = pinnedFirst(
@@ -150,7 +171,7 @@ function useVisible(): [Item[], number] {
       pinPlace(source),
     );
     return [out, out.length];
-  }, [items, source, filters, sort, seed, groups, rank, showAll, inPlace]);
+  }, [items, source, filters, sort, seed, groups, rank, showAll, inPlace, found]);
 }
 
 function isTyping(t: EventTarget | null) {
@@ -198,7 +219,6 @@ export default function App() {
       {lib ? <Main /> : <Welcome />}
       <ContextMenu />
       <Prompt />
-      <TagDialog />
       <BinEditor />
       <TagManager />
       <ShortcutsSheet />
@@ -223,9 +243,48 @@ function Main() {
   const prefs = useStore((s) => s.prefs);
   const total = useStore((s) => s.items.length);
   const groups = useStore((s) => s.similarGroups);
+  const searching = useAi((s) => s.searching);
+
+  // Where the current item is (or was: in "Untagged", an item leaves the list once it gets a tag,
+  // and the arrows must go on from its place instead of starting over).
+  const focusId = useStore((s) => s.focusId);
+  const place = useRef(0);
+  useEffect(() => {
+    const i = visible.findIndex((it) => it.id === focusId);
+    if (i >= 0) place.current = i;
+  }, [visible, focusId]);
 
   // Keyboard shortcuts (Lightroom-style).
   useEffect(() => {
+    /** Moves to the item that is that way (also used by the tag panel's field). */
+    const step = (dirKey: string, shift = false) => {
+      const s = useStore.getState();
+      const vis = visibleRef.current;
+      const sel = s.selection;
+      if (!vis.length) return;
+      const d = dirKey === "ArrowRight" || dirKey === "ArrowDown" ? 1 : -1;
+      const i = vis.findIndex((it) => it.id === s.focusId);
+      const at = i >= 0 ? i + d : s.focusId ? place.current + (d > 0 ? 0 : -1) : 0;
+      let next = vis[Math.min(vis.length - 1, Math.max(0, at))];
+      // In the gallery, the item that is that way on screen; in the single view, list order.
+      if (i >= 0 && s.view !== "single" && galleryNav.move) {
+        const dir = ({ ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" } as const)[dirKey] ?? "right";
+        const id = galleryNav.move(vis[i].id, dir);
+        if (!id) return;
+        next = vis.find((it) => it.id === id) ?? next;
+      }
+      if (shift && s.anchor) {
+        const order = vis.map((x) => x.id);
+        const a = order.indexOf(s.anchor),
+          b = order.indexOf(next.id);
+        const range = order.slice(Math.min(a, b), Math.max(a, b) + 1);
+        s.select(s.selectMode ? [...new Set([...sel, ...range])] : range, next.id, s.anchor);
+      } else if (s.selectMode && s.view === "mosaic") {
+        // Selection mode: the arrows only move; Space marks.
+        useStore.setState({ focusId: next.id, anchor: next.id });
+      } else s.select([next.id], next.id, next.id);
+    };
+    galleryNav.step = step;
     const onKey = (e: KeyboardEvent) => {
       // Esc in a text field leaves the field (after the field's own Esc handling).
       if (e.key === "Escape" && isTyping(e.target)) {
@@ -234,7 +293,7 @@ function Main() {
         return;
       }
       const ui = useUi.getState();
-      if (isTyping(e.target) || ui.prompt || ui.tagDialog || ui.binEditor || ui.menu || ui.tagManager || ui.shortcuts || useStore.getState().settingsOpen) return;
+      if (isTyping(e.target) || ui.prompt || ui.binEditor || ui.menu || ui.tagManager || ui.shortcuts || useStore.getState().settingsOpen) return;
       // An open dropdown closes itself on Esc; nothing else should happen then.
       if (e.key === "Escape" && document.querySelector(".popover")) return;
       const s = useStore.getState();
@@ -317,6 +376,7 @@ function Main() {
       if (e.key === "Tab") {
         e.preventDefault();
         useLayout.getState().unpinAll();
+        ui.openTagDialog(null);
         const hidden = !s.prefs.showLeft && !s.prefs.showRight;
         s.setPrefs({ showLeft: hidden, showRight: hidden });
         return;
@@ -327,6 +387,7 @@ function Main() {
       if (e.key === "Escape") {
         const lay = useLayout.getState();
         if (lay.pinned.left || lay.pinned.right) return lay.unpinAll();
+        if (ui.tagDialog) return ui.openTagDialog(null);
         if (s.view === "single") s.setView("mosaic");
         else if (s.focusMode) s.setFocusMode(false);
         else if (s.selectMode) s.setSelectMode(false);
@@ -386,27 +447,7 @@ function Main() {
       const dirKey = e.key.startsWith("Arrow") ? e.key : wasd[k];
       if (dirKey === "ArrowRight" || dirKey === "ArrowLeft" || dirKey === "ArrowDown" || dirKey === "ArrowUp") {
         e.preventDefault();
-        if (!vis.length) return;
-        const d = dirKey === "ArrowRight" || dirKey === "ArrowDown" ? 1 : -1;
-        const i = vis.findIndex((it) => it.id === s.focusId);
-        let next = vis[i < 0 ? 0 : Math.min(vis.length - 1, Math.max(0, i + d))];
-        // In the gallery, the item that is that way on screen; in the single view, list order.
-        if (i >= 0 && s.view !== "single" && galleryNav.move) {
-          const dir = ({ ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" } as const)[dirKey];
-          const id = galleryNav.move(vis[i].id, dir);
-          if (!id) return;
-          next = vis.find((it) => it.id === id) ?? next;
-        }
-        if (e.shiftKey && s.anchor) {
-          const order = vis.map((x) => x.id);
-          const a = order.indexOf(s.anchor),
-            b = order.indexOf(next.id);
-          const range = order.slice(Math.min(a, b), Math.max(a, b) + 1);
-          s.select(s.selectMode ? [...new Set([...sel, ...range])] : range, next.id, s.anchor);
-        } else if (s.selectMode && s.view === "mosaic") {
-          // Selection mode: the arrows only move; Space marks.
-          useStore.setState({ focusId: next.id, anchor: next.id });
-        } else s.select([next.id], next.id, next.id);
+        step(dirKey, e.shiftKey);
         return;
       }
 
@@ -417,7 +458,7 @@ function Main() {
         return;
       }
       if (/^[0-5]$/.test(e.key)) return s.change(sel, "rating", Number(e.key));
-      // T: tags for the selection (the Add Tag dialog, with recent tags first).
+      // T: tags for the selection, in a panel at the right (T again goes back to its field).
       if (k === "t") {
         e.preventDefault();
         if (s.view === "single" || s.items.some((i) => sel.includes(i.id) && i.deletedAt === null)) useUi.getState().openTagDialog(sel);
@@ -444,6 +485,7 @@ function Main() {
     };
     window.addEventListener("mouseup", onMouseBack);
     return () => {
+      galleryNav.step = null;
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("mouseup", onMouseBack);
     };
@@ -458,11 +500,15 @@ function Main() {
   const rightW = drag.right ?? prefs.rightWidth;
   // A narrow window hides the panels that leave too little room for the gallery.
   const winW = useWindowWidth();
-  const auto = autoHide(winW, { left: prefs.showLeft, right: prefs.showRight, leftW, rightW });
+  // The tag panel (T) takes the right panel's place, even where that one is hidden (also in focus
+  // mode). It never floats over the picture being tagged: in a narrow window the left panel gives way.
+  const tagOpen = useUi((s) => !!s.tagDialog);
+  useEffect(() => () => useUi.getState().openTagDialog(null), []);
+  const auto = autoHide(winW, { left: prefs.showLeft, right: prefs.showRight || tagOpen, leftW, rightW, keepRight: tagOpen });
   useEffect(() => useLayout.getState().setAuto(auto), [auto.left, auto.right]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinned = useLayout((s) => s.pinned);
   const showLeft = prefs.showLeft && !focusMode && !auto.left;
-  const showRight = prefs.showRight && !focusMode && !auto.right;
+  const showRight = tagOpen || (prefs.showRight && !focusMode && !auto.right);
   // A panel opened with its button while the window is narrow closes on a click elsewhere.
   useEffect(() => {
     if (!pinned.left && !pinned.right) return;
@@ -551,7 +597,7 @@ function Main() {
               kind={
                 total === 0
                   ? "library"
-                  : source.kind === "similar" && groups === null
+                  : (source.kind === "similar" && groups === null) || searching
                     ? "loading"
                     : source.kind === "trash"
                       ? "trash"
@@ -564,7 +610,7 @@ function Main() {
         <DropOverlay />
       </main>
       <div className={`panel-slot ${showRight ? "" : "collapsed"}`} aria-hidden={!showRight || undefined}>
-        <Inspector />
+        {tagOpen ? <TagPanel /> : <Inspector />}
       </div>
       <Settings />
     </div>
@@ -665,7 +711,7 @@ function useEdgePeek(o: { left: boolean; right: boolean; top: boolean; leftW: nu
         w = window.innerWidth;
       // Something opened from a panel (a menu, a dialog) keeps it out.
       const ui = useUi.getState();
-      if (ui.menu || ui.prompt || ui.tagDialog || ui.binEditor) return;
+      if (ui.menu || ui.prompt || ui.binEditor) return;
       const inPeek = (e.target as Element | null)?.closest?.(".peek, .context-menu, .popover");
 
       setPeek((p) => {

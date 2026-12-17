@@ -47,6 +47,8 @@ export type Source =
 
 export interface Filters {
   text: string;
+  /** The text is a description the local AI looks for in the pictures (see ai.ts), not words to find. */
+  meaning: boolean;
   ratingOp: ">=" | "=" | "<=";
   rating: number | null;
   /** Only items marked as favorite. */
@@ -94,6 +96,7 @@ export function tagCountMatches(n: number, c: { op: TagCountOp; n: number }): bo
 
 export const emptyFilters: Filters = {
   text: "",
+  meaning: false,
   ratingOp: ">=",
   rating: null,
   favorites: false,
@@ -374,8 +377,12 @@ export function inSource(it: Item, src: Source, similar: Set<string> | null, now
   }
 }
 
+/** Whether the search box is looking by meaning now. */
+export const byMeaning = (f: Filters) => f.meaning && !!f.text.trim();
+
+/** Whether an item passes the filter bar (a search by meaning apart: its results are in ai.ts). */
 export function matches(it: Item, f: Filters): boolean {
-  const text = f.text.trim().toLowerCase();
+  const text = f.meaning ? "" : f.text.trim().toLowerCase();
   if (text) {
     const m = it.media;
     const extra = it.kind === "youtube" ? "youtube" : it.kind === "link" ? `${m?.desc ?? ""} ${m?.site ?? ""}` : it.kind === "pdf" ? `${m?.docTitle ?? ""} ${m?.author ?? ""} ${it.docText ?? ""}` : "";

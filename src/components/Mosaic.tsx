@@ -103,7 +103,11 @@ interface Pos {
  * whichever column is shortest). The gallery fills this in; null when there is none that way.
  */
 export type NavDir = "up" | "down" | "left" | "right";
-export const galleryNav: { move: ((id: string, dir: NavDir) => string | null) | null } = { move: null };
+export const galleryNav: {
+  move: ((id: string, dir: NavDir) => string | null) | null;
+  /** Goes to the next item that way, in the gallery or the single view (an arrow key's name; see App). */
+  step: ((key: string, shift?: boolean) => void) | null;
+} = { move: null, step: null };
 
 export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -113,6 +117,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
   const GAP = useStore((s) => s.prefs.tileGap);
   const radius = useStore((s) => s.prefs.tileRadius);
   const square = useStore((s) => s.prefs.gallery === "grid");
+  const whole = useStore((s) => s.prefs.gallery === "grid" && s.prefs.gridWhole);
   const list = useStore((s) => s.prefs.gallery === "list");
   const fixedName = useStore((s) => s.prefs.listNameW !== null);
   const typeface = useTypeface();
@@ -524,7 +529,7 @@ export function Mosaic({ items, hidden = false }: { items: Item[]; hidden?: bool
 
   return (
     <div
-      className={`mosaic ${hidden ? "under" : ""} ${square ? "grid" : ""} ${list ? "list dense" : ""} ${list && fixedName ? "fixed-name" : ""} ${selectMode ? "select-mode" : ""}`}
+      className={`mosaic ${hidden ? "under" : ""} ${square ? "grid" : ""} ${whole ? "whole" : ""} ${list ? "list dense" : ""} ${list && fixedName ? "fixed-name" : ""} ${selectMode ? "select-mode" : ""}`}
       ref={ref}
       aria-hidden={hidden || undefined}
       style={{ "--tile-radius": `${radius}px` } as React.CSSProperties}

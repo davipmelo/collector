@@ -1,0 +1,10 @@
+{
+  "build": {
+    "beforeBundleCommand": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-windows-dlls.ps1"
+  },
+  "bundle": {
+    "resources": {
+      "windows-dlls/*.dll": "./"
+    }
+  }
+}

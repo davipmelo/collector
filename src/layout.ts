@@ -35,9 +35,9 @@ export const useLayout = create<LayoutState>((set, get) => ({
   },
 }));
 
-/** Which panels must give way at this window width. */
-export function autoHide(width: number, o: { left: boolean; right: boolean; leftW: number; rightW: number }) {
-  const right = o.right && width - (o.left ? o.leftW : 0) - o.rightW < MIN_CENTER;
+/** Which panels must give way at this window width (keepRight: the right one is in use, so the left one does). */
+export function autoHide(width: number, o: { left: boolean; right: boolean; leftW: number; rightW: number; keepRight?: boolean }) {
+  const right = o.right && !o.keepRight && width - (o.left ? o.leftW : 0) - o.rightW < MIN_CENTER;
   const left = o.left && width - (o.right && !right ? o.rightW : 0) - o.leftW < MIN_CENTER;
   return { left, right };
 }

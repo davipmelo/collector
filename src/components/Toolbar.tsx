@@ -17,12 +17,14 @@ import {
   SelectMode,
   SortIcon,
   Square,
+  FitWhole,
+  FitFill,
   Trash2,
   Upload,
 } from "../icons";
 import { useStore } from "../store";
-import { addLinkDialog, emptyTrash, exportZip, importDialog, importFolderDialog, newText } from "../actions";
-import { type SortKey } from "../filter";
+import { useUi, addLinkDialog, emptyTrash, exportZip, importDialog, importFolderDialog, newText } from "../actions";
+import { byMeaning, type SortKey } from "../filter";
 import { Popover, StepSlider } from "./common";
 import { useLayout } from "../layout";
 import { t, tn } from "../i18n";
@@ -48,6 +50,8 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
   const nSelected = useStore((s) => s.selection.length);
   const selectMode = useStore((s) => s.selectMode);
   const source = useStore((s) => s.source);
+  /** Searching by meaning: the order is how close each picture is. */
+  const relevance = useStore((s) => byMeaning(s.filters));
   const multi = source.kind === "multi" ? source : null;
   const dupLevel = useStore((s) => s.dupLevel);
   const dupScanning = useStore((s) => s.dupScanning);
@@ -60,14 +64,17 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
   const sortInfo = SORTS.find((s) => s.key === prefs.sort.key);
   const auto = useLayout((s) => s.auto);
   const pinned = useLayout((s) => s.pinned);
+  const tagOpen = useUi((s) => !!s.tagDialog);
   /** In a narrow window a panel button opens the panel over the gallery instead. */
   const togglePanel = (side: "left" | "right") => {
     const lay = useLayout.getState();
+    // The tag panel is in the right panel's place: the button closes it.
+    if (side === "right" && tagOpen) return useUi.getState().openTagDialog(null);
     if (lay.auto[side]) lay.pin(side, !lay.pinned[side]);
     else setPrefs(side === "left" ? { showLeft: !prefs.showLeft } : { showRight: !prefs.showRight });
   };
   const leftOn = auto.left ? pinned.left : prefs.showLeft;
-  const rightOn = auto.right ? pinned.right : prefs.showRight;
+  const rightOn = tagOpen || (auto.right ? pinned.right : prefs.showRight);
 
   return (
     <div className="toolbar" data-tauri-drag-region>
@@ -177,6 +184,17 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
           <SelectMode size={16} />
         </button>
 
+        {view === "mosaic" && prefs.gallery === "grid" && (
+          <button
+            className="icon-btn"
+            aria-pressed={prefs.gridWhole}
+            onClick={() => setPrefs({ gridWhole: !prefs.gridWhole })}
+            title={prefs.gridWhole ? t("Showing whole pictures. Click to fill the squares") : t("Pictures fill the squares (cropped). Click to show them whole")}
+          >
+            {prefs.gridWhole ? <FitWhole size={16} /> : <FitFill size={16} />}
+          </button>
+        )}
+
         {view === "mosaic" && prefs.gallery !== "list" && prefs.gallery !== "cloud" && (
           <StepSlider
             className="zoom-slider"
@@ -192,14 +210,14 @@ export function Toolbar({ title, count }: { title: string; count: number }) {
           <div className="sort-btn">
             <button
               className="ghost-btn sort-dir"
-              disabled={prefs.sort.key === "random"}
+              disabled={relevance || prefs.sort.key === "random"}
               onClick={() => setPrefs({ sort: { ...prefs.sort, desc: !prefs.sort.desc } })}
               title={sortInfo?.asc ? t("{order} — click to reverse", { order: t(prefs.sort.desc ? sortInfo.desc : sortInfo.asc) }) : t("Shuffled")}
             >
               <SortIcon by={prefs.sort.key} desc={prefs.sort.desc} size={15} />
             </button>
-            <button className="ghost-btn sort-key" onClick={() => setSortOpen((o) => !o)} title={t("Sort by")}>
-              <span className="sort-label">{sortInfo && t(sortInfo.label)}</span>
+            <button className="ghost-btn sort-key" onClick={() => setSortOpen((o) => !o)} disabled={relevance} title={relevance ? t("Searching by meaning: the closest pictures come first") : t("Sort by")}>
+              <span className="sort-label">{relevance ? t("Relevance") : sortInfo && t(sortInfo.label)}</span>
               <ChevronDown size={12} className="sort-caret" />
             </button>
           </div>

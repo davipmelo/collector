@@ -1,22 +1,25 @@
-// Adding and removing tags on one or more items: the right panel's tag box and the Add Tag…
-// dialog are the same component, so they behave the same way.
+// Adding and removing tags on one or more items: the right panel's tag box and the tag panel (T)
+// are the same component, so they behave the same way.
 //
-// With nothing typed, the list offers the tags used last on this computer, then tags that go
-// with these items (tags that usually come with theirs, and tags of pictures that look like
-// them), then the rest in the order chosen for tag lists. While typing, the tags that match:
-// those starting with the text first, then those containing it. ↑/↓ pick one, Enter or a click
-// adds it; Enter with none picked adds what is typed (a name typed in another case goes to the
-// existing tag). A comma also adds what is typed. Backspace in an empty field removes the last tag.
+// With nothing typed, the right panel's list offers the tags used last on this computer, then
+// tags that go with these items (tags that usually come with theirs, and tags of pictures that
+// look like them), then the rest in the order chosen for tag lists. The tag panel has room for every
+// tag instead, as chips to recognize rather than remember (see TagBoard): the local AI's likely
+// ones first, the recent ones, then each group, with the chance that each fits.
+// While typing, the tags that match (accents don't matter): those starting with the text first,
+// then those containing it. The first is already picked, so Enter adds an existing tag; making a
+// new one is the last row. A comma adds what is typed. Backspace in an empty field removes the
+// last tag.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Item } from "../api";
 import { useStore } from "../store";
 import { undoGroup } from "../history";
-import { X } from "../icons";
+import { Plus, Sparkle, X } from "../icons";
 import { t } from "../i18n";
-import { listedTagIds, noteRecentTag, recentTags, sortTagIds, suggestTags, tagByName, tagCounts, tagHex, tagName } from "../tags";
+import { listedTagIds, noteRecentTag, recentTags, sortGroups, sortTagIds, suggestTags, tagById, tagByName, tagCounts, tagHex, tagName } from "../tags";
 import { ensureTag } from "../tagActions";
-import { TagSuggestions } from "./TagSuggestions";
+import { TagSuggestions, useTagChances } from "./TagSuggestions";
 
 /** A tag as a chip, with its color. */
 export function TagChip({ id, onClick, onRemove, fresh }: { id: string; onClick?: () => void; onRemove?: () => void; fresh?: boolean }) {
@@ -34,6 +37,75 @@ export function TagChip({ id, onClick, onRemove, fresh }: { id: string; onClick?
   );
 }
 
+/** Lowercase and without accents, to compare what is typed with names ("pos" finds "Pós"). */
+const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/** A tag likely enough to be offered first in the tag panel (the right panel asks for more). */
+const BOARD_MIN_CHANCE = 0.25;
+const BOARD_SUGGESTED = 8;
+
+/** The mouse really moved (a list that opens under a still pointer must not change what Enter adds). */
+const moved = (e: React.MouseEvent) => e.movementX !== 0 || e.movementY !== 0;
+
+type Section = { key: string; title: string; ids: string[] };
+
+/** The tag panel's tags, all in view: sections of chips, each with the AI's chance that it fits. */
+function TagBoard({
+  sections,
+  chances,
+  stale,
+  hi,
+  onPick,
+  boardRef,
+}: {
+  sections: Section[];
+  chances: Map<string, number>;
+  /** The chances are still the last picture's. */
+  stale: boolean;
+  /** The chip picked with the arrow keys, counted along all sections (-1: none). */
+  hi: number;
+  onPick: (id: string) => void;
+  boardRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  let i = -1;
+  return (
+    <div className={`tag-board ${stale ? "stale" : ""}`} ref={boardRef}>
+      {sections.map((s) => (
+        <section key={s.key}>
+          <div className="tag-suggest-head">
+            {s.key === "suggested" && <Sparkle size={12} />}
+            {s.title}
+          </div>
+          <div className="tag-board-chips">
+            {s.ids.map((id) => {
+              const at = ++i;
+              const hex = tagHex(id);
+              const p = chances.get(id);
+              const note = tagById(id)?.note?.trim();
+              const tip = [p !== undefined ? t("{p}% chance of fitting", { p: Math.round(p * 100) }) : "", note ?? ""].filter(Boolean).join(" · ");
+              return (
+                <button
+                  key={id}
+                  data-at={at}
+                  className={`tag-chip ${hex ? "colored" : ""} ${at === hi ? "hi" : ""}`}
+                  style={hex ? ({ "--tag-color": hex } as React.CSSProperties) : undefined}
+                  title={tip || undefined}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onPick(id)}
+                >
+                  {hex && <i className="tag-dot" />}
+                  <span className="tag-board-name">{tagName(id)}</span>
+                  {p !== undefined && p >= 0.1 && <span className="tag-board-pct">{Math.round(p * 100)}%</span>}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 type Row = { id: string; n: number; why?: "recent" | "suggested" };
 
 export function TagEditor({
@@ -42,13 +114,16 @@ export function TagEditor({
   autoFocus = false,
   limit = 8,
   onEscape,
+  onStep,
 }: {
   items: Item[];
-  /** The list of tags is part of the layout (in a dialog) instead of floating over it. */
+  /** The list of tags is part of the layout (the tag panel) instead of floating over it. */
   inline?: boolean;
   autoFocus?: boolean;
   limit?: number;
   onEscape?: () => void;
+  /** ← and → in the empty field: go to another item. */
+  onStep?: (key: string, shift: boolean) => void;
 }) {
   const all = useStore((s) => s.items);
   const tags = useStore((s) => s.tags);
@@ -87,7 +162,38 @@ export function TagEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idKey, focus, inline, common.length]);
 
-  const query = q.trim().toLowerCase();
+  // The tag panel's board: likely tags, recent ones, then every tag by its group.
+  const groups = useStore((s) => s.tagGroups);
+  const { chances, stale } = useTagChances(items, inline);
+  const sections = useMemo((): Section[] => {
+    if (!inline) return [];
+    const have = new Set(common);
+    const turnedDown = (id: string) => items.every((i) => i.notTags?.includes(id) || i.tags.includes(id));
+    const likely = [...chances].filter(([id, p]) => p >= BOARD_MIN_CHANCE && !have.has(id) && !turnedDown(id)).map(([id]) => id);
+    const first = [...new Set([...likely, ...suggested.filter((id) => !have.has(id))])].slice(0, BOARD_SUGGESTED);
+    const recent = recentTags().filter((id) => !have.has(id) && !first.includes(id)).slice(0, 6);
+    // In each group the likely ones lead; the rest keep the order chosen for tag lists.
+    const lead = (id: string) => ((chances.get(id) ?? 0) >= 0.1 ? chances.get(id)! : 0);
+    const byChance = (ids: string[]) => ids.map((id, i) => ({ id, i })).sort((a, b) => lead(b.id) - lead(a.id) || a.i - b.i).map((x) => x.id);
+    const rest = ordered.filter((id) => !have.has(id));
+    const known = new Set(groups.map((g) => g.id));
+    const inGroup = (id: string) => {
+      const g = tagById(id)?.group;
+      return g && known.has(g) ? g : null;
+    };
+    const out: Section[] = [
+      { key: "suggested", title: t("Suggested"), ids: first },
+      { key: "recent", title: t("Recent"), ids: recent },
+      ...sortGroups(groups).map((g) => ({ key: g.id, title: g.name, ids: byChance(rest.filter((id) => inGroup(id) === g.id)) })),
+    ];
+    const loose = byChance(rest.filter((id) => !inGroup(id)));
+    out.push({ key: "loose", title: out.slice(2).some((s) => s.ids.length) ? t("Other tags") : t("All tags"), ids: loose });
+    return out.filter((s) => s.ids.length);
+  }, [inline, common, chances, suggested, ordered, groups, items]);
+  const flat = useMemo(() => sections.flatMap((s) => s.ids), [sections]);
+  const boardRef = useRef<HTMLDivElement>(null);
+
+  const query = fold(q.trim());
   const suggestions: Row[] = useMemo(() => {
     const have = new Set(common);
     const row = (id: string, why?: Row["why"]): Row => ({ id, n: counts.get(id) ?? 0, why });
@@ -105,17 +211,42 @@ export function TagEditor({
       return out.slice(0, Math.max(limit, out.findIndex((r) => !r.why) + 3));
     }
     const pool = ordered.filter((id) => !have.has(id));
-    const name = (id: string) => tagName(id).toLowerCase();
-    const starts = pool.filter((id) => name(id).startsWith(query));
+    const name = (id: string) => fold(tagName(id));
+    // The very name typed comes before longer ones ("Art" before "Art Nouveau").
+    const starts = pool.filter((id) => name(id).startsWith(query)).sort((a, b) => Number(name(b) === query) - Number(name(a) === query));
     const contains = pool.filter((id) => !name(id).startsWith(query) && name(id).includes(query));
     return [...starts, ...contains].slice(0, limit).map((id) => row(id));
   }, [counts, common, query, limit, ordered, suggested]);
-  const exact = tagByName(query);
+  const exact = tagByName(q);
+  const board = inline && !query;
+  /** Rows the arrows go through while typing: the tags found, then "new tag". */
+  const rows = suggestions.length + (query && !exact ? 1 : 0);
 
-  useEffect(() => setHi(-1), [query]);
+  // Typing picks the first tag found (not when the items already have the very tag typed).
+  const already = !!exact && common.includes(exact.id);
+  useEffect(() => setHi(query && !already ? 0 : -1), [query, already]);
+  // The chances arrive a moment after the board shows and reorder it: the picked tag stays picked.
+  const lastFlat = useRef(flat);
   useEffect(() => {
-    listRef.current?.querySelector(".on")?.scrollIntoView({ block: "nearest" });
-  }, [hi]);
+    const before = lastFlat.current;
+    lastFlat.current = flat;
+    if (board && before !== flat) setHi((h) => (h < 0 ? -1 : flat.indexOf(before[h])));
+  }, [flat, board]);
+  // The board changes when a tag is added: nothing stays picked by accident.
+  useEffect(() => {
+    if (board) setHi(-1);
+  }, [board, common.length, idKey]);
+  // Another item: back to the top, where the likely ones are.
+  useEffect(() => {
+    if (boardRef.current) boardRef.current.scrollTop = 0;
+  }, [idKey]);
+  /** Scrolls to the picked one only when the keyboard picked it. */
+  const byKey = useRef(false);
+  useEffect(() => {
+    if (!byKey.current) return;
+    byKey.current = false;
+    (board ? boardRef : listRef).current?.querySelector(board ? ".hi" : ".on")?.scrollIntoView({ block: "nearest" });
+  }, [hi, board]);
 
   /** Add a tag by id, or by name (an existing tag of that name in any case, or a new one). */
   const add = async (v: { id: string } | { name: string }) => {
@@ -147,6 +278,7 @@ export function TagEditor({
       <div className="tag-input-wrap">
         <input
           ref={input}
+          id={inline ? "tag-panel-input" : undefined}
           autoFocus={autoFocus}
           className={`field ${inline ? "big" : ""}`}
           placeholder={inline ? t("Type to search your tags…") : t("Add tag…")}
@@ -166,17 +298,28 @@ export function TagEditor({
           onFocus={() => setFocus(true)}
           onBlur={() => setTimeout(() => setFocus(false), 150)}
           onKeyDown={(e) => {
-            if (e.key === "ArrowDown" && suggestions.length) {
+            if (e.nativeEvent.isComposing) return;
+            if (!q && onStep && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !(e.metaKey || e.ctrlKey || e.altKey)) {
               e.preventDefault();
-              setHi((h) => (h + 1) % suggestions.length);
-            } else if (e.key === "ArrowUp" && suggestions.length) {
+              onStep(e.key, e.shiftKey);
+            } else if (board && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+              // Through every chip in reading order; up from the first one leaves the board.
               e.preventDefault();
-              setHi((h) => (h <= 0 ? suggestions.length - 1 : h - 1));
+              byKey.current = true;
+              setHi((h) => (e.key === "ArrowDown" ? Math.min(flat.length - 1, h + 1) : Math.max(-1, h - 1)));
+            } else if (e.key === "ArrowDown" && rows) {
+              e.preventDefault();
+              byKey.current = true;
+              setHi((h) => (h + 1) % rows);
+            } else if (e.key === "ArrowUp" && rows) {
+              e.preventDefault();
+              byKey.current = true;
+              setHi((h) => (h <= 0 ? rows - 1 : h - 1));
             } else if (e.key === "Enter") {
               e.preventDefault();
-              if (hi >= 0 && suggestions[hi]) add({ id: suggestions[hi].id });
+              if (board && hi >= 0 && flat[hi]) add({ id: flat[hi] });
+              else if (!board && hi >= 0 && suggestions[hi]) add({ id: suggestions[hi].id });
               else if (q.trim()) addTyped(q);
-              else onEscape?.();
             } else if (e.key === "Tab" && query && suggestions.length) {
               e.preventDefault();
               add({ id: suggestions[Math.max(0, hi)].id });
@@ -184,12 +327,15 @@ export function TagEditor({
               remove(common[common.length - 1]);
             } else if (e.key === "Escape") {
               e.stopPropagation();
-              if (onEscape) onEscape();
+              // First what is typed, then the panel.
+              if (onEscape && q) setQ("");
+              else if (onEscape) onEscape();
               else (e.target as HTMLElement).blur();
             }
           }}
         />
-        {open && (
+        {board && <TagBoard sections={sections} chances={chances} stale={stale} hi={hi} onPick={(id) => add({ id })} boardRef={boardRef} />}
+        {open && !board && (
           <div ref={listRef} className={`tag-suggest ${inline ? "inline" : "pop"}`}>
             {suggestions.map((r, i) => {
               const why = r.why ?? "none";
@@ -202,7 +348,7 @@ export function TagEditor({
                   <button
                     className={`tag-suggest-row ${i === hi ? "on" : ""}`}
                     onMouseDown={(e) => e.preventDefault()}
-                    onMouseEnter={() => setHi(i)}
+                    onMouseMove={(e) => moved(e) && setHi(i)}
                     onClick={() => add({ id: r.id })}
                   >
                     <TagChip id={r.id} />
@@ -212,9 +358,15 @@ export function TagEditor({
               );
             })}
             {query && !exact && (
-              <button className="tag-suggest-row new" onMouseDown={(e) => e.preventDefault()} onClick={() => addTyped(q)}>
+              <button
+                className={`tag-suggest-row new ${hi === suggestions.length ? "on" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseMove={(e) => moved(e) && setHi(suggestions.length)}
+                onClick={() => addTyped(q)}
+              >
+                <Plus size={12} />
                 <span className="muted small">
-                  {t("Enter: new tag")} “<b>{q.trim()}</b>”
+                  {t("Create the new tag")} “<b>{q.trim()}</b>”
                 </span>
               </button>
             )}

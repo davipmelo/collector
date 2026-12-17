@@ -6,9 +6,12 @@ Inspirado no **Eagle** (organização), no **Lightroom Classic** (triagem, filtr
 
 - Roda em **Windows e macOS**
 - Guarda tudo em **resolução original**, sem nenhum downscale
+- Organiza com pastas, pastas inteligentes, etiquetas, estrelas e filtros por cor, tipo, formato e mais
+- Tem uma **IA local** opcional, que não envia nada para fora: **busca por significado** (descreva a imagem e ela encontra, mesmo sem etiqueta), sugestões de etiquetas, etiquetagem em lote e duplicados
+- Mostra a galeria em mosaico, grade (com as imagens cortadas ou inteiras), lista ou nuvem de etiquetas
 - Biblioteca sincronizada entre computadores via **Google Drive**, com proteção contra corrupção
 
-**Versão atual: 0.3.2** · veja o [CHANGELOG](CHANGELOG.md)
+**Versão atual: 0.7.1** · veja o [CHANGELOG](CHANGELOG.md)
 
 ## Documentação
 
@@ -18,7 +21,7 @@ Inspirado no **Eagle** (organização), no **Lightroom Classic** (triagem, filtr
 
 ## Instalar
 
-Os instaladores de Windows e macOS são gerados automaticamente pelo GitHub quando uma versão é marcada (tag `v0.1.2`…). Eles aparecem em **Releases**. No Windows, prefira o `…_x64-setup.exe`.
+Os instaladores de Windows e macOS são gerados automaticamente pelo GitHub quando uma versão é marcada (tag `v0.1.2`…). Eles aparecem em **Releases**. No Windows, prefira o `…_x64-setup.exe`. Não é preciso instalar mais nada: as bibliotecas da Microsoft que o app usa vão no instalador (o WebView2 já vem no Windows; se faltar, o instalador baixa).
 
 Depois de instalado, o app **se atualiza sozinho**: ele verifica novas versões ao abrir e a cada hora e pergunta antes de instalar.
 
@@ -42,9 +45,12 @@ npm run tauri build    # gera o instalador para o sistema atual
 
 1. Atualize a versão em `package.json`, `src-tauri/Cargo.toml` e `src-tauri/tauri.conf.json`.
 2. Descreva as mudanças no `CHANGELOG.md`.
-3. Faça commit, crie a tag (`git tag v0.1.1`) e envie (`git push --tags`).
+3. Atualize também a "Versão atual" deste README.
+4. Faça commit, crie a tag (`git tag v0.1.1`) e envie (`git push --tags`).
 
 O GitHub publica a release com os instaladores, as assinaturas e o `latest.json`, que é o que os apps instalados leem para se atualizar.
+
+No Windows, `scripts/windows-dlls.ps1` junta as DLLs que vão no instalador e `scripts/check-windows-dlls.ps1` interrompe o build se faltar alguma. Ao atualizar o `ort`, confira a versão do DirectML no primeiro.
 
 ### Chave de assinatura das atualizações
 

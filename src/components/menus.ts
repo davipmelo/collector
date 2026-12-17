@@ -240,8 +240,10 @@ function newFolderWith(ids: string[]) {
   });
 }
 
-/** The Add Tag… dialog: same tag box as the right panel. */
+/** The tag panel (T). What the menu was opened on becomes the selection, so it is clear what is being tagged. */
 function addTagTo(ids: string[]) {
+  const s = useStore.getState();
+  if (!s.selectMode && (ids.length !== s.selection.length || ids.some((id) => !s.selection.includes(id)))) s.select(ids, ids[0], ids[0]);
   useUi.getState().openTagDialog(ids);
 }
 

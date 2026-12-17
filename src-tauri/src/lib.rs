@@ -445,7 +445,7 @@ fn ai_status(state: State<AppState>) -> Res<AiStatus> {
     } else {
         0
     };
-    let gpu = state.ai_model.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.on_gpu());
+    let gpu = state.ai_model.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.on_gpu());
     Ok(AiStatus { available: ai::AVAILABLE, installed, download, indexed, total: cands.len(), size, gpu })
 }
 
@@ -570,6 +570,23 @@ async fn ai_rank_tag(app: AppHandle, tag: String, name: String, description: Opt
             negatives: not.iter().map(|s| s.as_str()).collect(),
         };
         state.with_ai_store(|s| Ok(ai::classify_tag(&s.vecs, &all, &cands, &ev, ai::CLF)))
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Search by meaning: the pictures closest to what `text` says, closest first (see `ai::search`).
+#[tauri::command]
+async fn ai_search(app: AppHandle, text: String) -> Res<Vec<(String, f32)>> {
+    tauri::async_runtime::spawn_blocking(move || -> Res<Vec<(String, f32)>> {
+        let state = app.state::<AppState>();
+        if text.trim().is_empty() {
+            return Ok(vec![]);
+        }
+        let q = ai::search_vector(&text, |t| state.ai_text(t))?;
+        let all = state.with_lib(|l| l.ai_candidates())?;
+        let all: Vec<&str> = all.iter().map(|(id, _)| id.as_str()).collect();
+        state.with_ai_store(|s| Ok(ai::search(&s.vecs, &all, &q)))
     })
     .await
     .map_err(err)?
@@ -1744,6 +1761,7 @@ pub fn run() {
             ai_cancel_install,
             ai_index,
             ai_rank_tag,
+            ai_search,
             ai_train_tags,
             ai_suggest_tags,
         ])

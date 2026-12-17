@@ -286,6 +286,8 @@ export const api = {
   /** Tagging: items without `tag`, most likely to fit first: [id, score]. */
   aiRankTag: (tag: string, name: string, description: string | null) =>
     invoke<[string, number][]>("ai_rank_tag", { tag, name, description }),
+  /** Search by meaning: the pictures closest to what `text` says, closest first: [id, how much it stands out]. */
+  aiSearch: (text: string) => invoke<[string, number][]>("ai_search", { text }),
   /** Keep these tags' classifiers up to date, in the background (for the right panel's suggestions). */
   aiTrainTags: (tags: { id: string; name: string; description: string | null }[]) => invoke<void>("ai_train_tags", { tags }),
   /** How likely each tag fits the items: [tag, average chance, how many it fits]. */

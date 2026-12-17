@@ -915,7 +915,7 @@ function Preview({ items }: { items: Item[] }) {
 }
 
 /** Several items show as a fanned stack of the first few. A click opens the item large. */
-function PreviewPicture({ items }: { items: Item[] }) {
+export function PreviewPicture({ items }: { items: Item[] }) {
   const lib = useStore((s) => s.lib)!;
   const shown = items.slice(0, 4);
   const srcs = shown.map((it) => {

@@ -15,6 +15,7 @@ import { useLayoutEffect } from "react";
 import { motionLevel } from "./motion";
 import { useStore, viewChangeHooks } from "./store";
 import { dims } from "./filter";
+import { fitLift, fitScale } from "./fit";
 
 type Rect = { x: number; y: number; w: number; h: number };
 type Pending = { kind: "open" | "close"; id: string; from: Rect; ghost: HTMLImageElement; veil: HTMLDivElement | null; radius: number };
@@ -29,7 +30,17 @@ const rectOf = (el: Element): Rect => {
   const r = el.getBoundingClientRect();
   return { x: r.left, y: r.top, w: r.width, h: r.height };
 };
+/** Where the picture itself is: an image shown whole in its square leaves bars around it. */
+const picRect = (img: HTMLElement): Rect => {
+  const r = rectOf(img);
+  if (!(img instanceof HTMLImageElement) || !img.naturalWidth || !r.w || !r.h || getComputedStyle(img).objectFit !== "contain") return r;
+  const s = Math.min(r.w / img.naturalWidth, r.h / img.naturalHeight);
+  const w = img.naturalWidth * s,
+    h = img.naturalHeight * s;
+  return { x: r.x + (r.w - w) / 2, y: r.y + (r.h - h) / 2, w, h };
+};
 const onScreen = (r: Rect, area: Rect) => r.w > 0 && r.y + r.h > area.y && r.y < area.y + area.h && r.x + r.w > area.x && r.x < area.x + area.w;
+const isWhole = (el: HTMLElement) => getComputedStyle(el).objectFit === "contain";
 const tileSel = (id: string) => `.mosaic .tile[data-id="${CSS.escape(id)}"]`;
 const fullImg = () => document.querySelector<HTMLImageElement>(".viewer-stage .zoom-img:not(.blur)");
 const place = (el: HTMLElement, r: Rect) => {
@@ -73,9 +84,9 @@ function before(from: "mosaic" | "single", to: "mosaic" | "single", id: string |
     const tile = document.querySelector<HTMLElement>(tileSel(id));
     const img = tile?.querySelector<HTMLImageElement>(".tile-media img");
     if (!tile || !img?.currentSrc || !img.naturalWidth) return;
-    const r = rectOf(img);
+    const r = picRect(img);
     if (!onScreen(r, area)) return;
-    const radius = parseFloat(getComputedStyle(tile).borderRadius) || 0;
+    const radius = isWhole(img) ? 0 : parseFloat(getComputedStyle(tile).borderRadius) || 0;
     ghost.src = img.currentSrc;
     place(ghost, r);
     ghost.style.borderRadius = `${radius}px`;
@@ -84,7 +95,7 @@ function before(from: "mosaic" | "single", to: "mosaic" | "single", id: string |
     pending = { kind: "open", id, from: r, ghost, veil: null, radius };
   } else if (from === "single" && to === "mosaic") {
     // Zoomed in or moved around: the picture isn't where a flight would start from.
-    if (!document.querySelector(".zoom-bar button:first-child.on")) return;
+    if (!document.querySelector(".zoom-stage[data-fit]")) return;
     const full = fullImg();
     const img = full && full.complete && full.naturalWidth && full.style.opacity !== "0" ? full : document.querySelector<HTMLImageElement>(".viewer-stage .zoom-img.blur");
     if (!img?.currentSrc) return;
@@ -108,10 +119,11 @@ function viewerRect(id: string): Rect | null {
   const box = rectOf(stage);
   let [nw, nh] = dims(item);
   if (!nw || !nh) [nw, nh] = [1600, 1200];
-  const s = Math.min((box.w - 48) / nw, (box.h - 48) / nh, 1);
+  const bar = !useStore.getState().focusMode;
+  const s = fitScale(box.w, box.h, nw, nh, bar);
   const w = nw * s,
     h = nh * s;
-  return { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h };
+  return { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2 - fitLift(box.h, h, bar), w, h };
 }
 
 function launch(p: Pending): boolean {
@@ -126,8 +138,8 @@ function launch(p: Pending): boolean {
   } else {
     const tile = document.querySelector<HTMLElement>(tileSel(p.id));
     const media = tile?.querySelector<HTMLElement>(".tile-media img") ?? tile?.querySelector<HTMLElement>(".tile-media");
-    to = media ? rectOf(media) : null;
-    r1 = tile ? parseFloat(getComputedStyle(tile).borderRadius) || 0 : 0;
+    to = media ? picRect(media) : null;
+    r1 = tile && !(media && isWhole(media)) ? parseFloat(getComputedStyle(tile).borderRadius) || 0 : 0;
     if (to && !onScreen(to, area)) to = null;
   }
   if (!to || !to.w || !to.h) return false;

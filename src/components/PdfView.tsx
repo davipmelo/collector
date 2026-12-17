@@ -397,7 +397,7 @@ export function PdfReader({ doc, item }: { doc: PdfDoc; item: Item }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const ui = useUi.getState();
-      if (ui.prompt || ui.menu || ui.tagDialog || ui.tagManager || ui.shortcuts || useStore.getState().settingsOpen) return;
+      if (ui.prompt || ui.menu || ui.tagManager || ui.shortcuts || useStore.getState().settingsOpen) return;
       const mod = e.metaKey || e.ctrlKey;
       const k = e.key.toLowerCase();
       // ⌘F searches the PDF (not the library) while one is open.

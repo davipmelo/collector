@@ -18,6 +18,40 @@ import { tagMenu } from "./menus";
 import { Plus, X } from "../icons";
 import { t } from "../i18n";
 
+const NO_CHANCES = new Map<string, number>();
+/**
+ * The AI's chance, 0–1, that each tag fits the items (their average), most likely first; empty
+ * while it isn't known. Tags with few examples or left out of suggestions have none.
+ * While other items' chances are on their way the last ones stay (`stale`), so lists don't jump twice.
+ */
+export function useTagChances(items: Item[], on: boolean): { chances: Map<string, number>; stale: boolean } {
+  const installed = useAi((s) => !!s.status?.installed);
+  const models = useAi((s) => s.models);
+  const indexed = useAi((s) => s.status?.indexed);
+  const [res, setRes] = useState<{ key: string; map: Map<string, number> } | null>(null);
+  const key = items.map((i) => i.id).join(",");
+  useEffect(() => {
+    if (!on || !installed || !key) return;
+    let live = true;
+    // Going through pictures with the arrows: ask only once the selection rests.
+    const timer = window.setTimeout(() => {
+      api
+        .aiSuggestTags(key.split(","), suggestableTags())
+        .then((r) => live && setRes({ key, map: new Map(r.tags.map(([id, c]) => [id, c])) }))
+        .catch((e) => {
+          console.warn("ai suggest", e);
+          if (live) setRes({ key, map: NO_CHANCES });
+        });
+    }, 90);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [on, installed, models, key, indexed]);
+  if (!on || !installed || !key || !res) return { chances: NO_CHANCES, stale: false };
+  return { chances: res.map, stale: res.key !== key };
+}
+
 type Sug = { id: string; chance: number; fits: number };
 
 export function TagSuggestions({ items }: { items: Item[] }) {

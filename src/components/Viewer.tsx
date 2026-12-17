@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Camera, ChevronLeft, ChevronRight, Focus, Minus, Pause, Play, Plus, SpeakerHigh, SpeakerLow, SpeakerX } from "../icons";
+import { ActualSize, Camera, ChevronLeft, ChevronRight, FitPage, Focus, Minus, Pause, Play, Plus, SpeakerHigh, SpeakerLow, SpeakerX } from "../icons";
 import { errorText, originalUrl, thumbUrl, youtubeId, type Item } from "../api";
 import { dims } from "../filter";
+import { fitLift, fitScale } from "../fit";
 import { useStore } from "../store";
 import { textName, useUi } from "../actions";
 import { undoGroup } from "../history";
@@ -455,8 +456,11 @@ function ZoomImage({ item }: { item: Item }) {
   }, []);
 
   const [nw, nh] = nat[0] && nat[1] ? nat : [1600, 1200];
-  const fit = Math.min((box.w - 48) / nw, (box.h - 48) / nh, 1);
+  // Focus mode hides the bar, so the image has the whole height there.
+  const bar = !useStore((s) => s.focusMode);
+  const fit = fitScale(box.w, box.h, nw, nh, bar);
   const scale = zoom ?? fit;
+  const lift = (sc: number) => fitLift(box.h, nh * sc, bar);
 
   // The image stays centered: it can only be moved where it is larger than the stage,
   // and never so far that a gap opens between its edge and the stage's.
@@ -520,7 +524,7 @@ function ZoomImage({ item }: { item: Item }) {
   const style = {
     width: nw * scale,
     height: nh * scale,
-    transform: `translate(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y}px))`,
+    transform: `translate(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y - lift(scale)}px))`,
   };
   const pct = Math.round(scale * 100);
 
@@ -533,6 +537,7 @@ function ZoomImage({ item }: { item: Item }) {
   return (
     <div
       ref={ref}
+      data-fit={zoom === null || undefined}
       className={`zoom-stage ${pannable && !zoomKey ? "space" : ""} ${zoomKey && !space ? "scrub" : ""}`}
       onDoubleClick={(e) => {
         if (isZoomWheel(e) || isSpaceDown()) return;
@@ -547,7 +552,7 @@ function ZoomImage({ item }: { item: Item }) {
           const r = e.currentTarget.getBoundingClientRect();
           const ox = e.clientX - r.left - r.width / 2;
           const oy = e.clientY - r.top - r.height / 2;
-          drag.current = { mode: "zoom", x: e.clientX, y: e.clientY, s0: scale, ux: (ox - pan.x) / scale, uy: (oy - pan.y) / scale, ox, oy };
+          drag.current = { mode: "zoom", x: e.clientX, y: e.clientY, s0: scale, ux: (ox - pan.x) / scale, uy: (oy + lift(scale) - pan.y) / scale, ox, oy };
           e.preventDefault();
         } else if (pannable) {
           // Drag to look around an image larger than the window (holding Space works too).
@@ -565,7 +570,7 @@ function ZoomImage({ item }: { item: Item }) {
         }
         const delta = e.clientX - d.x - (e.clientY - d.y);
         const next = Math.min(8, Math.max(Math.min(fit, 0.05), d.s0 * Math.exp(delta * 0.006)));
-        setPan(clamp({ x: d.ox - d.ux * next, y: d.oy - d.uy * next }, next));
+        setPan(clamp({ x: d.ox - d.ux * next, y: d.oy + lift(next) - d.uy * next }, next));
         setZoom(Math.abs(next - fit) < 1e-3 ? null : next);
       }}
       onPointerUp={() => (drag.current = null)}
@@ -584,22 +589,17 @@ function ZoomImage({ item }: { item: Item }) {
           setLoaded(true);
         }}
       />
-      <div className="zoom-bar" onDoubleClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
-        <button className={zoom === null ? "on" : ""} onClick={() => setZoom(null)} title={t("Fit to window (Z)")}>
-          {t("Fit")}
-        </button>
-        <button className={zoom !== null && Math.abs(scale - 1) < 1e-3 ? "on" : ""} onClick={() => zoomAt(1)} title={t("Actual size (Z)")}>
-          100%
-        </button>
-        <span className="zoom-sep" />
-        <button onClick={() => step(-1)} title={t("Zoom out (−)")}>
-          <Minus size={13} />
+      {/* The same bar as the PDF's (and the video's), in the same order: − % + │ fit, actual size. */}
+      <div className="vbar pdf-bar img-bar" onDoubleClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
+        <button className="vbar-btn" onClick={() => step(-1)} title={t("Zoom out (−)")}>
+          <Minus size={14} />
         </button>
         {editing !== null ? (
           <input
-            className="zoom-input"
+            className="pdf-page-input img-zoom-input"
             autoFocus
             value={editing}
+            onFocus={(e) => e.target.select()}
             onChange={(e) => setEditing(e.target.value)}
             onBlur={commitPct}
             onKeyDown={(e) => {
@@ -609,12 +609,19 @@ function ZoomImage({ item }: { item: Item }) {
             }}
           />
         ) : (
-          <button className="zoom-pct" onClick={() => setEditing(String(pct))} title={t("Type a zoom level")}>
+          <button className="pdf-zoom" onClick={() => setEditing(String(pct))} title={t("Type a zoom level")}>
             {pct}%
           </button>
         )}
-        <button onClick={() => step(1)} title={t("Zoom in (+)")}>
-          <Plus size={13} />
+        <button className="vbar-btn" onClick={() => step(1)} title={t("Zoom in (+)")}>
+          <Plus size={14} />
+        </button>
+        <span className="pdf-bar-sep" />
+        <button className={`vbar-btn ${zoom === null ? "on" : ""}`} onClick={() => setZoom(null)} title={t("Fit to window (Z)")}>
+          <FitPage size={15} />
+        </button>
+        <button className={`vbar-btn ${zoom !== null && Math.abs(scale - 1) < 1e-3 ? "on" : ""}`} onClick={() => zoomAt(1)} title={t("Actual size (Z)")}>
+          <ActualSize size={15} />
         </button>
       </div>
     </div>

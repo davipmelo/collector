@@ -49,6 +49,8 @@ export interface Prefs {
   tagFavFirst: boolean;
   /** Information under each square of the grid (J cycles): 0 none, 1 some, 2 more. */
   gridInfo: 0 | 1 | 2;
+  /** The grid shows each picture whole in its square, with plain bars beside it (false: cropped to fill it). */
+  gridWhole: boolean;
   /** How much the app moves (see motion.ts); unset: from the system's "reduce motion". */
   motion?: "off" | "fast" | "fancy";
 }
@@ -91,6 +93,7 @@ const defaultPrefs: Prefs = {
   videoSound: true,
   gallery: "mosaic",
   gridInfo: 0,
+  gridWhole: false,
   listNameW: null,
   inspPreview: true,
   listCols: DEFAULT_LIST_COLS,
@@ -420,7 +423,8 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ filters: { ...s.filters, ...p } }));
   },
   resetFilters() {
-    set({ filters: emptyFilters });
+    // The search box keeps looking the way it was (by words or by meaning).
+    set((s) => ({ filters: { ...emptyFilters, meaning: s.filters.meaning } }));
   },
 
   setPrefs(p) {

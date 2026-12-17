@@ -30,7 +30,6 @@ function nearestLabel(steps: { v: number; label: string }[], value: number) {
   return t(steps.reduce((a, b) => (Math.abs(b.v - value) < Math.abs(a.v - value) ? b : a)).label);
 }
 import { RELEASES_URL, useUpdate } from "../updater";
-import { TagEditor } from "./TagEditor";
 
 export function ContextMenu() {
   const menu = useUi((s) => s.menu);
@@ -141,38 +140,6 @@ export function ContextMenu() {
 function splitLast(v: string) {
   const i = v.lastIndexOf(",");
   return { before: i < 0 ? [] : v.slice(0, i).split(",").map((t) => t.trim()).filter(Boolean), last: v.slice(i + 1).trim() };
-}
-
-/** Add Tag…: the right panel's tag box, for the items the menu was opened on. */
-export function TagDialog() {
-  const ids = useUi((s) => s.tagDialog);
-  const close = () => useUi.getState().openTagDialog(null);
-  const all = useStore((s) => s.items);
-  const items = useMemo(() => {
-    if (!ids) return [];
-    const set = new Set(ids);
-    return all.filter((i) => set.has(i.id));
-  }, [ids, all]);
-  if (!ids) return null;
-  return (
-    <div className="modal-back" onMouseDown={close}>
-      <div className="modal small tag-dialog" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="modal-head">
-          <h2>{ids.length > 1 ? t("Add tags to {n} items", { n: ids.length }) : t("Add tags")}</h2>
-          <button className="icon-btn" onClick={close} title={t("Close (Esc)")}>
-            <X size={15} />
-          </button>
-        </div>
-        <TagEditor items={items} inline autoFocus limit={30} onEscape={close} />
-        <div className="modal-actions">
-          <span className="muted small tag-dialog-hint">{t("↑↓ to pick · Enter to add · Esc to close")}</span>
-          <button className="primary-btn" onClick={close}>
-            {t("Done")}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
 }
 
 export function Prompt() {

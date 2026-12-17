@@ -2,6 +2,63 @@
 
 Versions follow `MAJOR.MINOR.PATCH`.
 
+## 0.7.1 — 2026-12-17
+
+Find pictures by describing them, a tag panel beside the picture that shows every tag with how well it fits, whole pictures in the grid, and a Windows app that needs nothing else installed.
+
+### New
+- **Search by meaning.** Click the sparkle in the search box and describe what is in the picture ("foggy forest", "woman in red"): the local AI finds it, **even without any tag**, closest first. It works with the other filters and in any folder or tag.
+  - It understands Portuguese and English. If a short word brings odd results, say a little more ("sea with waves" rather than "sea"); English is still a bit more precise.
+  - It needs the local AI (the same download as Tagging). The first search after opening the app takes a few seconds.
+- **Whole pictures in the grid.** A button beside the size slider switches between filling the squares (cropped, as before) and showing each picture whole, with plain bars beside it. The choice is kept.
+- **The installed version** shows beside the name Collector, at the top left.
+
+### Changed
+- **Tagging (T) now opens beside the picture, not over it.** It takes the right panel's place and stays open while you go from one picture to the next: the suggestions follow. ← and → change pictures without leaving the field, ↑ and ↓ go through the tags, Esc closes it.
+- **It shows all your tags at once**, to recognize instead of remember: the ones the AI finds likely first, then the recent ones, then each tag group. Each tag shows its chance of fitting, and its description when you point at it.
+- **Enter adds the first tag found** while you type. Making a new tag is now a separate line at the end of the list, so typing "car" no longer makes a new tag when you have "cars".
+- **The zoom bar of pictures** now looks like the ones for PDFs and videos: centered at the bottom, with the same buttons. A picture that fits the window leaves room for it, so nothing is covered.
+- Accents don't matter when looking for a tag: "pos" finds "Pós".
+
+### Fixed
+- In "Untagged", the arrows go on to the next picture after you tag one, instead of going back to the first.
+- **Windows: "MSVCP140_1.dll was not found".** The app no longer needs the Visual C++ Redistributable: the files it uses come in the installer.
+- **Windows: the AI gets the version of DirectML it needs**, in the installer, instead of depending on the one in Windows, which is often older and could leave the AI on the processor, much slower.
+- The AI's engine no longer has Microsoft's usage reporting on (Windows).
+
+### Removed
+- The tag window that opened in the middle of the screen: the panel beside the picture took its place.
+
+---
+
+<!-- pt-BR -->
+**Em português**
+
+Encontre imagens descrevendo-as, um painel de etiquetas ao lado da imagem que mostra todas elas e o quanto combinam, imagens inteiras na grade e um app de Windows que não precisa de mais nada instalado.
+
+### Adicionado
+- **Busca por significado.** Clique no brilho da caixa de busca e descreva o que há na imagem ("floresta com neblina", "mulher de vermelho"): a IA local encontra, **mesmo sem etiqueta**, das mais próximas para as menos. Funciona junto com os outros filtros e em qualquer pasta ou etiqueta.
+  - Entende português e inglês. Se uma palavra curta trouxer resultados estranhos, diga um pouco mais ("mar com ondas" em vez de "mar"); em inglês ainda é um pouco mais precisa.
+  - Precisa da IA local (o mesmo download do Etiquetar). A primeira busca depois de abrir o app leva alguns segundos.
+- **Imagens inteiras na grade.** Um botão ao lado do controle de tamanho alterna entre preencher os quadrados (com corte, como antes) e mostrar cada imagem inteira, com faixas lisas ao lado. A escolha fica guardada.
+- **A versão instalada** aparece ao lado do nome Collector, no canto superior esquerdo.
+
+### Alterado
+- **Etiquetar (T) agora abre ao lado da imagem, não por cima.** O painel ocupa o lugar do painel direito e continua aberto enquanto você passa de uma imagem para outra: as sugestões acompanham. ← e → trocam de imagem sem sair do campo, ↑ e ↓ andam pelas etiquetas e Esc fecha.
+- **Ele mostra todas as suas etiquetas de uma vez**, para reconhecer em vez de lembrar: primeiro as que a IA acha prováveis, depois as recentes, depois cada grupo de etiquetas. Cada uma mostra a chance de combinar e, ao passar o mouse, a descrição.
+- **Enter adiciona a primeira etiqueta encontrada** enquanto você digita. Criar uma etiqueta nova agora é uma linha separada no fim da lista, então digitar "car" não cria mais uma etiqueta nova quando você já tem "carros".
+- **A barra de zoom das imagens** agora segue o visual das de PDF e vídeo: centralizada embaixo, com os mesmos botões. A imagem ajustada à janela deixa espaço para ela, então nada fica coberto.
+- Acentos não fazem diferença ao procurar uma etiqueta: "pos" encontra "Pós".
+
+### Corrigido
+- Em "Sem etiquetas", as setas seguem para a próxima imagem depois que você etiqueta uma, em vez de voltar para a primeira.
+- **Windows: "MSVCP140_1.dll não foi encontrado".** O app não precisa mais do Visual C++ Redistributable: os arquivos que ele usa vêm no instalador.
+- **Windows: a IA recebe a versão do DirectML de que precisa**, no instalador, em vez de depender da que vem no Windows, que costuma ser mais antiga e podia deixar a IA no processador, bem mais lenta.
+- O motor da IA não fica mais com o envio de dados de uso da Microsoft ligado (Windows).
+
+### Removido
+- A janela de etiquetas que abria no meio da tela: o painel ao lado da imagem ficou no lugar dela.
+
 ## 0.7.0 — 2026-12-11
 
 The local AI now suggests tags for the pictures you select, and the whole app moves: pictures fly open from the gallery, the gallery slides into place, buttons, tags and windows answer with small springy movements.

@@ -39,7 +39,7 @@ interface UiState {
   /** `suggest`: names offered while typing (comma-separated entries, each matched on its own). */
   askText(title: string, value: string, confirm: string, onSubmit: (v: string) => void, suggest?: () => string[]): void;
   closePrompt(): void;
-  /** Items the Add Tag… dialog is for. */
+  /** Items the tag panel (T) is for; it follows the selection while open. Null: closed. */
   tagDialog: string[] | null;
   openTagDialog(ids: string[] | null): void;
   /** The smart bin being edited (id null: a new one). */
@@ -72,7 +72,10 @@ export const useUi = create<UiState>((set) => ({
   askText: (title, value, confirm, onSubmit, suggest) => set({ prompt: { title, value, confirm, onSubmit, suggest } }),
   closePrompt: () => set({ prompt: null }),
   tagDialog: null,
-  openTagDialog: (tagDialog) => set({ tagDialog }),
+  openTagDialog: (tagDialog) => {
+    set({ tagDialog });
+    if (tagDialog) setTimeout(() => document.getElementById("tag-panel-input")?.focus());
+  },
   binEditor: null,
   openBinEditor: (binEditor) => set({ binEditor }),
   tagManager: false,

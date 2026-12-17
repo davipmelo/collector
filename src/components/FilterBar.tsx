@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Circle, Heart, Minus, Palette, Search, Shapes, Star, Tag, X, Film, SlidersHorizontal, ChevronRight } from "../icons";
+import { Circle, Sparkle, Heart, Minus, Palette, Search, Shapes, Star, Tag, X, Film, SlidersHorizontal, ChevronRight } from "../icons";
 import { useStore } from "../store";
+import { useAi } from "../ai";
 import { useDrop } from "./dropState";
 import { LABELS, activeFilterCount, isSpan, kindLabel, type Filters, type Orientation, type TagCountOp } from "../filter";
 import { HueSlider, Popover, RangeSlider, StarIcon, ValueSlider } from "./common";
@@ -134,6 +135,20 @@ export function FilterBar() {
 
   const up = (p: Partial<Filters>) => set(p);
 
+  const ai = useAi((s) => s.status);
+  const searching = useAi((s) => s.searching);
+  const toggleMeaning = () => {
+    if (!f.meaning && !ai?.installed) {
+      // The AI isn't on this computer yet: Tagging has the button that downloads it.
+      const s = useStore.getState();
+      s.setSource({ kind: "tagging", tag: null });
+      s.toast(t("Search by meaning needs the local AI: download it here first."), "info");
+      return;
+    }
+    up({ meaning: !f.meaning });
+    document.getElementById("search-input")?.focus();
+  };
+
   // The search box takes the room the buttons leave, so the buttons and Clear never move.
   // The bar stays on one line: when the search box would get narrower than SEARCH_MIN, the
   // buttons show only their icons, and get their names back as soon as there is room again.
@@ -177,10 +192,10 @@ export function FilterBar() {
   return (
     <div ref={bar} className={`filterbar ${compact ? "compact" : ""}`}>
       <div className={`search ${searchDrop ? "drop" : ""}`} data-drop="search">
-        <Search size={14} />
+        {f.meaning && searching ? <span className="spinner tiny" /> : <Search size={14} />}
         <input
           id="search-input"
-          placeholder={t("Search names, tags, notes, links…")}
+          placeholder={f.meaning ? t("Describe what is in the picture…") : t("Search names, tags, notes, links…")}
           value={f.text}
           onChange={(e) => up({ text: e.target.value })}
           onKeyDown={(e) => e.key === "Escape" && (e.currentTarget.blur(), up({ text: "" }))}
@@ -188,6 +203,20 @@ export function FilterBar() {
         {f.text && (
           <button className="icon-btn tiny" onClick={() => up({ text: "" })}>
             <X size={12} />
+          </button>
+        )}
+        {ai?.available && (
+          <button
+            className={`icon-btn tiny meaning-btn ${f.meaning ? "on" : ""}`}
+            aria-pressed={f.meaning}
+            onClick={toggleMeaning}
+            title={
+              f.meaning
+                ? t("Searching by meaning. Click to search names, tags and notes again")
+                : t("Search by meaning: describe what is in the picture and the local AI finds it, tagged or not")
+            }
+          >
+            <Sparkle size={14} weight={f.meaning ? "fill" : "regular"} />
           </button>
         )}
       </div>

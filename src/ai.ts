@@ -1,6 +1,7 @@
 // The local AI on the app's side (the model itself runs in Rust: see src-tauri/src/ai.rs).
 //
-// It is used in two ways. In the right panel, the selected items get a few suggested tags
+// It is used in three ways. The search box can look by meaning (the sparkle button): the pictures
+// that look most like what was typed, tagged or not, closest first. In the right panel, the selected items get a few suggested tags
 // (see TagSuggestions.tsx): every tag with enough examples has a small classifier, kept up to
 // date in the background, that judges any picture at once. And by Tagging, in the left panel: pick a tag and the gallery shows every item that
 // doesn't have it yet, from the most likely to fit to the least, judged by the tag's name, its
@@ -15,6 +16,7 @@ import { create } from "zustand";
 import { listen } from "@tauri-apps/api/event";
 import { api, errorText, type AiStatus } from "./api";
 import { useStore } from "./store";
+import { byMeaning } from "./filter";
 import { tagById, tagName } from "./tags";
 import { t, tn } from "./i18n";
 
@@ -37,6 +39,9 @@ interface AiState {
   ranking: boolean;
   /** Tagging shows every picture without the tag, the ones with little chance too. */
   showAll: boolean;
+  /** The search by meaning's latest results: ids, closest first (of `text`, in catalog `lib`). */
+  search: { lib: string; text: string; order: string[] } | null;
+  searching: boolean;
   /** Goes up each time tag classifiers were trained (the right panel asks again). */
   models: number;
 
@@ -45,6 +50,8 @@ interface AiState {
   cancelInstall(): Promise<void>;
   /** Analyze the pictures that have no embedding yet. */
   index(): Promise<void>;
+  /** Look for what the search box says, by meaning (again, if `force`). */
+  runSearch(force?: boolean): Promise<void>;
   /** Make the ranking for the tag open in Tagging (again, if what it's made from changed). */
   loadRank(force?: boolean): Promise<void>;
 }
@@ -56,6 +63,8 @@ let topAfterRank = false;
 
 let indexing = false;
 let rankRun = 0;
+let searchRun = 0;
+let searchTimer: number | undefined;
 let rankTimer: number | undefined;
 
 function taggingTag(): string | null {
@@ -82,6 +91,8 @@ export const useAi = create<AiState>((set, get) => ({
   rank: null,
   ranking: false,
   showAll: false,
+  search: null,
+  searching: false,
   models: 0,
 
   async refresh() {
@@ -129,7 +140,31 @@ export const useAi = create<AiState>((set, get) => ({
       await get().refresh();
       // New pictures were analyzed: the open tag's list may now hold more.
       get().loadRank(true);
+      get().runSearch(true);
       scheduleTrain(500);
+    }
+  },
+
+  async runSearch(force = false) {
+    const { filters, lib } = useStore.getState();
+    const text = filters.text.trim();
+    const run = ++searchRun;
+    if (!lib || !byMeaning(filters)) return set({ search: null, searching: false });
+    const cur = get().search;
+    if (!force && cur?.text === text && cur.lib === lib.id) return set({ searching: false });
+    set({ searching: true });
+    try {
+      const r = await api.aiSearch(text);
+      if (run !== searchRun) return;
+      set({ search: { lib: lib.id, text, order: r.map((x) => x[0]) } });
+      // Other words: the closest pictures are at the top.
+      if (cur?.text !== text) requestAnimationFrame(() => taggingView.toTop?.());
+    } catch (e) {
+      if (run !== searchRun) return;
+      set({ search: { lib: lib.id, text, order: [] } });
+      useStore.getState().toast(errorText(e), "error");
+    } finally {
+      if (run === searchRun) set({ searching: false });
     }
   },
 
@@ -279,6 +314,14 @@ export function installAi(): () => void {
   const unsubTrain = useStore.subscribe((s, prev) => {
     if (s.items !== prev.items || s.tags !== prev.tags) scheduleTrain();
   });
+  // The search box, while it looks by meaning: once the typing rests.
+  const unsubSearch = useStore.subscribe((s, prev) => {
+    if (s.filters.text === prev.filters.text && s.filters.meaning === prev.filters.meaning && s.lib?.id === prev.lib?.id) return;
+    clearTimeout(searchTimer);
+    if (!byMeaning(s.filters)) return void useAi.getState().runSearch();
+    useAi.setState({ searching: true });
+    searchTimer = window.setTimeout(() => useAi.getState().runSearch(), 350);
+  });
   // Tagging opened on a tag (or its description changed, or items were tagged elsewhere).
   const unsubSrc = useStore.subscribe((s, prev) => {
     if (s.source.kind !== "tagging" || !s.source.tag) return;
@@ -291,6 +334,8 @@ export function installAi(): () => void {
     unsub();
     unsubSrc();
     unsubTrain();
+    unsubSearch();
+    clearTimeout(searchTimer);
     clearTimeout(trainTimer);
     clearTimeout(timer);
   };

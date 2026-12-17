@@ -130,6 +130,9 @@ export function SmartBin({ size = 16, ...rest }: { size?: number; className?: st
   );
 }
 export const Sparkle = wrap(P.Sparkle);
+/** The grid's squares: the picture fills the square (cropped), or shows whole with bars beside it. */
+export const FitFill = wrap(P.CornersOut);
+export const FitWhole = wrap(P.FrameCorners);
 export const Check = wrap(P.Check);
 export const DotsThree = wrap(P.DotsThree);
 
@@ -146,6 +149,15 @@ export function Mosaic({ size = 16, ...rest }: { size?: number; className?: stri
 }
 export const FitWidth = wrap(P.ArrowsOutLineHorizontal);
 export const FitPage = wrap(P.FrameCorners);
+/** Actual size: the frame of FitPage, with the picture at its own size in the middle (not stretched to the corners). */
+export function ActualSize({ size = 16, ...rest }: { size?: number; className?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 256 256" fill="none" stroke="currentColor" strokeWidth={16} strokeLinejoin="round" {...rest}>
+      <rect x="32" y="48" width="192" height="160" rx="8" />
+      <rect x="96" y="96" width="64" height="64" rx="8" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
 export const ImageSquare = wrap(P.ImageSquare);
 export const Sidebar = wrap(P.SidebarSimple);
 export const PageSingle = wrap(P.File);

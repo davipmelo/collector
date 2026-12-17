@@ -2783,61 +2783,10 @@ input[type="range"]::-webkit-slider-thumb {
 
 /* ----- single view tools ----- */
 
-.zoom-bar {
-  position: absolute;
-  right: 14px;
-  bottom: 12px;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 9px;
-  background: var(--pop-bg);
-  box-shadow: 0 0 0 1px var(--line-2);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-}
-.zoom-bar button {
-  display: grid;
-  place-items: center;
-  min-width: 26px;
-  height: 24px;
-  padding: 0 7px;
-  border-radius: 6px;
-  color: var(--text-2);
-}
-.zoom-bar button:hover {
-  background: var(--bg-4);
-  color: var(--text);
-}
-.zoom-bar button.on {
-  color: var(--accent-text);
-  background: var(--grad-soft);
-}
-.zoom-bar .zoom-pct {
-  min-width: 48px;
-  color: var(--text);
-}
-.zoom-input {
-  width: 48px;
-  height: 24px;
-  border: none;
-  border-radius: 6px;
-  background: var(--bg-1);
-  text-align: center;
-  outline: 1px solid var(--accent-line);
-  font-size: 11.5px;
-}
-.zoom-sep {
-  width: 1px;
-  height: 16px;
-  margin: 0 3px;
-  background: var(--line-2);
-}
 /* ----- F: only the gallery or the image ----- */
 
 .focus-mode .viewer-top,
-.focus-mode .zoom-bar,
+.focus-mode .img-bar,
 .focus-mode .nav-btn {
   display: none;
 }
@@ -3509,17 +3458,6 @@ button.cat-row:hover {
 }
 .set-row .update-row {
   width: 100%;
-}
-
-/* ----- Add Tag… dialog ----- */
-.modal.tag-dialog {
-  width: 420px;
-}
-.modal.tag-dialog .modal-actions {
-  align-items: center;
-}
-.tag-dialog-hint {
-  margin-right: auto;
 }
 
 /* ----- computers that sync the catalog ----- */
@@ -6466,8 +6404,7 @@ button.lh-name.on {
 /* A soft shadow under every bar at the bottom of the single view, so it stands out over the picture. */
 .vbar,
 .pdf-bar,
-.pdf-search,
-.zoom-bar {
+.pdf-search {
   box-shadow:
     0 0 0 1px var(--line-2),
     0 2px 6px rgba(0, 0, 0, 0.22),
@@ -6482,8 +6419,7 @@ button.lh-name.on {
 }
 :root[data-theme="light"] .vbar,
 :root[data-theme="light"] .pdf-bar,
-:root[data-theme="light"] .pdf-search,
-:root[data-theme="light"] .zoom-bar {
+:root[data-theme="light"] .pdf-search {
   box-shadow:
     0 0 0 1px var(--line-2),
     0 2px 6px rgba(0, 0, 0, 0.08),
@@ -6491,8 +6427,7 @@ button.lh-name.on {
 }
 :root[data-theme="hacker"] .vbar,
 :root[data-theme="hacker"] .pdf-bar,
-:root[data-theme="hacker"] .pdf-search,
-:root[data-theme="hacker"] .zoom-bar {
+:root[data-theme="hacker"] .pdf-search {
   box-shadow:
     0 0 0 1px rgba(0, 255, 102, 0.06),
     0 0 18px rgba(0, 255, 102, 0.08),
@@ -6593,16 +6528,14 @@ button.lh-name.on {
 /* The bars at the bottom of the single view are opaque (the picture under them doesn't show through). */
 .vbar,
 .pdf-bar,
-.pdf-search,
-.zoom-bar {
+.pdf-search {
   background: var(--bg-3);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 :root[data-theme="hacker"] .vbar,
 :root[data-theme="hacker"] .pdf-bar,
-:root[data-theme="hacker"] .pdf-search,
-:root[data-theme="hacker"] .zoom-bar {
+:root[data-theme="hacker"] .pdf-search {
   background: var(--bg-1);
 }
 /* Tags filter: the tags in use, on top. */
@@ -7659,8 +7592,7 @@ button.lh-name.on {
 .chip,
 .nav-btn,
 .set-nav-item,
-.tag-chip button,
-.zoom-bar button {
+.tag-chip button {
   transition-property: background, color, border-color, filter, opacity, box-shadow, transform;
   transition-duration: var(--d1);
   transition-timing-function: var(--ease);
@@ -7671,8 +7603,7 @@ button.lh-name.on {
 .seg button:active:not(:disabled),
 .chip:active,
 .nav-btn:active,
-.set-nav-item:active,
-.zoom-bar button:active {
+.set-nav-item:active {
   transform: scale(var(--press));
   transition-duration: 60ms;
 }
@@ -7892,4 +7823,159 @@ button.lh-name.on {
   z-index: 59;
   background: var(--viewer-bg);
   pointer-events: none;
+}
+
+/* ----- 0.7.1 ----- */
+/* The installed version, beside the app's name. */
+.brand-version {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--bg-3);
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.brand-btn:hover .brand-version {
+  background: var(--bg-5);
+}
+/* Grid with whole pictures: plain bars in a dark neutral of the theme. */
+.mosaic.grid.whole .tile-media {
+  background: var(--whole-bg, var(--bg-2));
+}
+.mosaic.grid.whole .tile-media > img,
+.mosaic.grid.whole .tile-media > video {
+  object-fit: contain;
+}
+:root[data-tone="light"] .mosaic.grid.whole {
+  --whole-bg: var(--bg-4);
+}
+/* Search by meaning: the sparkle in the search box. */
+.search .spinner.tiny {
+  flex-shrink: 0;
+}
+.meaning-btn {
+  flex-shrink: 0;
+}
+.meaning-btn.on {
+  color: var(--accent-text);
+}
+/* The tag panel's board (T): every tag at once, by group, the likely ones first. */
+.tag-board {
+  flex: 1;
+  min-height: 0;
+  margin-top: 8px;
+  padding: 0 2px 12px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.tag-board.stale .tag-board-pct {
+  opacity: 0.35;
+}
+/* The tag panel itself: the picture, its tags and the field stay put; only the board scrolls. */
+.tag-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 10px 10px 8px 14px;
+}
+.tag-panel-head h2 {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.tag-panel-head .icon-btn {
+  margin-left: auto;
+}
+.tag-panel > .insp-preview {
+  flex-shrink: 0;
+  height: min(280px, 32vh);
+  margin: 0 12px 10px;
+}
+.tag-panel > .insp-preview:not(.stack):not(.text) img {
+  max-width: 100%;
+  max-height: 100%;
+}
+.tag-panel > .tag-editor {
+  flex: 1;
+  min-height: 0;
+  padding: 0 12px;
+}
+.tag-panel .tag-list {
+  flex-shrink: 0;
+}
+.tag-panel .tag-input-wrap {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.tag-panel .tag-input-wrap > .field {
+  flex-shrink: 0;
+}
+.tag-panel .tag-suggest.inline {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+.tag-panel .tag-suggest-row {
+  flex-shrink: 0;
+}
+.tag-panel-hint {
+  flex-shrink: 0;
+  padding: 8px 14px 10px;
+  border-top: 1px solid var(--line);
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.tag-panel-empty {
+  padding: 4px 14px;
+}
+.tag-board .tag-suggest-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 10px 2px 6px;
+}
+.tag-board section:first-child .tag-suggest-head {
+  padding-top: 2px;
+}
+.tag-board-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.tag-board .tag-chip {
+  max-width: 100%;
+  cursor: pointer;
+}
+.tag-board .tag-chip.hi {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -1px;
+  color: var(--text);
+}
+.tag-board-pct {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+.tag-board-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tag-suggest-row .tag-chip {
+  min-width: 0;
+}
+/* The image's zoom bar: the PDF's. */
+.img-bar {
+  cursor: default;
+}
+.img-bar .img-zoom-input {
+  width: 46px;
 }

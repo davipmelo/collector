@@ -7,6 +7,7 @@
 //! - Tagging (see `classify_tag`): for one tag, every picture that doesn't have it yet, from the most
 //!   likely to fit to the least, judged by the tag's name and description, by the pictures that
 //!   already have it, and by the ones the user said don't fit.
+//! - Search by meaning (see `search`): the pictures closest to what the user typed, tagged or not.
 //!
 //! Nothing leaves the computer. The model (SigLIP 2 So400m, about 1.6 GB) is downloaded once, on
 //! request, into the app's local folder. Pictures run on the graphics card when there is one
@@ -108,16 +109,18 @@ mod engine {
     pub struct Model {
         _env: ort::environment::Environment,
         vision_path: PathBuf,
-        vision: Mutex<Vision>,
+        /// Loaded the first time a picture is analyzed: a search only needs the text half, and
+        /// this one takes several seconds.
+        vision: Mutex<Option<Vision>>,
         text: Mutex<Session>,
         tok: tokenizers::Tokenizer,
-        vision_out: String,
         text_out: String,
         text_inputs: Vec<String>,
     }
 
     struct Vision {
         session: Session,
+        out: String,
         /// Running on the graphics card (if that fails, it goes back to the processor).
         gpu: bool,
     }
@@ -224,35 +227,40 @@ mod engine {
 
     impl Model {
         pub fn load(dir: &Path) -> Result<Model> {
-            let env = ort::init().with_name("collector").build().map_err(|e| anyhow!("{e}"))?;
+            // Telemetry off: ONNX Runtime's Windows build can report usage to Microsoft, and the app
+            // promises that nothing leaves the computer.
+            let env = ort::init().with_name("collector").with_telemetry(false).build().map_err(|e| anyhow!("{e}"))?;
             let vision_path = dir.join(FILES[1].0);
-            let vision = match gpu_session(&env, &vision_path) {
-                Ok(session) => Vision { session, gpu: true },
-                Err(e) => {
-                    eprintln!("AI: pictures on the processor ({e})");
-                    Vision { session: cpu_session(&env, &vision_path)?, gpu: false }
-                }
-            };
             let text = cpu_session(&env, &dir.join(FILES[2].0))?;
             let tok = tokenizers::Tokenizer::from_file(dir.join(FILES[0].0)).map_err(|e| anyhow!("tokenizer: {e}"))?;
-            let vision_out = pick_output(&vision.session);
             let text_out = pick_output(&text);
             let text_inputs = text.inputs().iter().map(|i| i.name().to_string()).collect();
             Ok(Model {
                 _env: env,
                 vision_path,
-                vision: Mutex::new(vision),
+                vision: Mutex::new(None),
                 text: Mutex::new(text),
                 tok,
-                vision_out,
                 text_out,
                 text_inputs,
             })
         }
 
-        /// Whether pictures run on the graphics card.
-        pub fn on_gpu(&self) -> bool {
-            self.vision.lock().map(|v| v.gpu).unwrap_or(false)
+        fn load_vision(&self) -> Result<Vision> {
+            let (session, gpu) = match gpu_session(&self._env, &self.vision_path) {
+                Ok(session) => (session, true),
+                Err(e) => {
+                    eprintln!("AI: pictures on the processor ({e})");
+                    (cpu_session(&self._env, &self.vision_path)?, false)
+                }
+            };
+            Ok(Vision { out: pick_output(&session), session, gpu })
+        }
+
+        /// Whether pictures run on the graphics card (None until the first one is analyzed).
+        pub fn on_gpu(&self) -> Option<bool> {
+            // Busy analyzing: don't wait for it, the app asks again.
+            self.vision.try_lock().ok().and_then(|v| v.as_ref().map(|v| v.gpu))
         }
 
         /// Embeddings of several picture files (the items' thumbnails are plenty: the model looks
@@ -280,11 +288,16 @@ mod engine {
         }
 
         fn run_vision(&self, k: usize, data: Vec<f32>) -> Result<Vec<Vec<f32>>> {
-            let mut v = self.vision.lock().map_err(|_| anyhow!("model busy"))?;
+            let mut guard = self.vision.lock().map_err(|_| anyhow!("model busy"))?;
+            if guard.is_none() {
+                *guard = Some(self.load_vision()?);
+            }
+            let v = guard.as_mut().unwrap();
+            let name = v.out.clone();
             let run = |s: &mut Session, data: Vec<f32>| -> Result<Vec<Vec<f32>>> {
                 let input = Tensor::from_array(([k, 3, SIDE, SIDE], data.into_boxed_slice())).map_err(|e| anyhow!("{e}"))?;
                 let out = s.run(ort::inputs!["pixel_values" => input]).map_err(|e| anyhow!("{e}"))?;
-                let (_, flat) = out[self.vision_out.as_str()].try_extract_tensor::<f32>().map_err(|e| anyhow!("{e}"))?;
+                let (_, flat) = out[name.as_str()].try_extract_tensor::<f32>().map_err(|e| anyhow!("{e}"))?;
                 let dim = flat.len() / k;
                 Ok(flat
                     .chunks_exact(dim)
@@ -357,8 +370,8 @@ mod engine {
         pub fn embed_images(&self, _paths: &[&Path]) -> Result<Vec<Result<Vec<f32>>>> {
             bail!("The local AI is not available on Intel Macs")
         }
-        pub fn on_gpu(&self) -> bool {
-            false
+        pub fn on_gpu(&self) -> Option<bool> {
+            None
         }
         pub fn embed_text(&self, _text: &str) -> Result<Vec<f32>> {
             bail!("The local AI is not available on Intel Macs")
@@ -796,6 +809,70 @@ pub fn classify_tag(
     out
 }
 
+// ----- search by meaning ---------------------------------------------------
+
+/// A picture is a result when it is at least this many standard deviations closer to the words
+/// than the typical picture…
+pub const SEARCH_MIN_Z: f32 = 2.2;
+/// …but this many are always given (a rare thing may have few clear matches), and never more than
+/// `SEARCH_MAX`.
+pub const SEARCH_MIN: usize = 40;
+pub const SEARCH_MAX: usize = 400;
+
+/// What a text in each language has in common with every other text in it, whatever it is about:
+/// the mean of the embeddings of `BANK_PT` and `BANK_EN`, made once with this model (see the test
+/// `make_language_means`). Without taking it out, a search in Portuguese put pictures with
+/// Portuguese writing on them first, whatever was asked.
+static LANG_MEANS: &[u8] = include_bytes!("lang_means.bin");
+
+/// The ways a search is put to the model: as typed, and as the caption of a picture (a single
+/// word in Portuguese says little to the model by itself; "foto de cavalo" does).
+fn search_phrases(q: &str) -> [String; 3] {
+    let q = q.trim();
+    [q.to_string(), format!("foto de {q}"), format!("imagem de {q}")]
+}
+
+fn mean(vs: &[Vec<f32>]) -> Vec<f32> {
+    let mut m = vec![0f32; vs.first().map_or(0, |v| v.len())];
+    for v in vs {
+        for (a, b) in m.iter_mut().zip(v) {
+            *a += b / vs.len() as f32;
+        }
+    }
+    m
+}
+
+/// What to look for, from the text typed: the mean of its phrasings, less what it only has for
+/// being in its language (of the two known ones, the closest). `embed` gives a text's embedding.
+pub fn search_vector<E>(text: &str, embed: impl Fn(&str) -> std::result::Result<Vec<f32>, E>) -> std::result::Result<Vec<f32>, E> {
+    let vs = search_phrases(text).iter().map(|p| embed(p)).collect::<std::result::Result<Vec<_>, E>>()?;
+    let mut q = mean(&vs);
+    let means = from_blob(LANG_MEANS);
+    if !q.is_empty() && means.len() == 2 * q.len() {
+        // The language is told from the words as typed (the phrasings are always in Portuguese).
+        let (pt, en) = means.split_at(q.len());
+        let cos = |m: &[f32]| dot(&vs[0], m) / dot(m, m).sqrt().max(1e-6);
+        let lang = if cos(pt) >= cos(en) { pt } else { en };
+        for (x, m) in q.iter_mut().zip(lang) {
+            *x -= m;
+        }
+    }
+    Ok(q)
+}
+
+/// The pictures closest to `q` (see `search_vector`), closest first, with how far each stands out
+/// from the typical picture (standard deviations).
+pub fn search(vecs: &HashMap<String, Vec<f32>>, all: &[&str], q: &[f32]) -> Vec<(String, f32)> {
+    let ids: Vec<&str> = all.iter().copied().filter(|id| vecs.contains_key(*id)).collect();
+    let mut z: Vec<f32> = ids.iter().map(|id| dot(&vecs[*id], q)).collect();
+    standardize(&mut z);
+    let mut out: Vec<(String, f32)> = ids.iter().zip(z).map(|(id, z)| (id.to_string(), z)).collect();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let clear = out.iter().take_while(|(_, z)| *z >= SEARCH_MIN_Z).count();
+    out.truncate(clear.clamp(SEARCH_MIN, SEARCH_MAX));
+    out
+}
+
 // ----- suggesting tags for a picture ----------------------------------------
 
 /// A tag's trained classifier, kept so any picture can be judged against it at once (the right
@@ -870,6 +947,51 @@ pub fn fit_tag(vecs: &HashMap<String, Vec<f32>>, all: &[&str], ev: &TagEvidence,
 #[cfg(test)]
 mod eval {
     use super::*;
+
+    /// Everyday things, places, looks and feelings, the same in both languages.
+    const BANK_PT: &str = "homem|mulher|criança|rosto|carro|casa|rua|montanha|árvore|flor|comida|bebida|livro|cadeira|porta|janela|céu|nuvem|rio|pedra|fogo|gato|pássaro|peixe|roupa|sapato|chapéu|bolsa|telefone|computador|dinheiro|música|dança|futebol|festa|trabalho|escola|igreja|avião|barco|bicicleta|ponte|deserto|neve|noite|manhã|verão|inverno|vermelho|azul|amarelo|verde|alegria|tristeza|medo|raiva|calma|desenho|pintura|escultura|fotografia antiga|pessoa sentada à mesa|cidade vista de cima|mulher olhando para a câmera";
+    const BANK_EN: &str = "man|woman|child|face|car|house|street|mountain|tree|flower|food|drink|book|chair|door|window|sky|cloud|river|stone|fire|cat|bird|fish|clothes|shoe|hat|bag|phone|computer|money|music|dance|football|party|work|school|church|airplane|boat|bicycle|bridge|desert|snow|night|morning|summer|winter|red|blue|yellow|green|joy|sadness|fear|anger|calm|drawing|painting|sculpture|old photograph|person sitting at a table|city seen from above|woman looking at the camera";
+
+    /// Makes lang_means.bin again (only needed with another model): MODELDIR=<model folder>.
+    #[test]
+    #[ignore]
+    fn make_language_means() {
+        let m = Model::load(Path::new(&std::env::var("MODELDIR").unwrap())).unwrap();
+        let mut out = vec![];
+        for bank in [BANK_PT, BANK_EN] {
+            let vs: Vec<Vec<f32>> = bank.split('|').flat_map(|w| search_phrases(w).map(|p| m.embed_text(&p).unwrap())).collect();
+            out.extend(to_blob(&mean(&vs)));
+        }
+        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lang_means.bin"), out).unwrap();
+    }
+
+    /// Search by meaning on a real catalog, by hand only: MODELDIR=<model folder> AIDB=<ai sqlite>
+    /// Q="query|query…" [OUT=<file for the results>].
+    #[test]
+    #[ignore]
+    fn search_rounds() {
+        let t0 = std::time::Instant::now();
+        let m = Model::load(Path::new(&std::env::var("MODELDIR").unwrap())).unwrap();
+        println!("load {:.1}s", t0.elapsed().as_secs_f32());
+        let store = Store::open(Path::new(&std::env::var("AIDB").unwrap())).unwrap();
+        let ids: Vec<&str> = store.vecs.keys().map(|s| s.as_str()).collect();
+        let mut out = String::new();
+        for q in std::env::var("Q").unwrap().split('|') {
+            let t0 = std::time::Instant::now();
+            // "+query": as typed only, as it would be without `search_vector`.
+            let e = match q.strip_prefix('+') {
+                Some(q) => m.embed_text(q).unwrap(),
+                None => search_vector(q, |t| m.embed_text(t)).unwrap(),
+            };
+            let r = search(&store.vecs, &ids, &e);
+            let at = |i: usize| r.get(i).map(|x| x.1).unwrap_or(0.0);
+            println!("{q:36} {:4} ms  {:4} results  z #1 {:.1}  #10 {:.1}  #40 {:.1}", t0.elapsed().as_millis(), r.len(), at(0), at(9), at(39));
+            out += &format!("{q}\t{}\n", r.iter().map(|x| format!("{}:{:.2}", x.0, x.1)).collect::<Vec<_>>().join(","));
+        }
+        if let Ok(p) = std::env::var("OUT") {
+            std::fs::write(p, out).unwrap();
+        }
+    }
 
     #[derive(Clone, Copy)]
     enum How {
@@ -995,6 +1117,21 @@ mod model_tests {
     use super::*;
 
     /// A kept classifier judges a picture exactly as the Tagging ranking does, and survives saving.
+    #[test]
+    fn search_puts_the_closest_first() {
+        let mut vecs: HashMap<String, Vec<f32>> = HashMap::new();
+        for i in 0..200 {
+            let a = i as f32 / 200.0;
+            vecs.insert(format!("{i:03}"), vec![a, (1.0 - a * a).sqrt()]);
+        }
+        let ids: Vec<&str> = vecs.keys().map(|s| s.as_str()).chain(["not-analyzed"]).collect();
+        let r = search(&vecs, &ids, &[1.0, 0.0]);
+        assert_eq!(r.len(), SEARCH_MIN);
+        assert_eq!(r[0].0, "199");
+        assert!(r.windows(2).all(|w| w[0].1 >= w[1].1));
+        assert!(search(&HashMap::new(), &["x"], &[1.0]).is_empty());
+    }
+
     #[test]
     fn kept_model_matches_ranking() {
         let dim = 16;

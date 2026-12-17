@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { BrandMark } from "./common";
@@ -150,6 +151,15 @@ function NavItem({
   );
 }
 
+/** The installed version, beside the name. */
+function AppVersion() {
+  const [v, setV] = useState("");
+  useEffect(() => {
+    getVersion().then(setV, () => {});
+  }, []);
+  return v ? <span className="brand-version">{v}</span> : null;
+}
+
 export function Sidebar() {
   const items = useStore((s) => s.items);
   const folders = useStore((s) => s.folders);
@@ -284,6 +294,7 @@ export function Sidebar() {
         >
           <BrandMark />
           <span className="brand-name">Collector</span>
+          <AppVersion />
           <ChevronDown size={12} className="brand-caret" />
         </button>
       </div>
